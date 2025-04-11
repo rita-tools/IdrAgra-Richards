@@ -1,0 +1,294 @@
+! This module contains procedures to read various input data
+module mod_initialization
+use mod_spacetime, only: get_sim_length
+use mod_utility, only: sp, dp
+implicit none
+private
+public :: initialize_sim, options, weather_time_series, crop_time_series, soil_status, soil_layer_status, soil_db, io_units
+
+type parameters
+    real(sp) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
+    real(sp) :: p_raw = 0.5       ! =RAW/TAW.                                                 TODO: move to crop parameters
+    real(sp) :: brooks_fit = 10.0 ! actually depends on soil parameters - eventually move to lyr%, or calculate on the go
+end type
+type simulation_options
+    logical :: dynamic_rasters, hourly_data, GA
+    integer :: start_year, end_year, start_doy, end_doy, sim_length
+    integer :: tot_cells, max_profiles
+    integer :: n_iterations = 1       ! max number of soil balance iterations for each layer
+    integer :: fc_days = 4            ! number of days to use in precipitation forecast (excluding current day) !should this be a crop parameter?
+    type(parameters) :: param
+end type
+
+type weather_time_series
+    real(sp), allocatable :: hum_max (:,:)
+    real(sp), allocatable :: hum_min (:,:)
+    real(sp), allocatable :: temp_max (:,:)
+    real(sp), allocatable :: temp_min (:,:)
+    real(sp), allocatable :: rad (:,:)
+    real(sp), allocatable :: wind (:,:)
+    real(sp), allocatable :: h_rain (:,:)
+end type
+
+type crop_time_series
+    real(sp), allocatable :: cn_value (:,:)
+    real(sp), allocatable :: root_z (:,:)
+    real(sp), allocatable :: et0 (:,:)
+    real(sp), allocatable :: kcb (:,:)
+    real(sp), allocatable :: lai (:,:)
+    real(sp), allocatable :: height (:,:)
+end type
+
+type soil_layer_status
+    real(sp) :: h_          ! current water content in the layer (mm)
+    real(sp) :: k_expl      ! fraction of the layer's thickness that is explored by roots
+    real(sp) :: et_frac     ! fraction of the total ET0 for the day that should be extracted from this layer
+    real(sp), dimension(24) :: h_t_day     ! layer's transpiration in the last 24 hours
+    real(sp), dimension(24) :: h_perc_day  ! layer's percolation in the last 24 hours
+    real(sp), dimension(24) :: h_capil_day ! layer's capillary uptake in the last 24 hours
+end type
+type soil_status
+    integer :: id
+    real(sp) :: h_pond      ! ponding height (mm)
+    real(sp) :: few         ! fraction of soil surface that is Exposed and Wet (FAO56 dual coefficient)
+    real(sp), dimension(24) :: h_e_day     ! evaporation in the last 24 hours
+    real(sp), dimension(24) :: h_inf_day   ! infiltration in the last 24 hours
+    real(sp), dimension(24) :: h_irr_day   ! irrigation in the last 24 hours
+    type(soil_layer_status), allocatable :: lyr (:)
+end type
+
+type soil_properties_database ! profiles should be indexed correctly so that they match the soil_status%id
+                              ! example call: ksat = soil_db(soil_stat%id)%ksat(layer)
+integer :: num_layers
+real(sp), allocatable :: thickness(:) ! thickness of the layer (mm)
+real(sp), allocatable :: ksat(:)
+real(sp), allocatable :: t_sat(:)
+real(sp), allocatable :: t_fc(:)
+real(sp), allocatable :: t_wp(:)
+real(sp), allocatable :: t_res(:)
+end type soil_properties_database
+
+type inout_units
+    integer :: out_bal
+end type
+
+!####### GLOBAL VARIABLES #######
+! DO NOT USE in modules on which this module depends (mod_spacetime, mod_utility)
+type(simulation_options) :: options
+type(soil_properties_database), allocatable :: soil_db(:)
+type(inout_units) :: io_units
+
+contains
+
+subroutine initialize_sim(weather, crop, soil)
+    type(weather_time_series), intent(out) :: weather
+    type(crop_time_series), intent(out) :: crop
+    type(soil_status), allocatable, intent(out) :: soil(:)
+
+    call read_user_options()                  ! reads and stores grid size, simulation mode, start and end date, dynamic_rasters(boolean)
+!    call read_rasters()                       ! receives input maps from IdrAgraTools. Could overlay them to define final boundaries, if not already done in IdrAgraTools
+    call read_weather(weather)             ! receives and stores weather time series
+    call read_crop(crop)                   ! receives and stores crop-related time series (from cropcoeff)
+    soil_db = import_soil_db()
+    call set_default(soil)
+!    call add_events()
+    call open_output_files()
+    print *, "Simulation initialization complete."
+end subroutine initialize_sim
+
+subroutine read_user_options()
+    options%dynamic_rasters = .true.
+    options%start_year = 2020
+    options%end_year = 2020
+    options%start_doy = 1
+    options%end_doy = 366
+    options%sim_length = get_sim_length(options%start_year, options%start_doy, options%end_year, options%end_doy)
+    options%tot_cells = 1
+    options%hourly_data = .false.
+    options%max_profiles = 100
+    print *, 'User options succesfully imported! simulation length is ', options%sim_length, ' days.'
+end subroutine read_user_options
+
+subroutine read_weather(weather_ts)
+    type(weather_time_series), intent(out) :: weather_ts
+
+    character(len=128) :: weather_folder = 'Input/Weather/'
+
+    character(len=32) :: temp_max_file = 'temp_max.txt'
+    character(len=32) :: temp_min_file = 'temp_min.txt'
+    character(len=32) :: hum_max_file = 'hum_max.txt'
+    character(len=32) :: hum_min_file = 'hum_min.txt'
+    character(len=32) :: rad_file = 'rad.txt'
+    character(len=32) :: wind_file = 'wind.txt'
+    character(len=32) :: rain_file = 'rain.txt'
+
+    weather_ts%temp_max = import_time_series(weather_folder, temp_max_file)
+    weather_ts%temp_min = import_time_series(weather_folder, temp_min_file)
+    weather_ts%hum_max = import_time_series(weather_folder, hum_max_file)
+    weather_ts%hum_min = import_time_series(weather_folder, hum_min_file)
+    weather_ts%rad = import_time_series(weather_folder, rad_file)
+    weather_ts%wind = import_time_series(weather_folder, wind_file)
+    weather_ts%h_rain = import_time_series(weather_folder, rain_file)
+
+    print *, 'Weather time series succesfully imported!'
+end subroutine read_weather
+
+subroutine read_crop(crop_ts)
+    type(crop_time_series), intent(out) :: crop_ts
+
+    character(len=128) :: crop_folder = 'Input/Crop/'
+
+    character(len=32) :: cn_file = 'cn.txt'
+    character(len=32) :: root_depth_file = 'root_depth.txt'
+    character(len=32) :: et0_file = 'et0.txt'
+    character(len=32) :: kcb_file = 'kcb.txt'
+    character(len=32) :: lai_file = 'lai.txt'
+    character(len=32) :: height_file = 'height.txt'
+
+    crop_ts%cn_value = import_time_series(crop_folder, cn_file)
+    crop_ts%root_z = import_time_series(crop_folder, root_depth_file)
+    crop_ts%et0 = import_time_series(crop_folder, et0_file)
+    crop_ts%kcb = import_time_series(crop_folder, kcb_file)
+    crop_ts%lai = import_time_series(crop_folder, lai_file)
+    crop_ts%height = import_time_series(crop_folder, height_file)
+end subroutine read_crop
+
+! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
+! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
+! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
+function import_time_series(path, file_name) result(output_variable)
+    character(len=*), intent(in) :: path, file_name
+    real(sp), allocatable :: output_variable (:,:)
+    integer :: unit, iostat, i
+    character(160) :: full_path
+    full_path = trim(path)//trim(file_name)
+
+    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
+    if (iostat /= 0) then
+        print *, "Couldn't open file: ", file_name," in folder ", path,". Terminating..."
+        stop
+    end if
+    read(unit, *) !skips a line (header)
+
+    allocate(output_variable(options%sim_length, options%tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
+
+    do i = 1, options%sim_length
+        read(unit, *, iostat=iostat) output_variable(i, :) ! copy the entire row of the file into row "i" of the array
+        if (iostat /= 0) then
+            print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period, "
+            print *, "i.e., from ", options%start_doy, options%start_year, " to ", options%end_doy, options%end_year
+            print *, "Terminating..."
+            stop
+        end if
+    end do
+    close (unit)
+end function import_time_series
+
+subroutine set_default(soil_stat)
+    type(soil_status), allocatable, intent(out) :: soil_stat(:)
+    integer :: cell, i
+    ! this assumes that cell number equals soil profile number. TODO! add lookup table
+    allocate(soil_stat(options%tot_cells))
+    do cell = 1, options%tot_cells
+        soil_stat(cell)%h_pond = 100
+        soil_stat(cell)%few = 0.1
+        soil_stat(cell)%id = cell ! cell 1 = soil profile 1, etc.
+        allocate(soil_stat(cell)%lyr(soil_db(cell)%num_layers))
+        do i = 1, size(soil_stat(cell)%lyr)
+            soil_stat(cell)%lyr(i)%h_ = soil_db(cell)%thickness(i) * soil_db(cell)%t_fc(i)
+        end do
+    end do
+    print *, 'Default soil status succesfully set!'
+    print *, '(each layer at its field capacity, with 100 mm of ponding on top)'
+end subroutine set_default
+
+function import_soil_db() result(db)
+    type(soil_properties_database), allocatable :: db(:)
+    integer :: unit, iostat, i, num_soils = 0
+    integer, allocatable :: id_list(:), n_layers(:)
+    integer :: soil_id, layer, soil
+    real(sp) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
+    character(len=64) :: path = 'Input/Soil/'
+    character(len=64) :: file_name = 'profiles_db.txt'
+    character(len=128) :: full_path
+
+    full_path = trim(path)//trim(file_name)
+    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
+    if (iostat /= 0) then
+        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
+        stop
+    end if
+
+    ! First pass: counts instances and allocates memory
+    read(unit, *)    ! Skip header
+    allocate(id_list(options%max_profiles), n_layers(options%max_profiles))
+    n_layers = 0
+    do
+        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
+        if (iostat /= 0) exit
+        print *, "Reading soil_id:", soil_id, "layer:", layer
+        soil = -1
+        do i = 1, num_soils
+            if (id_list(i) == soil_id) then
+                soil = i
+                exit
+            end if
+        end do
+        if (soil == -1) then  ! New soil_id found
+            num_soils = num_soils + 1
+            id_list(num_soils) = soil_id
+            n_layers(num_soils) = 1
+        else
+            n_layers(soil) = n_layers(soil) + 1
+        end if
+    end do
+    
+    allocate(db(num_soils))
+    do i = 1, num_soils
+        db(i)%num_layers = n_layers(i)
+        allocate(db(i)%thickness(n_layers(i)))
+        allocate(db(i)%ksat(n_layers(i)))
+        allocate(db(i)%t_sat(n_layers(i)))
+        allocate(db(i)%t_fc(n_layers(i)))
+        allocate(db(i)%t_wp(n_layers(i)))
+        allocate(db(i)%t_res(n_layers(i)))
+    end do
+
+    rewind(unit)  ! Second pass: store data
+    read(unit, *)  ! Skip header
+    do
+        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
+        if (iostat /= 0) exit
+        
+        ! Find corresponding soil index (matching order in `id_list(:)`) 
+        soil = -1
+        do i = 1, num_soils
+            if (id_list(i) == soil_id) then
+                soil = i
+                exit
+            end if
+        end do
+        
+        if (soil /= -1 .and. layer <= db(soil)%num_layers) then
+            db(soil)%thickness(layer) = thickness
+            db(soil)%ksat(layer)  = ksat
+            db(soil)%t_sat(layer) = t_sat
+            db(soil)%t_fc(layer)  = t_fc
+            db(soil)%t_wp(layer)  = t_wp
+            db(soil)%t_res(layer) = t_res
+        end if
+    end do
+    print *, 'Soil properties database successfully imported!'
+    print *, num_soils, ' soil profiles were found, for a total of ', sum(n_layers), ' layers.'
+    deallocate(id_list, n_layers)
+end function import_soil_db
+
+subroutine open_output_files()
+    integer :: unit
+    open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
+    write(io_units%out_bal, &
+&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
+&'DOS', 'Year', 'DOY', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)'
+end subroutine open_output_files
+
+end module mod_initialization
