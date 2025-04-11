@@ -43,19 +43,20 @@ subroutine solve_cell_balance(                                     &
 
         layer_by_layer: do lyr_n = 1, size(lyr)
             call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, lai, few, id, &
-            & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr)) ! todo order arguments properly
+            & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr)) ! todo order arguments properly
         end do layer_by_layer
 
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, few, id, h_pond, lyr, kc_max, tot_et, h_e, h_inf)
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, few, id, h_pond, lyr, kc_max, tot_et, & 
+                               & h_e, h_inf, h_irr)
     real(sp), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, few, tot_et
     integer, intent(in) :: id, lyr_n, hr
-    real(sp), intent(inout) :: h_pond, h_inf, h_e
+    real(sp), intent(inout) :: h_pond, h_inf, h_e, h_irr
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
-    real(sp) :: k_stress, et0_lyr, h_t, h_et0_lyr, h_irr
+    real(sp) :: k_stress, h_t, h_et0_lyr
     real(sp), save :: h_perc  ! "save" attribute 
 
     if (lyr_n /= 1) lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
@@ -239,7 +240,7 @@ function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress)
     type(soil_layer_status), intent(in) :: lyr
     integer, intent(in) :: id, lyr_n
     real(sp), intent(in) :: et_last_24h
-    real(sp) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, et_day, t_sat, lay_depletion, h_fc
+    real(sp) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
 
     t_sat = soil_db(id)%t_sat(lyr_n)
     t_fc = soil_db(id)%t_fc(lyr_n)

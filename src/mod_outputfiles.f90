@@ -25,10 +25,4 @@ function itoa(value) result(str)
     write(str, '(I0)') value
 end function itoa
 
-function ftoa(value) result(str)
-    real(sp), intent(in) :: value
-    character(len=32) :: str
-    write(str, '(F0.2)') value
-end function ftoa
-
 end module mod_outputfiles

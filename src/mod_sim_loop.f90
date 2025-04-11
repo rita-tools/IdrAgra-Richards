@@ -1,8 +1,9 @@
 module mod_sim_loop
 use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db
-use mod_spacetime, only: is_leap
+use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_soilbalance, only: solve_cell_balance
 use mod_utility, only: sp
+implicit none
 contains
 
 subroutine execute_sim_loop(weather, crop, soil)
@@ -31,14 +32,7 @@ subroutine execute_sim_loop(weather, crop, soil)
         end do cell_by_cell
 
         call write_daily_outputs(i, year, doy, soil(:))
-
-        ! updates doy and year to use in the next day (move to separate subroutine?)
-        doy = doy + 1
-        if (doy == merge(367, 366, is_leap(year))) then
-            doy = 1
-            year = year + 1
-        end if
-        
+        call update_doy(doy, year)
     end do day_by_day
 
 end subroutine execute_sim_loop
@@ -49,9 +43,12 @@ subroutine write_daily_outputs(dos, year, doy, soil)
     real(sp) :: h, pond, perc, irr, inf, e, t
     integer :: cell, layer
     character(len=128) :: form1, form2
+    character(len=10) :: date
 
     form1 = '(I10, 1X, I10, 1X, I10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     form2 = '(I10, 1X, I10, 1X, I10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
+
+    date = get_date_string(year, doy, options%eu_date)
 
     do cell = 1, options%tot_cells
         do layer = 1, soil_db(cell)%num_layers

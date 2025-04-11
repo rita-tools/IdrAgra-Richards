@@ -9,10 +9,11 @@ public :: initialize_sim, options, weather_time_series, crop_time_series, soil_s
 type parameters
     real(sp) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
     real(sp) :: p_raw = 0.5       ! =RAW/TAW.                                                 TODO: move to crop parameters
-    real(sp) :: brooks_fit = 10.0 ! actually depends on soil parameters - eventually move to lyr%, or calculate on the go
+    real(sp) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
 end type
 type simulation_options
-    logical :: dynamic_rasters, hourly_data, GA
+    logical :: dynamic_rasters, hourly_data
+    logical :: eu_date                ! if .true., output files have date in dd/mm/yyyy format
     integer :: start_year, end_year, start_doy, end_doy, sim_length
     integer :: tot_cells, max_profiles
     integer :: n_iterations = 1       ! max number of soil balance iterations for each layer
@@ -106,6 +107,7 @@ subroutine read_user_options()
     options%tot_cells = 1
     options%hourly_data = .false.
     options%max_profiles = 100
+    options%eu_date = .true.
     print *, 'User options succesfully imported! simulation length is ', options%sim_length, ' days.'
 end subroutine read_user_options
 
@@ -284,7 +286,6 @@ function import_soil_db() result(db)
 end function import_soil_db
 
 subroutine open_output_files()
-    integer :: unit
     open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
     write(io_units%out_bal, &
 &'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &

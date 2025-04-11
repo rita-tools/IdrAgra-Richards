@@ -4,7 +4,7 @@
 module mod_spacetime
 implicit none
 private
-public :: get_sim_length, is_leap
+public :: get_sim_length, is_leap, get_date_string, update_doy
 
 contains
 
@@ -31,5 +31,41 @@ logical function is_leap(year) result(result)
     result = mod(year, 4) == 0 .and.                      &
     &        (mod(year, 100) /= 0 .or. mod(year, 400) == 0)
 end function is_leap
+
+! updates doy and year to use in the next day of simulation
+subroutine update_doy(doy, year)
+    integer, intent(inout) :: doy, year
+    doy = doy + 1
+    if (doy == merge(367, 366, is_leap(year))) then
+        doy = 1
+        year = year + 1
+    end if
+end subroutine update_doy
+
+function get_date_string(year, in_doy, eu_date) result(date_str)
+    integer, intent(in) :: year, in_doy
+    logical, intent(in) :: eu_date
+    character(len=10) :: date_str
+    integer :: month, day, days_in_month(12), doy
+    days_in_month = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    doy = in_doy
+
+    ! Adjust February for leap years
+    if (is_leap(year)) days_in_month(2) = 29
+
+    ! Find the month and day
+    month = 1
+    do while (doy > days_in_month(month))
+        doy = doy - days_in_month(month)
+        month = month + 1
+    end do
+    day = doy
+
+    if (eu_date) then
+        write(date_str, '(I2.2, "/", I2.2, "/", I4)') day, month, year  ! dd/mm/yyyy
+    else
+        write(date_str, '(I2.2, "/", I2.2, "/", I4)') month, day, year  ! mm/dd/yyyy
+    end if
+end function get_date_string
 
 end module mod_spacetime
