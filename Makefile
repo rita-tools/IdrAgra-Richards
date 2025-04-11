@@ -1,0 +1,48 @@
+APPNAME = idragra_v3
+EXT = .f90
+SRCDIR = src
+OBJDIR = obj
+RELDIR = release
+
+# Fortran compiler and flags
+FC = gfortran
+FFLAGS = -O2 -Wall
+
+# List of file names, without extension, separated by space
+FILES = mod_utility mod_spacetime mod_initialization mod_soilbalance mod_outputfiles mod_sim_loop
+
+#### User, don't touch the following line ####
+
+# Builds the app
+# Force removing main.o in order to update program metadata
+$(APPNAME): $(patsubst %, $(OBJDIR)/%.o, $(FILES))
+	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/main.f90
+	$(FC) -g -o $(RELDIR)/$(APPNAME).exe $^ $(OBJDIR)/main.o $(FFLAGS)
+
+# The following sets a function that creates makefile rules
+# Additionally:
+# -o: set path to output
+# -J: set path for *.mod
+define make-o-rule
+$(OBJDIR)/$1.o: $(SRCDIR)/$1.f90
+	$(FC) -c -o $(OBJDIR)/$1.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/$1.f90
+endef
+
+$(foreach element,$(FILES),$(eval $(call make-o-rule,$(element))))
+
+all: $(APPNAME)
+
+##### Set the obj folder empty ####
+# Cleans complete project
+# Call as: make cleanall
+.PHONY: cleanall
+cleanall:
+ifeq ($(OS),Windows_NT)
+	del /q $(OBJDIR)\*.mod $(OBJDIR)\*.o $(RELDIR)\*.exe
+else
+	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o $(RELDIR)/*.exe
+endif
+
+.PHONY: cleanmain
+cleanmain:
+	rm -f $(OBJDIR)/main.o

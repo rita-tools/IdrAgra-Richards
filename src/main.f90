@@ -1,7 +1,7 @@
 ! succesfully compiled in MINGW64 using the following line (todo: makefile!):
 ! gfortran -o testv3.exe mod_utility.f90, mod_spacetime.f90, mod_initialization.f90, mod_soilbalance.f90, mod_outputfiles.f90, mod_sim_loop.f90, main.f90
 program main
-    use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, options ! using global variable "options"
+    use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status
     use mod_sim_loop, only: execute_sim_loop
     use mod_outputfiles, only: print_outputs
     implicit none
