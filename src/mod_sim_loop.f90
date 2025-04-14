@@ -23,7 +23,8 @@ subroutine execute_sim_loop(weather, crop, soil)
 ! or:   if (doy == 1 .or. (year == options%start_year .and. doy == options%start_doy)) then call set_new_year()  ! includes initialization for first year
 
         cell_by_cell : do j = 1, options%tot_cells
-            h_forecast = sum(weather%h_rain(i:min(i + options%fc_days, size(weather%h_rain, 1)), j)) ! avoids unexpected behaviour in the final days
+            h_forecast = sum(weather%h_rain(i:min(i + options%fc_days, size(weather%h_rain, 1)), j)) ! sums rain from day i to day i+fc_days. 
+                                                                                                     ! Extra code avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           & ! <-- weather
             &    crop%et0(i,j), crop%root_z(i, j), crop%kcb(i, j), crop%lai(i, j), crop%height(i, j),                & ! <-- crop
@@ -45,8 +46,8 @@ subroutine write_daily_outputs(dos, year, doy, soil)
     character(len=128) :: form1, form2
     character(len=10) :: date
 
-    form1 = '(I10, 1X, I10, 1X, I10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
-    form2 = '(I10, 1X, I10, 1X, I10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
+    form1 = '(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
+    form2 = '(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
 
     date = get_date_string(year, doy, options%eu_date)
 
@@ -63,9 +64,9 @@ subroutine write_daily_outputs(dos, year, doy, soil)
             perc = sum(soil(cell)%lyr(layer)%h_perc_day)
 
             if (layer == 1) then
-                write (io_units%out_bal, form1) dos, year, doy, cell, layer, h, perc, t, e, inf, irr, pond
+                write (io_units%out_bal, form1) dos, date, cell, layer, h, perc, t, e, inf, irr, pond
             else
-                write (io_units%out_bal, form2) dos, year, doy, cell, layer, h, perc, t
+                write (io_units%out_bal, form2) dos, date, cell, layer, h, perc, t
             end if
         end do
     end do

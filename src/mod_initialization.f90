@@ -107,7 +107,7 @@ subroutine read_user_options()
     options%tot_cells = 1
     options%hourly_data = .false.
     options%max_profiles = 100
-    options%eu_date = .true.
+    options%eu_date = .false.
     print *, 'User options succesfully imported! simulation length is ', options%sim_length, ' days.'
 end subroutine read_user_options
 
@@ -288,8 +288,8 @@ end function import_soil_db
 subroutine open_output_files()
     open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
     write(io_units%out_bal, &
-&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
-&'DOS', 'Year', 'DOY', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)'
+&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
+&'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)'
 end subroutine open_output_files
 
 end module mod_initialization
