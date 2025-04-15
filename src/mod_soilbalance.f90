@@ -17,51 +17,54 @@ contains
 subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &  ! <-- weather
     &    h_et0, root_z, kcb, lai, height,                          &  ! <-- crop
-    &    id, h_pond, few, lyr, h_e_day, h_inf_day,                 &  ! <-- soil
+    &    id, h_pond, fw, lyr, h_e_day, h_inf_day,                 &  ! <-- soil
     &    h_irr_day                                                 )  ! <-- other
     real(sp), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast
     integer, intent(in) :: id
-    real(sp), intent(inout) :: h_pond, few
+    real(sp), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real, dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
 
     real(sp), dimension(24) :: h_et024
     real(sp), dimension(24) :: h_rain24
     integer :: lyr_n, hr, i
-    real(sp) :: kc_max, tot_et
+    real(sp) :: kc_max, tot_et, fe
 
     h_rain24 = to_hourly_rain(h_rain)
     h_et024 = to_hourly_et0(h_et0)
-    print *, h_forecast
 
     ! daily part: calculates a few things at a daily time-step
-    call distribute_et(root_z, id, lyr) ! sets lyr%expl_frac for each layer
+    call distribute_et(root_z, id, lyr) ! sets lyr%k_expl and lyr%et_frac for each layer
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
+    fe = get_exposed_fraction(kc_max, kcb, height)
 
     hour_by_hour: do hr = 1, 24
     tot_et = sum([(lyr(i)%h_t_day, i=1,size(lyr))]) + sum(h_e_day) ! last 24 hours t + e. Used in calculate_stress()
 
         layer_by_layer: do lyr_n = 1, size(lyr)
-            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, lai, few, id, &
-            & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr)) ! todo order arguments properly
+            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, lai, fw, id, &
+            & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe) ! todo order arguments properly
         end do layer_by_layer
 
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, few, id, h_pond, lyr, kc_max, tot_et, & 
-                               & h_e, h_inf, h_irr)
-    real(sp), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, few, tot_et
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_pond, lyr, kc_max, tot_et, & 
+                               & h_e, h_inf, h_irr, fe)
+    real(sp), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
     integer, intent(in) :: id, lyr_n, hr
-    real(sp), intent(inout) :: h_pond, h_inf, h_e, h_irr
+    real(sp), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
     real(sp) :: k_stress, h_t, h_et0_lyr
     real(sp), save :: h_perc  ! "save" attribute 
-
-    if (lyr_n /= 1) lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
+    if (lyr_n == 1) then
+        fw = update_wet_fraction(fw, h_e, h_pond, h_rain, h_irr)
+    else
+        lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
+    end if
     h_et0_lyr = h_et0 * lyr%et_frac
-    do i = 1, options%n_iterations ! todo: implement loop (now only works when n_iterations=1)
+    do i = 1, max(options%n_iterations, 1) ! todo: implement loop (now only works when n_iterations=1)
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             h_perc = 0.0
             if (h_pond > 0) then
@@ -73,7 +76,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, few, id, h_p
                 end if
                 h_pond = h_pond - h_inf
             else
-                h_e = evaporate(kcb, lyr%h_, few, id, kc_max, h_et0)
+                h_e = evaporate(kcb, lyr%h_, fe, fw, id, kc_max, h_et0)
                 h_inf = infiltrate(h_rain, soil_db(id)%ksat(1))
             end if
         end if
@@ -88,12 +91,26 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, few, id, h_p
 
         lyr%h_ = lyr%h_ - h_t - h_perc
         if (lyr_n == 1) lyr%h_ = lyr%h_ + h_inf + h_irr - h_e ! only in the first layer
-
     end do
     lyr%h_t_day(hr) = h_t
     lyr%h_perc_day(hr) = h_perc
 end subroutine solve_layer_balance
 
+function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_new)
+    real(sp), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
+    real(sp) :: fw_new
+    !real(sp) :: t_res, t_sat, thickness
+    !considers a 5mm thick evaporative sheet with same properties as 1st layer
+    !thickness = 5.0 
+    !t_sat = soil_db(id)%t_sat(1)
+    !t_res = soil_db(id)%t_res(1)
+
+    if (h_pond > 0 .or. h_rain > 0 .or. h_irrig > 0) then
+        fw_new = 1.0
+    else
+        fw_new = max(0.0, fw_old - 0.02*fw_old)
+    end if
+end function update_wet_fraction
 
 function infiltrate(h_rain, ksat, h_inf_pond) result (h_inf)
     real(sp), intent(in) :: h_rain, ksat
@@ -136,29 +153,44 @@ function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
     kc_max = max(Kc_max1, Kc_max2)
 end function fao56_eq72
 
-function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
-    real(sp), intent(in) :: kcb, h_, kc_max, h_et0, few
+! estimates fe based on FAO56 approach
+function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
+    real(sp), intent(in) :: kc_max, kcb, h
+    real(sp) :: f_exposed, kc_min, f_covered
+    kc_min = options%param%kc_min
+    f_covered = max(0.0, min(1.0, ((kcb - kc_min) / (kc_max - kc_min))**(1.0 + 0.5 * h))) !FAO 56 eq. 76 ! TODO check if 0-1 constraint is actually needed
+    f_exposed = 1 - f_covered
+end function get_exposed_fraction
+
+function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
+    real(sp), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
     integer, intent(in) :: id
-    real(sp) :: h_e, kr, t_, t_fc, t_res, t_sat, thickness, ke
-
+    real(sp) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
+    ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
+    ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
     thickness = soil_db(id)%thickness(1)
-    t_sat = soil_db(id)%t_sat(1)
     t_fc = soil_db(id)%t_fc(1)
-    t_res = soil_db(id)%t_res(1)
-    t_ = h_ / (t_sat * thickness)
+    t_wp = soil_db(id)%t_wp(1)
+    tew = (t_fc - 0.5*t_wp) * thickness
+    rew = tew * 0.4 ! from idragra v2. todo: source?
+    h_fc = t_fc * thickness
 
-    if (t_ > t_fc) then
+    if (h_ >= h_fc - rew) then
         kr = 1.0
-    else if (t_ < t_res) then
-        kr = 0.0
+    else if (h_ > h_fc - tew) then
+        h_de = h_fc - h_ ! depletion from field capacity
+        kr = (tew - h_de)/(tew - rew) ! FAO 56 eq. 74
+        !old results use kr = (t_ - t_res) / (t_fc - t_res)
     else
-        kr = (t_ - t_res) / (t_fc - t_res) ! TODO change, this is incorrect just for testing
+        kr = 0.0
     end if
-
-    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71
+    few = min(fe, fw) ! FAO56 eq. 75
+    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
     h_e = ke * h_et0
 end function evaporate
 
+! Tentative function for evaporation to be used when h_pond > 0. 
+! Should soil evaporation and pond evaporation be stored separately?
 function evaporate_pond(h_et0) result(h_e)
     real, intent(in) :: h_et0
     real(sp) :: h_e
@@ -213,10 +245,10 @@ subroutine distribute_et(root_z_m, id, lyr)
         sum_w = sum_w + w(i)
         if (depth >= root_z) exit
     end do
-    if (depth < root_z .and. .not. warned) then ! warning could be removed, behaviour shouldn't be problematic
+    if (depth < root_z .and. .not. warned) then
         print *, "Warning: root depth (", root_z, "mm) exceeds total soil depth (", depth,"mm) in cell ", id
         print *, "Root depth will be considered equal to soil depth while this situation last."
-        warned = .true. ! prints warning only once, to keep terminal tidy
+        warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
     do i = 1, size(lyr)
         lyr(i)%et_frac = w(i) / sum_w
@@ -249,27 +281,21 @@ function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress)
     p = options%param%p_raw + 0.04*(5.0 - et_last_24h) ! p adjustment (FAO 56 chapter 8)
                                                        ! (RAW decreases in hot-dry weather, i.e. when ET is higher)
     taw = (t_fc - t_wp) * thickness * lyr%k_expl ! FAO 56 eq. 82 re-elaborated to account for soil layers
-    raw = max(0.1, min(0.8, p)) * taw            ! FAO 56 eq. 83 (max-min ensures 0.1<=p<=0.8)
+    raw = max(0.1, min(0.8, p)) * taw            ! FAO 56 eq. 83 (max-min ensures 0.1<=p<=0.8 without modifying the value itself)
     if (lyr%h_ <= t_wp * thickness) then
         dry_stress = 0 ! max stress (no transpiration)
     else if (lyr%h_ >= t_fc * thickness - raw) then
         dry_stress = 1 ! no stress
     else
         h_fc = t_fc * thickness
-        lay_depletion = (h_fc - lyr%h_) * lyr%k_expl  ! todo adjust for k_expl
-        dry_stress = (taw - lay_depletion) / (taw - raw)
-        if(dry_stress < 0) print *, &
-        & "teta fc", t_fc, "h_", lyr%h_, "taw", taw, "raw", raw, "depletion", lay_depletion, "stress", dry_stress
+        lay_depletion = (h_fc - lyr%h_) * lyr%k_expl
+        dry_stress = (taw - lay_depletion) / (taw - raw) ! todo: how to deal with rice? FAO's p value refers to saturation instead of TAW
     end if
     wet_stress = 999  ! todo implement waterlogging stress
     k_stress = min (dry_stress, wet_stress)
 end function calculate_stress
 
 end module mod_soilbalance
-
-! Dati suolo: va bene passare solo lo stato, con codice per risalire ai parametri. 
-! Strutturare database in modo che non si debba leggerlo di volta in volta alla ricerca del codice, 
-! ma associando il codice direttamente alla numero di linea in cui si trovano i parametri.
 
 ! Dealing with hourly data
     ! 1. inizializzare l'array "h_rain" (normalmente griglia giorni/cella) mettendo in ogni campo un array 1d con 24 valori,

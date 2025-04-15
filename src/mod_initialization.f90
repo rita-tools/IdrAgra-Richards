@@ -8,8 +8,9 @@ public :: initialize_sim, options, weather_time_series, crop_time_series, soil_s
 
 type parameters
     real(sp) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
-    real(sp) :: p_raw = 0.5       ! =RAW/TAW.                                                 TODO: move to crop parameters
+    real(sp) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
     real(sp) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
+    real(sp) :: kc_min = 0.175    ! FAO recommends between 15 and 20
 end type
 type simulation_options
     logical :: dynamic_rasters, hourly_data
@@ -51,7 +52,7 @@ end type
 type soil_status
     integer :: id
     real(sp) :: h_pond      ! ponding height (mm)
-    real(sp) :: few         ! fraction of soil surface that is Exposed and Wet (FAO56 dual coefficient)
+    real(sp) :: fw          ! fraction of soil surface that is wet
     real(sp), dimension(24) :: h_e_day     ! evaporation in the last 24 hours
     real(sp), dimension(24) :: h_inf_day   ! infiltration in the last 24 hours
     real(sp), dimension(24) :: h_irr_day   ! irrigation in the last 24 hours
@@ -153,6 +154,8 @@ subroutine read_crop(crop_ts)
     crop_ts%kcb = import_time_series(crop_folder, kcb_file)
     crop_ts%lai = import_time_series(crop_folder, lai_file)
     crop_ts%height = import_time_series(crop_folder, height_file)
+
+    print *, 'Crop time series succesfully imported!'
 end subroutine read_crop
 
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
@@ -173,7 +176,7 @@ function import_time_series(path, file_name) result(output_variable)
     read(unit, *) !skips a line (header)
 
     allocate(output_variable(options%sim_length, options%tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
-
+                                                                     ! i.e., options%sim%length + options%fc_days
     do i = 1, options%sim_length
         read(unit, *, iostat=iostat) output_variable(i, :) ! copy the entire row of the file into row "i" of the array
         if (iostat /= 0) then
@@ -193,7 +196,7 @@ subroutine set_default(soil_stat)
     allocate(soil_stat(options%tot_cells))
     do cell = 1, options%tot_cells
         soil_stat(cell)%h_pond = 100
-        soil_stat(cell)%few = 0.1
+        soil_stat(cell)%fw = 0.1
         soil_stat(cell)%id = cell ! cell 1 = soil profile 1, etc.
         allocate(soil_stat(cell)%lyr(soil_db(cell)%num_layers))
         do i = 1, size(soil_stat(cell)%lyr)

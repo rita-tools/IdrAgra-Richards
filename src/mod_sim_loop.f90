@@ -13,7 +13,7 @@ subroutine execute_sim_loop(weather, crop, soil)
 
     integer :: i, j, doy, year
     real(sp) :: h_forecast
- 
+
     doy = options%start_doy
     year = options%start_year
 
@@ -28,7 +28,7 @@ subroutine execute_sim_loop(weather, crop, soil)
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           & ! <-- weather
             &    crop%et0(i,j), crop%root_z(i, j), crop%kcb(i, j), crop%lai(i, j), crop%height(i, j),                & ! <-- crop
-            &    soil(j)%id, soil(j)%h_pond, soil(j)%few, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,           & ! <-- soil
+            &    soil(j)%id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,            & ! <-- soil
             &    soil(j)%h_irr_day                                                                                   ) ! <-- other
         end do cell_by_cell
 
