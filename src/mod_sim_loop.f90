@@ -2,7 +2,7 @@ module mod_sim_loop
 use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_soilbalance, only: solve_cell_balance
-use mod_utility, only: sp
+use mod_utility, only: kn
 implicit none
 contains
 
@@ -12,7 +12,7 @@ subroutine execute_sim_loop(weather, crop, soil)
     type(soil_status), intent(inout) :: soil(:)
 
     integer :: i, j, doy, year
-    real(sp) :: h_forecast
+    real(kn) :: h_forecast
 
     doy = options%start_doy
     year = options%start_year
@@ -41,7 +41,7 @@ end subroutine execute_sim_loop
 subroutine write_daily_outputs(dos, year, doy, soil)
     integer, intent(in) :: year, doy, dos
     type(soil_status), intent(in) :: soil(:)
-    real(sp) :: h, pond, perc, irr, inf, e, t
+    real(kn) :: h, pond, perc, irr, inf, e, t
     integer :: cell, layer
     character(len=128) :: form1, form2
     character(len=10) :: date

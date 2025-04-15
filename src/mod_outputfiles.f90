@@ -1,6 +1,6 @@
 module mod_outputfiles
 use mod_initialization, only: soil_status
-use mod_utility, only: sp
+use mod_utility, only: kn
 implicit none
 private
 public :: print_outputs

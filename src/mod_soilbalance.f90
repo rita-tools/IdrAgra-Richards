@@ -1,6 +1,6 @@
 module mod_soilbalance
 use mod_initialization, only: soil_layer_status, soil_status, options, soil_db
-use mod_utility, only: sp
+use mod_utility, only: kn
 implicit none
 private
 public :: solve_cell_balance
@@ -19,16 +19,16 @@ subroutine solve_cell_balance(                                     &
     &    h_et0, root_z, kcb, lai, height,                          &  ! <-- crop
     &    id, h_pond, fw, lyr, h_e_day, h_inf_day,                 &  ! <-- soil
     &    h_irr_day                                                 )  ! <-- other
-    real(sp), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast
+    real(kn), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast
     integer, intent(in) :: id
-    real(sp), intent(inout) :: h_pond, fw
+    real(kn), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real, dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
 
-    real(sp), dimension(24) :: h_et024
-    real(sp), dimension(24) :: h_rain24
+    real(kn), dimension(24) :: h_et024
+    real(kn), dimension(24) :: h_rain24
     integer :: lyr_n, hr, i
-    real(sp) :: kc_max, tot_et, fe
+    real(kn) :: kc_max, tot_et, fe
 
     h_rain24 = to_hourly_rain(h_rain)
     h_et024 = to_hourly_et0(h_et0)
@@ -51,13 +51,13 @@ end subroutine solve_cell_balance
 
 subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_pond, lyr, kc_max, tot_et, & 
                                & h_e, h_inf, h_irr, fe)
-    real(sp), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
+    real(kn), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
     integer, intent(in) :: id, lyr_n, hr
-    real(sp), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
+    real(kn), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
-    real(sp) :: k_stress, h_t, h_et0_lyr
-    real(sp), save :: h_perc  ! "save" attribute 
+    real(kn) :: k_stress, h_t, h_et0_lyr
+    real(kn), save :: h_perc  ! "save" attribute 
     if (lyr_n == 1) then
         fw = update_wet_fraction(fw, h_e, h_pond, h_rain, h_irr)
     else
@@ -70,14 +70,14 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_po
             if (h_pond > 0) then
                 h_pond = h_pond + h_rain
                 h_e = evaporate_pond(h_et0_lyr)
-                h_inf = min(soil_db(id)%ksat(1), h_pond)
-                if (h_inf < soil_db(id)%ksat(1)) then
-                    h_inf = h_inf + infiltrate(h_rain, soil_db(id)%ksat(1), h_inf)
+                h_inf = min(soil_db(id)%k_sat(1), h_pond)
+                if (h_inf < soil_db(id)%k_sat(1)) then
+                    h_inf = h_inf + infiltrate(h_rain, soil_db(id)%k_sat(1), h_inf)
                 end if
                 h_pond = h_pond - h_inf
             else
                 h_e = evaporate(kcb, lyr%h_, fe, fw, id, kc_max, h_et0)
-                h_inf = infiltrate(h_rain, soil_db(id)%ksat(1))
+                h_inf = infiltrate(h_rain, soil_db(id)%k_sat(1))
             end if
         end if
         if (lyr%k_expl > 0) then
@@ -97,8 +97,8 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_po
 end subroutine solve_layer_balance
 
 function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_new)
-    real(sp), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
-    real(sp) :: fw_new
+    real(kn), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
+    real(kn) :: fw_new
     !real(sp) :: t_res, t_sat, thickness
     !considers a 5mm thick evaporative sheet with same properties as 1st layer
     !thickness = 5.0 
@@ -113,9 +113,9 @@ function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_ne
 end function update_wet_fraction
 
 function infiltrate(h_rain, ksat, h_inf_pond) result (h_inf)
-    real(sp), intent(in) :: h_rain, ksat
-    real(sp), intent(in), optional :: h_inf_pond
-    real(sp) :: h_inf
+    real(kn), intent(in) :: h_rain, ksat
+    real(kn), intent(in), optional :: h_inf_pond
+    real(kn) :: h_inf
     if (present(h_inf_pond)) then
         h_inf = min(h_rain, ksat - h_inf_pond) ! if some water already infiltrated from pond
     else
@@ -125,14 +125,14 @@ end function infiltrate
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
 function percolate(h_, id, ly) result(h_perc)
-    real(sp), intent(in) :: h_
+    real(kn), intent(in) :: h_
     integer, intent(in) :: id, ly
-    real(sp) :: h_perc, t_, thickness, t_sat, t_res, ksat
+    real(kn) :: h_perc, t_, thickness, t_sat, t_res, ksat
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)
     t_res = soil_db(id)%t_res(ly)
-    ksat = soil_db(id)%ksat(ly)
+    ksat = soil_db(id)%k_sat(ly)
 
     t_ = h_ / (t_sat * thickness)
 
@@ -146,8 +146,8 @@ function percolate(h_, id, ly) result(h_perc)
 end function percolate
 
 function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
-    real(sp), intent(in) :: wind, hum_min, height, kcb
-    real(sp) :: Kc_max1, Kc_max2, kc_max
+    real(kn), intent(in) :: wind, hum_min, height, kcb
+    real(kn) :: Kc_max1, Kc_max2, kc_max
     Kc_max1 = 1.2 + (0.04 * (wind - 2) - 0.004 * (hum_min - 45)) * ((height / 3)**0.3)
     Kc_max2 = kcb + 0.05
     kc_max = max(Kc_max1, Kc_max2)
@@ -155,24 +155,24 @@ end function fao56_eq72
 
 ! estimates fe based on FAO56 approach
 function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
-    real(sp), intent(in) :: kc_max, kcb, h
-    real(sp) :: f_exposed, kc_min, f_covered
+    real(kn), intent(in) :: kc_max, kcb, h
+    real(kn) :: f_exposed, kc_min, f_covered
     kc_min = options%param%kc_min
-    f_covered = max(0.0, min(1.0, ((kcb - kc_min) / (kc_max - kc_min))**(1.0 + 0.5 * h))) !FAO 56 eq. 76 ! TODO check if 0-1 constraint is actually needed
+    f_covered = max(0.0, min(1.0,((kcb - kc_min) / (kc_max - kc_min))**(1.0 + 0.5 * h))) !FAO 56 eq. 76
     f_exposed = 1 - f_covered
 end function get_exposed_fraction
 
 function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
-    real(sp), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
+    real(kn), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
     integer, intent(in) :: id
-    real(sp) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
+    real(kn) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
     ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
     ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
     thickness = soil_db(id)%thickness(1)
     t_fc = soil_db(id)%t_fc(1)
     t_wp = soil_db(id)%t_wp(1)
     tew = (t_fc - 0.5*t_wp) * thickness
-    rew = tew * 0.4 ! from idragra v2. todo: source?
+    rew = tew * 0.4 ! from idragra v2 (?). todo: source?
     h_fc = t_fc * thickness
 
     if (h_ >= h_fc - rew) then
@@ -185,7 +185,7 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
         kr = 0.0
     end if
     few = min(fe, fw) ! FAO56 eq. 75
-    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
+    ke = min(kr * (kc_max - kcb), 0.2 * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
     h_e = ke * h_et0
 end function evaporate
 
@@ -193,31 +193,31 @@ end function evaporate
 ! Should soil evaporation and pond evaporation be stored separately?
 function evaporate_pond(h_et0) result(h_e)
     real, intent(in) :: h_et0
-    real(sp) :: h_e
+    real(kn) :: h_e
     h_e = h_et0  ! TODO implement
 end function evaporate_pond
 
 function to_hourly_et0(h_et0) result(h_et0_24)
-    real(sp), intent(in) :: h_et0
-    real(sp), dimension(24) :: h_et0_24
+    real(kn), intent(in) :: h_et0
+    real(kn), dimension(24) :: h_et0_24
     h_et0_24 = h_et0 / 24  ! todo: use a curve
 end function to_hourly_et0
 
 function to_hourly_rain(h_rain) result(h_rain_24)
-    real(sp), intent(in) :: h_rain
-    real(sp), dimension(24) :: h_rain_24
+    real(kn), intent(in) :: h_rain
+    real(kn), dimension(24) :: h_rain_24
     h_rain_24 = h_rain / 24
 end function to_hourly_rain
 
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
-    ! 2  the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
+    ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
 subroutine distribute_et(root_z_m, id, lyr)
-    real(sp), intent(in) :: root_z_m
+    real(kn), intent(in) :: root_z_m
     integer, intent(in) :: id
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(sp) :: root_z, depth, sum_w
-    real(sp), allocatable :: w(:)
+    real(kn) :: root_z, depth, sum_w
+    real(kn), allocatable :: w(:)
     integer :: i
     logical, save :: warned = .false.
 
@@ -258,8 +258,8 @@ end subroutine distribute_et
 ! Used in distribute_et (above). Gives different layers different weights in ET distribution,
 ! , based on average depth (through root_distrib parameter), exploration fraction, and thickness
 function get_weight(depth, thickness, k_expl) result(w)
-    real(sp), intent(in) :: depth, thickness, k_expl
-    real(sp) :: w, avg_lay_depth
+    real(kn), intent(in) :: depth, thickness, k_expl
+    real(kn) :: w, avg_lay_depth
     avg_lay_depth = depth - thickness / 2   ! depth of the layer's center
     w = exp(-options%param%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl
 end function get_weight
@@ -271,8 +271,8 @@ end function get_weight
 function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress)
     type(soil_layer_status), intent(in) :: lyr
     integer, intent(in) :: id, lyr_n
-    real(sp), intent(in) :: et_last_24h
-    real(sp) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
+    real(kn), intent(in) :: et_last_24h
+    real(kn) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
 
     t_sat = soil_db(id)%t_sat(lyr_n)
     t_fc = soil_db(id)%t_fc(lyr_n)

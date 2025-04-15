@@ -1,73 +1,73 @@
 ! This module contains procedures to read various input data
 module mod_initialization
 use mod_spacetime, only: get_sim_length
-use mod_utility, only: sp, dp
+use mod_utility, only: kn
 implicit none
 private
 public :: initialize_sim, options, weather_time_series, crop_time_series, soil_status, soil_layer_status, soil_db, io_units
 
 type parameters
-    real(sp) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
-    real(sp) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
-    real(sp) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
-    real(sp) :: kc_min = 0.175    ! FAO recommends between 15 and 20
+    real(kn) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
+    real(kn) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
+    real(kn) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
+    real(kn) :: kc_min = 0.175    ! FAO recommends between 0.15 and 0.20
 end type
 type simulation_options
     logical :: dynamic_rasters, hourly_data
-    logical :: eu_date                ! if .true., output files have date in dd/mm/yyyy format
+    logical :: eu_date                ! if .true., output files have date in dd/mm/yyyy format instead of mm/dd/yyyy
     integer :: start_year, end_year, start_doy, end_doy, sim_length
     integer :: tot_cells, max_profiles
     integer :: n_iterations = 1       ! max number of soil balance iterations for each layer
-    integer :: fc_days = 4            ! number of days to use in precipitation forecast (excluding current day) !should this be a crop parameter?
+    integer :: fc_days = 4            ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     type(parameters) :: param
 end type
 
 type weather_time_series
-    real(sp), allocatable :: hum_max (:,:)
-    real(sp), allocatable :: hum_min (:,:)
-    real(sp), allocatable :: temp_max (:,:)
-    real(sp), allocatable :: temp_min (:,:)
-    real(sp), allocatable :: rad (:,:)
-    real(sp), allocatable :: wind (:,:)
-    real(sp), allocatable :: h_rain (:,:)
+    real(kn), allocatable :: hum_max (:,:)
+    real(kn), allocatable :: hum_min (:,:)
+    real(kn), allocatable :: temp_max (:,:)
+    real(kn), allocatable :: temp_min (:,:)
+    real(kn), allocatable :: rad (:,:)
+    real(kn), allocatable :: wind (:,:)
+    real(kn), allocatable :: h_rain (:,:)
 end type
 
 type crop_time_series
-    real(sp), allocatable :: cn_value (:,:)
-    real(sp), allocatable :: root_z (:,:)
-    real(sp), allocatable :: et0 (:,:)
-    real(sp), allocatable :: kcb (:,:)
-    real(sp), allocatable :: lai (:,:)
-    real(sp), allocatable :: height (:,:)
+    real(kn), allocatable :: cn_value (:,:)
+    real(kn), allocatable :: root_z (:,:)
+    real(kn), allocatable :: et0 (:,:)
+    real(kn), allocatable :: kcb (:,:)
+    real(kn), allocatable :: lai (:,:)
+    real(kn), allocatable :: height (:,:)
 end type
 
 type soil_layer_status
-    real(sp) :: h_          ! current water content in the layer (mm)
-    real(sp) :: k_expl      ! fraction of the layer's thickness that is explored by roots
-    real(sp) :: et_frac     ! fraction of the total ET0 for the day that should be extracted from this layer
-    real(sp), dimension(24) :: h_t_day     ! layer's transpiration in the last 24 hours
-    real(sp), dimension(24) :: h_perc_day  ! layer's percolation in the last 24 hours
-    real(sp), dimension(24) :: h_capil_day ! layer's capillary uptake in the last 24 hours
+    real(kn) :: h_          ! current water content in the layer (mm)
+    real(kn) :: k_expl      ! fraction of the layer's thickness that is explored by roots
+    real(kn) :: et_frac     ! fraction of the total ET0 for the day that should be extracted from this layer
+    real(kn), dimension(24) :: h_t_day     ! layer's transpiration in the last 24 hours
+    real(kn), dimension(24) :: h_perc_day  ! layer's percolation in the last 24 hours
+    real(kn), dimension(24) :: h_capil_day ! layer's capillary uptake in the last 24 hours
 end type
 type soil_status
     integer :: id
-    real(sp) :: h_pond      ! ponding height (mm)
-    real(sp) :: fw          ! fraction of soil surface that is wet
-    real(sp), dimension(24) :: h_e_day     ! evaporation in the last 24 hours
-    real(sp), dimension(24) :: h_inf_day   ! infiltration in the last 24 hours
-    real(sp), dimension(24) :: h_irr_day   ! irrigation in the last 24 hours
+    real(kn) :: h_pond      ! ponding height (mm)
+    real(kn) :: fw          ! fraction of soil surface that is wet
+    real(kn), dimension(24) :: h_e_day     ! evaporation in the last 24 hours
+    real(kn), dimension(24) :: h_inf_day   ! infiltration in the last 24 hours
+    real(kn), dimension(24) :: h_irr_day   ! irrigation in the last 24 hours
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
 type soil_properties_database ! profiles should be indexed correctly so that they match the soil_status%id
                               ! example call: ksat = soil_db(soil_stat%id)%ksat(layer)
 integer :: num_layers
-real(sp), allocatable :: thickness(:) ! thickness of the layer (mm)
-real(sp), allocatable :: ksat(:)
-real(sp), allocatable :: t_sat(:)
-real(sp), allocatable :: t_fc(:)
-real(sp), allocatable :: t_wp(:)
-real(sp), allocatable :: t_res(:)
+real(kn), allocatable :: thickness(:) ! thickness of the layer (mm)
+real(kn), allocatable :: k_sat(:)
+real(kn), allocatable :: t_sat(:)
+real(kn), allocatable :: t_fc(:)
+real(kn), allocatable :: t_wp(:)
+real(kn), allocatable :: t_res(:)
 end type soil_properties_database
 
 type inout_units
@@ -163,7 +163,7 @@ end subroutine read_crop
 ! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
 function import_time_series(path, file_name) result(output_variable)
     character(len=*), intent(in) :: path, file_name
-    real(sp), allocatable :: output_variable (:,:)
+    real(kn), allocatable :: output_variable (:,:)
     integer :: unit, iostat, i
     character(160) :: full_path
     full_path = trim(path)//trim(file_name)
@@ -212,7 +212,7 @@ function import_soil_db() result(db)
     integer :: unit, iostat, i, num_soils = 0
     integer, allocatable :: id_list(:), n_layers(:)
     integer :: soil_id, layer, soil
-    real(sp) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
+    real(kn) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
     character(len=64) :: path = 'Input/Soil/'
     character(len=64) :: file_name = 'profiles_db.txt'
     character(len=128) :: full_path
@@ -252,7 +252,7 @@ function import_soil_db() result(db)
     do i = 1, num_soils
         db(i)%num_layers = n_layers(i)
         allocate(db(i)%thickness(n_layers(i)))
-        allocate(db(i)%ksat(n_layers(i)))
+        allocate(db(i)%k_sat(n_layers(i)))
         allocate(db(i)%t_sat(n_layers(i)))
         allocate(db(i)%t_fc(n_layers(i)))
         allocate(db(i)%t_wp(n_layers(i)))
@@ -276,7 +276,7 @@ function import_soil_db() result(db)
         
         if (soil /= -1 .and. layer <= db(soil)%num_layers) then
             db(soil)%thickness(layer) = thickness
-            db(soil)%ksat(layer)  = ksat
+            db(soil)%k_sat(layer)  = ksat
             db(soil)%t_sat(layer) = t_sat
             db(soil)%t_fc(layer)  = t_fc
             db(soil)%t_wp(layer)  = t_wp
