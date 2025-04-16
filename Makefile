@@ -9,7 +9,7 @@ FC = gfortran
 FFLAGS = -O2 -Wall
 
 # List of file names, without extension, separated by space
-FILES = mod_utility mod_spacetime mod_initialization mod_soilbalance mod_outputfiles mod_sim_loop
+FILES = mod_utility mod_spacetime mod_initialization mod_runoff mod_et mod_percolation mod_solve_balance mod_outputfiles mod_sim_loop
 
 #### User, don't touch the following line ####
 

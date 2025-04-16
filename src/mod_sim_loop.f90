@@ -1,9 +1,11 @@
 module mod_sim_loop
 use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db
-use mod_spacetime, only: is_leap, get_date_string, update_doy
-use mod_soilbalance, only: solve_cell_balance
+use mod_spacetime, only: is_leap, get_date_string, update_date
+use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: kn
 implicit none
+private
+public :: execute_sim_loop
 contains
 
 subroutine execute_sim_loop(weather, crop, soil)
@@ -33,7 +35,7 @@ subroutine execute_sim_loop(weather, crop, soil)
         end do cell_by_cell
 
         call write_daily_outputs(i, year, doy, soil(:))
-        call update_doy(doy, year)
+        call update_date(doy, year)
     end do day_by_day
 
 end subroutine execute_sim_loop
