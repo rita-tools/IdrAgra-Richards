@@ -1,5 +1,5 @@
 module mod_runoff
-    use mod_utility, only: kn
+    use mod_utility, only: rk
     implicit none
     private
     public :: infiltrate
@@ -7,9 +7,9 @@ module mod_runoff
 contains
 
 function infiltrate(h_rain, ksat, h_inf_pond) result (h_inf)
-    real(kn), intent(in) :: h_rain, ksat
-    real(kn), intent(in), optional :: h_inf_pond
-    real(kn) :: h_inf
+    real(rk), intent(in) :: h_rain, ksat
+    real(rk), intent(in), optional :: h_inf_pond
+    real(rk) :: h_inf
     if (present(h_inf_pond)) then
         h_inf = min(h_rain, ksat - h_inf_pond) ! if some water already infiltrated from pond
     else

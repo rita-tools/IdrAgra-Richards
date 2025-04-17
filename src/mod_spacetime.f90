@@ -48,11 +48,9 @@ function get_date_string(year, in_doy, eu_date) result(date_str)
     character(len=10) :: date_str
     integer :: month, day, days_in_month(12), doy
     days_in_month = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    doy = in_doy
-
+    doy = in_doy ! in intent(in)
     ! Adjust February for leap years
     if (is_leap(year)) days_in_month(2) = 29
-
     ! Find the month and day
     month = 1
     do while (doy > days_in_month(month))
@@ -60,7 +58,6 @@ function get_date_string(year, in_doy, eu_date) result(date_str)
         month = month + 1
     end do
     day = doy
-
     if (eu_date) then
         write(date_str, '(I2.2, "/", I2.2, "/", I4)') day, month, year  ! dd/mm/yyyy
     else

@@ -1,6 +1,6 @@
 module mod_percolation
     use mod_initialization, only: options, soil_db
-    use mod_utility, only: kn
+    use mod_utility, only: rk
     implicit none
     private
     public :: percolate
@@ -9,9 +9,9 @@ contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
 function percolate(h_, id, ly) result(h_perc)
-    real(kn), intent(in) :: h_
+    real(rk), intent(in) :: h_
     integer, intent(in) :: id, ly
-    real(kn) :: h_perc, t_, thickness, t_sat, t_res, ksat
+    real(rk) :: h_perc, t_, thickness, t_sat, t_res, ksat
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)

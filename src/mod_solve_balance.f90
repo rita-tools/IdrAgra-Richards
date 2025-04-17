@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_initialization, only: soil_layer_status, options, soil_db
-use mod_utility, only: kn
+use mod_utility, only: rk
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, update_wet_fraction, fao56_eq72, get_exposed_fraction
 use mod_runoff, only: infiltrate
 use mod_percolation, only: percolate
@@ -9,29 +9,24 @@ private
 public :: solve_cell_balance
 
 contains
-! todo cid (crop id) and sid (soil_id) should be passed to this function. 
-! they could both be stored in a "cell" type, e.g. cell(:)
-!                                                     %sid
-!                                                     %cid ! or actually, cid is currently found in crop (cropcoeff output)
-!                                                     %slope
 
 ! solves soil balance for a single cell in a single day
 ! gets called from mod_sim_loop
 subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
-    &    h_et0, root_z, kcb, lai, height,                          &!<--crop
+    &    h_et0, root_z, kcb, lai, height,                          &!<--crop ! todo cid (? crop id) should be passed to this function. 
     &    id, h_pond, fw, lyr, h_e_day, h_inf_day,                  &!<--soil
-    &    h_irr_day                                                 )!<--other
-    real(kn), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast
+    &    h_irr_day, slope                                          )!<--other
+    real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
     integer, intent(in) :: id
-    real(kn), intent(inout) :: h_pond, fw
+    real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real, dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
 
-    real(kn), dimension(24) :: h_et024
-    real(kn), dimension(24) :: h_rain24
+    real(rk), dimension(24) :: h_et024
+    real(rk), dimension(24) :: h_rain24
     integer :: lyr_n, hr, i
-    real(kn) :: kc_max, tot_et, fe
+    real(rk) :: kc_max, tot_et, fe
 
     h_rain24 = to_hourly_rain(h_rain)
     h_et024 = to_hourly_et0(h_et0)
@@ -48,19 +43,18 @@ subroutine solve_cell_balance(                                     &
             call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, lai, fw, id, &
             & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe) ! todo order arguments properly
         end do layer_by_layer
-
     end do hour_by_hour
 end subroutine solve_cell_balance
 
 subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_pond, lyr, kc_max, tot_et, & 
                                & h_e, h_inf, h_irr, fe)
-    real(kn), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
+    real(rk), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
     integer, intent(in) :: id, lyr_n, hr
-    real(kn), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
+    real(rk), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
-    real(kn) :: k_stress, h_t, h_et0_lyr
-    real(kn), save :: h_perc  ! "save" attribute 
+    real(rk) :: k_stress, h_t, h_et0_lyr
+    real(rk), save :: h_perc  ! "save" attribute 
     if (lyr_n == 1) then
         fw = update_wet_fraction(fw, h_e, h_pond, h_rain, h_irr)
     else
@@ -100,14 +94,14 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_po
 end subroutine solve_layer_balance
 
 function to_hourly_et0(h_et0) result(h_et0_24)
-    real(kn), intent(in) :: h_et0
-    real(kn), dimension(24) :: h_et0_24
+    real(rk), intent(in) :: h_et0
+    real(rk), dimension(24) :: h_et0_24
     h_et0_24 = h_et0 / 24  ! todo: use a curve
 end function to_hourly_et0
 
 function to_hourly_rain(h_rain) result(h_rain_24)
-    real(kn), intent(in) :: h_rain
-    real(kn), dimension(24) :: h_rain_24
+    real(rk), intent(in) :: h_rain
+    real(rk), dimension(24) :: h_rain_24
     h_rain_24 = h_rain / 24
 end function to_hourly_rain
 

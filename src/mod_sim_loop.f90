@@ -1,20 +1,21 @@
 module mod_sim_loop
-use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db
+use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db, cell_info
 use mod_spacetime, only: is_leap, get_date_string, update_date
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: kn
+use mod_utility, only: rk
 implicit none
 private
 public :: execute_sim_loop
 contains
 
-subroutine execute_sim_loop(weather, crop, soil)
+subroutine execute_sim_loop(weather, crop, soil, cell)
     type(weather_time_series), intent(in) :: weather
     type(crop_time_series), intent(in) :: crop
     type(soil_status), intent(inout) :: soil(:)
+    type(cell_info), intent(in) :: cell(:)
 
     integer :: i, j, doy, year
-    real(kn) :: h_forecast
+    real(rk) :: h_forecast
 
     doy = options%start_doy
     year = options%start_year
@@ -26,25 +27,25 @@ subroutine execute_sim_loop(weather, crop, soil)
 
         cell_by_cell : do j = 1, options%tot_cells
             h_forecast = sum(weather%h_rain(i:min(i + options%fc_days, size(weather%h_rain, 1)), j)) ! sums rain from day i to day i+fc_days. 
-                                                                                                     ! Extra code avoids unexpected behaviour in final days of simulation
+                                                                                                     ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           & ! <-- weather
             &    crop%et0(i,j), crop%root_z(i, j), crop%kcb(i, j), crop%lai(i, j), crop%height(i, j),                & ! <-- crop
-            &    soil(j)%id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,            & ! <-- soil
-            &    soil(j)%h_irr_day                                                                                   ) ! <-- other
+            &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,       & ! <-- soil
+            &    soil(j)%h_irr_day, cell(j)%slope                                                                    ) ! <-- other
         end do cell_by_cell
-
-        call write_daily_outputs(i, year, doy, soil(:))
+        call write_daily_outputs(i, year, doy, soil(:), cell)
         call update_date(doy, year)
     end do day_by_day
 
 end subroutine execute_sim_loop
 
-subroutine write_daily_outputs(dos, year, doy, soil)
+subroutine write_daily_outputs(dos, year, doy, soil, cell)
     integer, intent(in) :: year, doy, dos
+    type (cell_info), intent(in) :: cell(:)
     type(soil_status), intent(in) :: soil(:)
-    real(kn) :: h, pond, perc, irr, inf, e, t
-    integer :: cell, layer
+    real(rk) :: h, pond, perc, irr, inf, e, t
+    integer :: i, layer
     character(len=128) :: form1, form2
     character(len=10) :: date
 
@@ -53,22 +54,22 @@ subroutine write_daily_outputs(dos, year, doy, soil)
 
     date = get_date_string(year, doy, options%eu_date)
 
-    do cell = 1, options%tot_cells
-        do layer = 1, soil_db(cell)%num_layers
+    do i = 1, options%tot_cells
+        do layer = 1, soil_db(cell(i)%soil_id)%num_layers
             
             ! this makes write statements more readable (at the cost of execution time?)
-            h = soil(cell)%lyr(layer)%h_
-            pond = soil(cell)%h_pond
-            t = sum(soil(cell)%lyr(layer)%h_t_day)
-            e = sum(soil(cell)%h_e_day)
-            irr = sum(soil(cell)%h_irr_day)
-            inf = sum(soil(cell)%h_inf_day)
-            perc = sum(soil(cell)%lyr(layer)%h_perc_day)
+            h = soil(i)%lyr(layer)%h_
+            pond = soil(i)%h_pond
+            t = sum(soil(i)%lyr(layer)%h_t_day)
+            e = sum(soil(i)%h_e_day)
+            irr = sum(soil(i)%h_irr_day)
+            inf = sum(soil(i)%h_inf_day)
+            perc = sum(soil(i)%lyr(layer)%h_perc_day)
 
             if (layer == 1) then
-                write (io_units%out_bal, form1) dos, date, cell, layer, h, perc, t, e, inf, irr, pond
+                write (io_units%out_bal, form1) dos, date, i, layer, h, perc, t, e, inf, irr, pond
             else
-                write (io_units%out_bal, form2) dos, date, cell, layer, h, perc, t
+                write (io_units%out_bal, form2) dos, date, i, layer, h, perc, t
             end if
         end do
     end do

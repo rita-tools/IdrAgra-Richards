@@ -1,6 +1,6 @@
 module mod_et
     use mod_initialization, only: soil_layer_status, options, soil_db
-    use mod_utility, only: kn
+    use mod_utility, only: rk
     implicit none
     private
     public :: distribute_et, calculate_stress, evaporate, evaporate_pond, update_wet_fraction, fao56_eq72, get_exposed_fraction
@@ -8,8 +8,8 @@ module mod_et
 contains
 
 function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_new)
-    real(kn), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
-    real(kn) :: fw_new
+    real(rk), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
+    real(rk) :: fw_new
     if (h_pond > 0 .or. h_rain > 0 .or. h_irrig > 0) then
         fw_new = 1.0
     else
@@ -17,9 +17,10 @@ function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_ne
     end if
 end function update_wet_fraction
 
+!estimates kc_max for the day
 function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
-    real(kn), intent(in) :: wind, hum_min, height, kcb
-    real(kn) :: Kc_max1, Kc_max2, kc_max
+    real(rk), intent(in) :: wind, hum_min, height, kcb
+    real(rk) :: Kc_max1, Kc_max2, kc_max
     Kc_max1 = 1.2 + (0.04 * (wind - 2) - 0.004 * (hum_min - 45)) * ((height / 3)**0.3)
     Kc_max2 = kcb + 0.05
     kc_max = max(Kc_max1, Kc_max2)
@@ -27,17 +28,17 @@ end function fao56_eq72
 
 ! estimates fe based on FAO56 approach
 function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
-    real(kn), intent(in) :: kc_max, kcb, h
-    real(kn) :: f_exposed, kc_min, f_covered
+    real(rk), intent(in) :: kc_max, kcb, h
+    real(rk) :: f_exposed, kc_min, f_covered
     kc_min = options%param%kc_min
     f_covered = max(0.0, min(1.0,((kcb - kc_min) / (kc_max - kc_min))**(1.0 + 0.5 * h))) !FAO 56 eq. 76
     f_exposed = 1 - f_covered
 end function get_exposed_fraction
 
 function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
-    real(kn), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
+    real(rk), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
     integer, intent(in) :: id
-    real(kn) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
+    real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
     ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
     ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
     thickness = soil_db(id)%thickness(1)
@@ -61,11 +62,10 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
     h_e = ke * h_et0
 end function evaporate
 
-! Tentative function for evaporation to be used when h_pond > 0. 
-! Should soil evaporation and pond evaporation be stored separately?
+! Tentative function for evaporation to be used when h_pond > 0.
 function evaporate_pond(h_et0) result(h_e)
     real, intent(in) :: h_et0
-    real(kn) :: h_e
+    real(rk) :: h_e
     h_e = h_et0  ! TODO implement
 end function evaporate_pond
 
@@ -73,11 +73,11 @@ end function evaporate_pond
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
     ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
 subroutine distribute_et(root_z_m, id, lyr)
-    real(kn), intent(in) :: root_z_m ! root length in meters
+    real(rk), intent(in) :: root_z_m ! root length in meters
     integer, intent(in) :: id
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(kn) :: root_z, depth, sum_w
-    real(kn), allocatable :: w(:)
+    real(rk) :: root_z, depth, sum_w
+    real(rk), allocatable :: w(:)
     integer :: i
     logical, save :: warned = .false.
 
@@ -119,8 +119,8 @@ end subroutine distribute_et
 ! Used in distribute_et (above). Gives different layers different weights in ET distribution,
 ! , based on average depth (through root_distrib parameter), exploration fraction, and thickness
 function get_weight(depth, thickness, k_expl) result(w)
-    real(kn), intent(in) :: depth, thickness, k_expl
-    real(kn) :: w, avg_lay_depth
+    real(rk), intent(in) :: depth, thickness, k_expl
+    real(rk) :: w, avg_lay_depth
     avg_lay_depth = depth - thickness / 2   ! depth of the layer's center
     w = exp(-options%param%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl
 end function get_weight
@@ -132,8 +132,8 @@ end function get_weight
 function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress)
     type(soil_layer_status), intent(in) :: lyr
     integer, intent(in) :: id, lyr_n
-    real(kn), intent(in) :: et_last_24h
-    real(kn) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
+    real(rk), intent(in) :: et_last_24h
+    real(rk) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
 
     t_sat = soil_db(id)%t_sat(lyr_n)
     t_fc = soil_db(id)%t_fc(lyr_n)
