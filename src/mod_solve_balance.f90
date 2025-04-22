@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_initialization, only: soil_layer_status, options, soil_db
 use mod_utility, only: rk
-use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, update_wet_fraction, fao56_eq72, get_exposed_fraction
+use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
 use mod_runoff, only: infiltrate
 use mod_percolation, only: percolate
 implicit none
@@ -16,9 +16,9 @@ subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
     &    h_et0, root_z, kcb, lai, height,                          &!<--crop ! todo cid (? crop id) should be passed to this function. 
     &    id, h_pond, fw, lyr, h_e_day, h_inf_day,                  &!<--soil
-    &    h_irr_day, slope                                          )!<--other
+    &    h_irr_day, slope, irr_method                              )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
-    integer, intent(in) :: id
+    integer, intent(in) :: id, irr_method
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real, dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
@@ -35,7 +35,8 @@ subroutine solve_cell_balance(                                     &
     call distribute_et(root_z, id, lyr) ! sets lyr%k_expl and lyr%et_frac for each layer
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
-
+    fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate is more precise, updating daily is consistent with FAO56
+    
     hour_by_hour: do hr = 1, 24
     tot_et = sum([(lyr(i)%h_t_day, i=1,size(lyr))]) + sum(h_e_day) ! last 24 hours t + e. Used in calculate_stress()
 
@@ -53,20 +54,17 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_po
     real(rk), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
-    real(rk) :: k_stress, h_t, h_et0_lyr
-    real(rk), save :: h_perc  ! "save" attribute 
-    if (lyr_n == 1) then
-        fw = update_wet_fraction(fw, h_e, h_pond, h_rain, h_irr)
-    else
-        lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
-    end if
-    h_et0_lyr = h_et0 * lyr%et_frac
+    real(rk) :: k_stress, h_t
+    real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
+
+    if (lyr_n /= 1) lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
+
     do i = 1, max(options%n_iterations, 1) ! todo: implement loop (now only works when n_iterations=1)
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             h_perc = 0.0
             if (h_pond > 0) then
                 h_pond = h_pond + h_rain
-                h_e = evaporate_pond(h_et0_lyr)
+                h_e = evaporate_pond(h_et0)
                 h_inf = min(soil_db(id)%k_sat(1), h_pond)
                 if (h_inf < soil_db(id)%k_sat(1)) then
                     h_inf = h_inf + infiltrate(h_rain, soil_db(id)%k_sat(1), h_inf)
@@ -79,7 +77,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, id, h_po
         end if
         if (lyr%k_expl > 0) then
             k_stress = calculate_stress(lyr, id, lyr_n, tot_et) 
-            h_t = h_et0_lyr * k_stress * kcb      ! From ET0 to actual transpiration
+            h_t = h_et0 * lyr%et_frac * k_stress * kcb      ! From ET0 to actual transpiration
         else
             h_t = 0
         end if

@@ -1,21 +1,32 @@
 module mod_et
-    use mod_initialization, only: soil_layer_status, options, soil_db
+    use mod_initialization, only: soil_layer_status, options, soil_db, irr_db
     use mod_utility, only: rk
     implicit none
     private
-    public :: distribute_et, calculate_stress, evaporate, evaporate_pond, update_wet_fraction, fao56_eq72, get_exposed_fraction
+    public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
 
 contains
 
-function update_wet_fraction(fw_old, h_e, h_pond, h_rain, h_irrig) result (fw_new)
-    real(rk), intent(in) :: fw_old, h_e, h_pond, h_rain, h_irrig
+! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
+! 
+function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
+    real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
+    integer, intent(in) :: irr_method
     real(rk) :: fw_new
-    if (h_pond > 0 .or. h_rain > 0 .or. h_irrig > 0) then
+    if (h_pond > 0) then
         fw_new = 1.0
+    else if (h_rain > options%param%signif_rain .and. h_irr > 0) then
+        ! weighted average, as suggested by FAO56
+        fw_new = ((h_rain - options%param%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+    else if (h_rain > options%param%signif_rain .and. h_irr < 0) then
+        fw_new = 1
+    else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
+        fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually depends on irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
+                                       ! todo: consider implementing
     else
-        fw_new = max(0.0, fw_old - 0.02*fw_old)
+        fw_new = fw_old
     end if
-end function update_wet_fraction
+end function get_wet_fraction
 
 !estimates kc_max for the day
 function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
@@ -58,7 +69,7 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
         kr = 0.0
     end if
     few = min(fe, fw) ! FAO56 eq. 75
-    ke = min(kr * (kc_max - kcb), 0.2 * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
+    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
     h_e = ke * h_et0
 end function evaporate
 
@@ -66,7 +77,7 @@ end function evaporate
 function evaporate_pond(h_et0) result(h_e)
     real, intent(in) :: h_et0
     real(rk) :: h_e
-    h_e = h_et0  ! TODO implement
+    h_e = h_et0  ! TODO implement an actual equation (how to ma)
 end function evaporate_pond
 
 ! For each layer, calculates:
@@ -129,7 +140,7 @@ end function get_weight
 !   - 1. calculating RAW (p varies according to total et, i.e., uniformly throughout layers)
 !   - 2. comparing it with the current water content (layer-dependant)
 !TODO: should we allow other layers to compensate for layer-specific stress?
-function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress)
+function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress) ! todo make cleaner by passing h_ and k_expl directly
     type(soil_layer_status), intent(in) :: lyr
     integer, intent(in) :: id, lyr_n
     real(rk), intent(in) :: et_last_24h

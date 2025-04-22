@@ -5,11 +5,12 @@ use mod_utility, only: rk
 implicit none
 private
 public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, &
-          & soil_status, soil_layer_status, soil_db, io_units
+          & soil_status, soil_layer_status, soil_db, io_units, irr_db
 
 type cell_info
     integer :: soil_id
     integer :: district_id
+    integer :: irr_method
     real(rk) :: slope
 end type
 
@@ -18,6 +19,7 @@ type parameters
     real(rk) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
     real(rk) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
     real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop.
+    real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
     logical :: dynamic_rasters, hourly_data
@@ -76,6 +78,12 @@ real(rk), allocatable :: t_wp(:)
 real(rk), allocatable :: t_res(:)
 end type soil_properties_database
 
+type irrigation_method_database
+    integer :: id
+    logical :: above_canopy
+    real(rk) :: fw
+end type irrigation_method_database
+
 type inout_units
     integer :: out_bal
 end type
@@ -84,6 +92,7 @@ end type
 ! DO NOT USE in modules on which this module depends (mod_spacetime, mod_utility)
 type(simulation_options) :: options
 type(soil_properties_database), allocatable :: soil_db(:)
+type(irrigation_method_database), allocatable :: irr_db(:)
 type(inout_units) :: io_units
 
 contains
@@ -96,11 +105,12 @@ subroutine initialize_sim(weather, crop, soil, cell)
 
     call read_user_options()                  ! reads and stores grid size, simulation mode, start and end date, dynamic_rasters(boolean)
     cell = import_cell_info() 
-    options%tot_cells = size(cell)                
+    options%tot_cells = size(cell)
 !    call read_rasters()                       ! receives input maps from IdrAgraTools. Could overlay them to define final boundaries, if not already done in IdrAgraTools
     call read_weather_ts(weather)             ! receives and stores weather time series
     call read_crop_ts(crop)                   ! receives and stores crop-related time series (from cropcoeff)
     soil_db = import_soil_db()
+    irr_db = import_irr_db()
     call set_default(soil, cell)
 !    call add_events()
     call open_output_files()
@@ -294,6 +304,14 @@ function import_soil_db() result(db)
     deallocate(id_list, n_layers)
 end function import_soil_db
 
+function import_irr_db() result (db)
+    type(irrigation_method_database), allocatable :: db(:)
+    allocate(db(1))
+    db(1)%id = 1
+    db(1)%above_canopy = .true.
+    db(1)%fw = 1
+end function import_irr_db
+
 function import_cell_info() result(cell)
     type(cell_info), allocatable :: cell(:)
     integer :: unit, iostat, i
@@ -329,6 +347,7 @@ function import_cell_info() result(cell)
         cell(i)%soil_id = soil_id
         cell(i)%district_id = district_id
         cell(i)%slope = slope
+        cell(i)%irr_method = 1 !todo: move/change, needs to depend on both crop and cell
     end do
     close(unit)
     print *, "Cell information successfully imported!"
