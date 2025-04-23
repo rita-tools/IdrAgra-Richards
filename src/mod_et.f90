@@ -1,5 +1,5 @@
 module mod_et
-    use mod_initialization, only: soil_layer_status, options, soil_db, irr_db
+    use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, irr_db
     use mod_utility, only: rk
     implicit none
     private
@@ -21,7 +21,7 @@ function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_
     else if (h_rain > options%param%signif_rain .and. h_irr < 0) then
         fw_new = 1
     else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
-        fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually depends on irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
+        fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing
     else
         fw_new = fw_old
@@ -83,9 +83,9 @@ end function evaporate_pond
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
     ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
-subroutine distribute_et(root_z_m, id, lyr)
+subroutine distribute_et(root_z_m, c_id, s_id, lyr)
     real(rk), intent(in) :: root_z_m ! root length in meters
-    integer, intent(in) :: id
+    integer, intent(in) :: c_id, s_id
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk) :: root_z, depth, sum_w
     real(rk), allocatable :: w(:)
@@ -106,18 +106,18 @@ subroutine distribute_et(root_z_m, id, lyr)
     sum_w = 0.0
 
     do i = 1, size(lyr)
-        depth = depth + soil_db(id)%thickness(i)
+        depth = depth + soil_db(s_id)%thickness(i)
         if (depth >= root_z) then
-            lyr(i)%k_expl = 1.0 - (depth - root_z) / soil_db(id)%thickness(i) ! partly explored layer
+            lyr(i)%k_expl = 1.0 - (depth - root_z) / soil_db(s_id)%thickness(i) ! partly explored layer
         else
             lyr(i)%k_expl = 1                                                 ! fully explored layer(s)
         end if
-        w(i) = get_weight(depth, soil_db(id)%thickness(i), lyr(i)%k_expl)
+        w(i) = get_weight(c_id, depth, soil_db(s_id)%thickness(i), lyr(i)%k_expl)
         sum_w = sum_w + w(i)
         if (depth >= root_z) exit
     end do
     if (depth < root_z .and. .not. warned) then
-        print *, "Warning: root depth (", root_z, "mm) exceeds total soil depth (", depth,"mm) in cell ", id
+        print *, "Warning: root depth (", root_z, "mm) exceeds total soil depth (", depth,"mm) in cell ", s_id
         print *, "Root depth will be considered equal to soil depth while this situation last."
         warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
@@ -129,28 +129,29 @@ end subroutine distribute_et
 
 ! Used in distribute_et (above). Gives different layers different weights in ET distribution,
 ! , based on average depth (through root_distrib parameter), exploration fraction, and thickness
-function get_weight(depth, thickness, k_expl) result(w)
+function get_weight(c_id, depth, thickness, k_expl) result(w)
     real(rk), intent(in) :: depth, thickness, k_expl
+    integer, intent(in) :: c_id
     real(rk) :: w, avg_lay_depth
     avg_lay_depth = depth - thickness / 2   ! depth of the layer's center
-    w = exp(-options%param%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl
+    w = exp(-crop_db(c_id)%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl
 end function get_weight
 
 ! calculates stress by
 !   - 1. calculating RAW (p varies according to total et, i.e., uniformly throughout layers)
 !   - 2. comparing it with the current water content (layer-dependant)
 !TODO: should we allow other layers to compensate for layer-specific stress?
-function calculate_stress(lyr, id, lyr_n, et_last_24h) result(k_stress) ! todo make cleaner by passing h_ and k_expl directly
+function calculate_stress(lyr, s_id, c_id, lyr_n, et_last_24h) result(k_stress) ! todo make cleaner by passing h_ and k_expl directly
     type(soil_layer_status), intent(in) :: lyr
-    integer, intent(in) :: id, lyr_n
+    integer, intent(in) :: s_id, lyr_n, c_id
     real(rk), intent(in) :: et_last_24h
     real(rk) :: k_stress, dry_stress, wet_stress, t_fc, t_wp, raw, taw, p, thickness, t_sat, lay_depletion, h_fc
 
-    t_sat = soil_db(id)%t_sat(lyr_n)
-    t_fc = soil_db(id)%t_fc(lyr_n)
-    t_wp = soil_db(id)%t_wp(lyr_n)
-    thickness = soil_db(id)%thickness(lyr_n)
-    p = options%param%p_raw + 0.04*(5.0 - et_last_24h) ! p adjustment (FAO 56 chapter 8)
+    t_sat = soil_db(s_id)%t_sat(lyr_n)
+    t_fc = soil_db(s_id)%t_fc(lyr_n)
+    t_wp = soil_db(s_id)%t_wp(lyr_n)
+    thickness = soil_db(s_id)%thickness(lyr_n)
+    p = crop_db(c_id)%p_raw + 0.04*(5.0 - et_last_24h) ! p adjustment (FAO 56 chapter 8)
                                                        ! (RAW decreases in hot-dry weather, i.e. when ET is higher)
     taw = (t_fc - t_wp) * thickness * lyr%k_expl ! FAO 56 eq. 82 re-elaborated to account for soil layers
     raw = max(0.1, min(0.8, p)) * taw            ! FAO 56 eq. 83 (max-min ensures 0.1<=p<=0.8 without modifying the value itself)

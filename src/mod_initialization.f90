@@ -2,10 +2,11 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length
 use mod_utility, only: rk
+use mod_cn_table, only: write_cn_table
 implicit none
 private
 public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, &
-          & soil_status, soil_layer_status, soil_db, io_units, irr_db
+          & soil_status, soil_layer_status, soil_db, io_units, irr_db, cn_table, crop_db
 
 type cell_info
     integer :: soil_id
@@ -18,7 +19,7 @@ type parameters
     real(rk) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
     real(rk) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
     real(rk) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
-    real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop.
+    real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
@@ -31,7 +32,7 @@ type simulation_options
     type(parameters) :: param
 end type
 
-type weather_time_series
+type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
     real(rk), allocatable :: hum_max (:,:)
     real(rk), allocatable :: hum_min (:,:)
     real(rk), allocatable :: temp_max (:,:)
@@ -41,8 +42,8 @@ type weather_time_series
     real(rk), allocatable :: h_rain (:,:)
 end type
 
-type crop_time_series
-    real(rk), allocatable :: cn_value (:,:)
+type crop_time_series     ! each variable is a 2d array (day of simulation, cell)
+    integer, allocatable :: id (:,:)
     real(rk), allocatable :: root_z (:,:)
     real(rk), allocatable :: et0 (:,:)
     real(rk), allocatable :: kcb (:,:)
@@ -76,7 +77,14 @@ real(rk), allocatable :: t_sat(:)
 real(rk), allocatable :: t_fc(:)
 real(rk), allocatable :: t_wp(:)
 real(rk), allocatable :: t_res(:)
+integer :: cn_group ! A=1, B=2, C=3, D=4
 end type soil_properties_database
+
+type crop_properties_database
+    real(rk) :: p_raw
+    real(rk) :: root_distrib
+    real(rk) :: lai_max
+end type crop_properties_database
 
 type irrigation_method_database
     integer :: id
@@ -92,8 +100,10 @@ end type
 ! DO NOT USE in modules on which this module depends (mod_spacetime, mod_utility)
 type(simulation_options) :: options
 type(soil_properties_database), allocatable :: soil_db(:)
+type(crop_properties_database), allocatable :: crop_db(:)
 type(irrigation_method_database), allocatable :: irr_db(:)
 type(inout_units) :: io_units
+integer, allocatable :: cn_table(:,:,:)
 
 contains
 
@@ -110,7 +120,9 @@ subroutine initialize_sim(weather, crop, soil, cell)
     call read_weather_ts(weather)             ! receives and stores weather time series
     call read_crop_ts(crop)                   ! receives and stores crop-related time series (from cropcoeff)
     soil_db = import_soil_db()
+    crop_db = import_crop_db()
     irr_db = import_irr_db()
+    cn_table = write_cn_table()
     call set_default(soil, cell)
 !    call add_events()
     call open_output_files()
@@ -159,14 +171,14 @@ subroutine read_crop_ts(crop_ts)
 
     character(len=128) :: crop_folder = 'Input/Crop/'
 
-    character(len=32) :: cn_file = 'cn.txt'
+    character(len=32) :: id_file = 'crop_id.txt'
     character(len=32) :: root_depth_file = 'root_depth.txt'
     character(len=32) :: et0_file = 'et0.txt'
     character(len=32) :: kcb_file = 'kcb.txt'
     character(len=32) :: lai_file = 'lai.txt'
     character(len=32) :: height_file = 'height.txt'
 
-    crop_ts%cn_value = import_time_series(crop_folder, cn_file)
+    crop_ts%id = int(import_time_series(crop_folder, id_file))
     crop_ts%root_z = import_time_series(crop_folder, root_depth_file)
     crop_ts%et0 = import_time_series(crop_folder, et0_file)
     crop_ts%kcb = import_time_series(crop_folder, kcb_file)
@@ -299,10 +311,62 @@ function import_soil_db() result(db)
             db(soil)%t_res(layer) = t_res
         end if
     end do
+    do i = 1, num_soils
+        db(i)%cn_group = 2 ! todo: add calculation, or read from file
+    end do
     print *, 'Soil properties database successfully imported!'
     print *, num_soils, ' soil profiles were found, for a total of ', sum(n_layers), ' layers.'
     deallocate(id_list, n_layers)
 end function import_soil_db
+
+function import_crop_db() result(db)
+    type(crop_properties_database), allocatable :: db(:)
+    integer :: unit, iostat, i, id, max_id
+    character(len=64) :: path = 'Input/Crop/'
+    character(len=64) :: file_name = 'crop_parameters.txt'
+    character(len=128) :: full_path
+    real(rk) :: p_raw, root_distrib, lai_max
+    character(len=128) :: dummy
+
+    ! Determine the maximum crop id to allocate the array
+    full_path = trim(path)//trim(file_name)
+    open(newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
+    if (iostat /= 0) then
+        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
+        stop
+    end if
+    max_id = 0
+    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
+    do
+        read(unit, *, iostat=iostat) dummy, id, p_raw, root_distrib, lai_max
+        if (iostat /= 0) exit
+        if (id > max_id) max_id = id
+    end do
+    print *, "Maximum crop id found: ", max_id
+    allocate(db(max_id))
+    ! Initialize all entries to default values
+    do i = 1, max_id
+        db(i)%p_raw = -1.0
+        db(i)%root_distrib = -1.0
+        db(i)%lai_max = -1.0
+    end do
+    ! Second pass: Read the crop data and store it in the correct position
+    rewind(unit)
+    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
+    do
+        read(unit, *, iostat=iostat) dummy, id, p_raw, root_distrib, lai_max
+        if (iostat /= 0) exit
+        if (id >= 1 .and. id <= max_id) then
+            db(id)%p_raw = p_raw
+            db(id)%root_distrib = root_distrib
+            db(id)%lai_max = lai_max
+        else
+            print *, "Warning: Invalid crop id ", id, " found in file. Skipping..."
+        end if
+    end do
+    close(unit)
+    print *, "Crop database successfully imported!"
+end function import_crop_db
 
 function import_irr_db() result (db)
     type(irrigation_method_database), allocatable :: db(:)

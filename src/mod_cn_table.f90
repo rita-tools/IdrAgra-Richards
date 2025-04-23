@@ -1,0 +1,48 @@
+module mod_cn_table
+use mod_utility, only: rk
+implicit none
+private
+public :: write_cn_table
+
+contains
+
+pure function write_cn_table() result (cn_table)
+    integer :: cn_table(4, 9, 3)
+    cn_table = 0
+
+    ! cn_table(soil group, class, hydrologic condition)
+
+    ! ==== FALLOW (8) ====
+!                     [A , B , C , D ]
+    cn_table(:,8,1) = [76, 85, 90, 93]  ! Poor
+    cn_table(:,8,3) = [74, 83, 88, 90]  ! Good
+
+    ! ==== ROW CROPS (2) ====
+    cn_table(:,2,1) = [72, 81, 88, 91]  ! Poor
+    cn_table(:,2,3) = [67, 78, 85, 89]  ! Good
+
+    ! ==== SMALL GRAINS (3) ====
+    cn_table(:,3,1) = [65, 76, 84, 88]  ! Poor
+    cn_table(:,3,3) = [63, 75, 83, 87]  ! Good
+
+    ! ==== CLOSE-SEEDED LEGUMES (4) ====
+    cn_table(:,4,1) = [66, 77, 85, 89]  ! Poor
+    cn_table(:,4,3) = [58, 72, 81, 85]  ! Good
+
+    ! ==== PASTURE/MEADOW (5) ====
+    cn_table(:,5,1) = [68, 79, 86, 89]  ! Poor
+    cn_table(:,5,2) = [49, 69, 79, 84]  ! Fair
+    cn_table(:,5,3) = [39, 61, 74, 80]  ! Good
+
+    ! ==== WOODS-GRASS COMBO (6) ====
+    cn_table(:,6,1) = [57, 73, 82, 86]  ! Poor
+    cn_table(:,6,2) = [43, 65, 76, 82]  ! Fair
+    cn_table(:,6,3) = [32, 58, 72, 79]  ! Good
+
+    ! ==== WOODS (9) ====
+    cn_table(:,9,1) = [45, 66, 77, 83]  ! Poor
+    cn_table(:,9,2) = [36, 60, 73, 79]  ! Fair
+    cn_table(:,9,3) = [30, 55, 70, 77]  ! Good
+end function write_cn_table
+
+end module mod_cn_table
