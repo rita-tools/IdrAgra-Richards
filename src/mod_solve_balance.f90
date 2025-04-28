@@ -16,9 +16,9 @@ subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
     &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
     &    s_id, h_pond, fw, lyr, h_e_day, h_inf_day,                &!<--soil
-    &    h_irr_day, slope, irr_method                              )!<--other
+    &    h_irr_day, slope, irr_method, cn_input_pheno                      )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
-    integer, intent(in) :: c_id, s_id, irr_method
+    integer, intent(in) :: c_id, s_id, irr_method, cn_input_pheno
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real, dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
@@ -36,21 +36,21 @@ subroutine solve_cell_balance(                                     &
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
     fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56
-    cn = get_cn(soil_db(s_id)%cn_group, 2, 3, slope, lyr(1)) !crop_db(crop_id)%cn_class
+    cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_input_pheno)
 
     hour_by_hour: do hr = 1, 24
     tot_et = sum([(lyr(i)%h_t_day, i=1,size(lyr))]) + sum(h_e_day) ! last 24 hours t + e. Used in calculate_stress()
 
         layer_by_layer: do lyr_n = 1, size(lyr)
-            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, lai, fw, s_id, &
+            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, &
             & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe, c_id) ! todo order arguments properly
         end do layer_by_layer
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, s_id, h_pond, lyr, kc_max, tot_et, & 
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, h_pond, lyr, kc_max, tot_et, & 
                                & h_e, h_inf, h_irr, fe, c_id)
-    real(rk), intent(in) :: h_rain, h_et0, kcb, lai, kc_max, tot_et, fe
+    real(rk), intent(in) :: h_rain, h_et0, kcb, kc_max, tot_et, fe
     integer, intent(in) :: c_id, s_id, lyr_n, hr
     real(rk), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
     type(soil_layer_status), intent(inout) :: lyr
@@ -82,7 +82,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, lai, fw, s_id, h_
         else
             h_t = 0
         end if
-        h_perc = percolate(lyr%h_, s_id, lyr_n)
+        h_perc = percolate(lyr%h_, s_id, lyr_n) ! todo: percolation should also be influeced by the next layer's t_.
         h_irr = 0.0
 
         lyr%h_ = lyr%h_ - h_t - h_perc

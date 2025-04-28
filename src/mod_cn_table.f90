@@ -10,14 +10,17 @@ pure function write_cn_table() result (cn_table)
     integer :: cn_table(4, 9, 3)
     cn_table = 0
 
-    ! cn_table(soil group, class, hydrologic condition)
+    ! cn_table(soil group, crop class, hydrologic condition)
+    ! todo: add bare soil and rice. Consider adding operations (e.g. residue management...)
+    ! todo: some value differ from idragraV2
 
-    ! ==== FALLOW (8) ====
-!                     [A , B , C , D ]
-    cn_table(:,8,1) = [76, 85, 90, 93]  ! Poor
-    cn_table(:,8,3) = [74, 83, 88, 90]  ! Good
+    ! ==== BARE SOIL (1) ====
+    cn_table(:,1,1) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
+    cn_table(:,1,2) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
+    cn_table(:,1,3) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
 
     ! ==== ROW CROPS (2) ====
+!                     [A , B , C , D ]
     cn_table(:,2,1) = [72, 81, 88, 91]  ! Poor
     cn_table(:,2,3) = [67, 78, 85, 89]  ! Good
 
@@ -38,6 +41,12 @@ pure function write_cn_table() result (cn_table)
     cn_table(:,6,1) = [57, 73, 82, 86]  ! Poor
     cn_table(:,6,2) = [43, 65, 76, 82]  ! Fair
     cn_table(:,6,3) = [32, 58, 72, 79]  ! Good
+
+    ! ==== RICE PADDY (7) ====
+
+    ! ==== RESIDUE (8) ====
+    cn_table(:,8,1) = [76, 85, 90, 93]  ! Poor
+    cn_table(:,8,3) = [74, 83, 88, 90]  ! Good
 
     ! ==== WOODS (9) ====
     cn_table(:,9,1) = [45, 66, 77, 83]  ! Poor

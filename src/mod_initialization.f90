@@ -49,6 +49,7 @@ type crop_time_series     ! each variable is a 2d array (day of simulation, cell
     real(rk), allocatable :: kcb (:,:)
     real(rk), allocatable :: lai (:,:)
     real(rk), allocatable :: height (:,:)
+    integer, allocatable :: cn_input_pheno (:,:)
 end type
 
 type soil_layer_status
@@ -81,6 +82,7 @@ integer :: cn_group ! A=1, B=2, C=3, D=4
 end type soil_properties_database
 
 type crop_properties_database
+    integer :: cn_class ! 1 = bare soil, 2 = row crops, 3 = small grains, 4 = close-seeded legumes, 5 = pasture/meadow, 6 = woods-grass combo, 7 = rice ...
     real(rk) :: p_raw
     real(rk) :: root_distrib
     real(rk) :: lai_max
@@ -120,7 +122,7 @@ subroutine initialize_sim(weather, crop, soil, cell)
     call read_weather_ts(weather)             ! receives and stores weather time series
     call read_crop_ts(crop)                   ! receives and stores crop-related time series (from cropcoeff)
     soil_db = import_soil_db()
-    crop_db = import_crop_db()
+    call import_crop_db(crop_db) ! as a function, couldn't pass the zero index allocation properly. Consider changing import_soil_db to a subroutine aswell.
     irr_db = import_irr_db()
     cn_table = write_cn_table()
     call set_default(soil, cell)
@@ -177,6 +179,7 @@ subroutine read_crop_ts(crop_ts)
     character(len=32) :: kcb_file = 'kcb.txt'
     character(len=32) :: lai_file = 'lai.txt'
     character(len=32) :: height_file = 'height.txt'
+    character(len=32) :: cn_input_pheno_file = 'CNvalue.txt'
 
     crop_ts%id = int(import_time_series(crop_folder, id_file))
     crop_ts%root_z = import_time_series(crop_folder, root_depth_file)
@@ -184,6 +187,7 @@ subroutine read_crop_ts(crop_ts)
     crop_ts%kcb = import_time_series(crop_folder, kcb_file)
     crop_ts%lai = import_time_series(crop_folder, lai_file)
     crop_ts%height = import_time_series(crop_folder, height_file)
+    crop_ts%cn_input_pheno = int(import_time_series(crop_folder, cn_input_pheno_file))
 
     print *, 'Crop time series succesfully imported!'
 end subroutine read_crop_ts
@@ -314,14 +318,14 @@ function import_soil_db() result(db)
     do i = 1, num_soils
         db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
-    print *, 'Soil properties database successfully imported!'
+    print *, 'Soil database successfully imported!'
     print *, num_soils, ' soil profiles were found, for a total of ', sum(n_layers), ' layers.'
     deallocate(id_list, n_layers)
 end function import_soil_db
 
-function import_crop_db() result(db)
+subroutine import_crop_db(db)  ! todo: tidy up
     type(crop_properties_database), allocatable :: db(:)
-    integer :: unit, iostat, i, id, max_id
+    integer :: unit, iostat, i, id, max_id, cn_class
     character(len=64) :: path = 'Input/Crop/'
     character(len=64) :: file_name = 'crop_parameters.txt'
     character(len=128) :: full_path
@@ -338,35 +342,39 @@ function import_crop_db() result(db)
     max_id = 0
     read(unit, '(A)', iostat=iostat) dummy  ! Skip header
     do
-        read(unit, *, iostat=iostat) dummy, id, p_raw, root_distrib, lai_max
+        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max
         if (iostat /= 0) exit
         if (id > max_id) max_id = id
     end do
-    print *, "Maximum crop id found: ", max_id
-    allocate(db(max_id))
+    allocate(db(0:max_id)) ! Array is zero-indexed to allow for bare soil (id=0)
     ! Initialize all entries to default values
     do i = 1, max_id
         db(i)%p_raw = -1.0
         db(i)%root_distrib = -1.0
         db(i)%lai_max = -1.0
+        db(i)%cn_class = -1
     end do
     ! Second pass: Read the crop data and store it in the correct position
     rewind(unit)
     read(unit, '(A)', iostat=iostat) dummy  ! Skip header
     do
-        read(unit, *, iostat=iostat) dummy, id, p_raw, root_distrib, lai_max
+        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max
         if (iostat /= 0) exit
         if (id >= 1 .and. id <= max_id) then
             db(id)%p_raw = p_raw
             db(id)%root_distrib = root_distrib
             db(id)%lai_max = lai_max
+            db(id)%cn_class = cn_class
         else
             print *, "Warning: Invalid crop id ", id, " found in file. Skipping..."
         end if
     end do
     close(unit)
     print *, "Crop database successfully imported!"
-end function import_crop_db
+    print *, max_id, ' crops were found, excluding default condition (bare soil).'
+    db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0 ! default values for bare soil
+    crop_db = db
+end subroutine import_crop_db
 
 function import_irr_db() result (db)
     type(irrigation_method_database), allocatable :: db(:)

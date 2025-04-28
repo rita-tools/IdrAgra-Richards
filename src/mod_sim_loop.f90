@@ -30,9 +30,9 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
                                                                                                      ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           &!<-- weather
-            &    crop%id(i,j), crop%et0(i,j), crop%root_z(i, j), crop%kcb(i, j), crop%lai(i, j), crop%height(i, j),  &!<-- crop
+            &    crop%id(i,j), crop%et0(i,j), crop%root_z(i,j), crop%kcb(i,j), crop%lai(i,j), crop%height(i,j),      &!<-- crop
             &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,       &!<-- soil
-            &    soil(j)%h_irr_day, cell(j)%slope, cell(j)%irr_method                                                )!<-- other
+            &    soil(j)%h_irr_day, cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j)                      )!<-- other
         end do cell_by_cell
         call write_daily_outputs(i, year, doy, soil(:), cell)
         call update_date(doy, year)
