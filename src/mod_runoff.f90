@@ -3,7 +3,7 @@ module mod_runoff
     use mod_initialization, only: cn_table, soil_layer_status, soil_db, crop_db
     implicit none
     private
-    public :: infiltrate, get_cn
+    public :: infiltrate, get_cn, get_runoff
 
 contains
 
@@ -18,11 +18,29 @@ function infiltrate(h_rain, ksat, h_inf_pond) result(h_inf)
     end if
 end function infiltrate
 
+! calcuates the runoff amount for the day
+function get_runoff(cn, h_rain) result(runoff)
+    real(rk), intent(in) :: cn, h_rain
+    real(rk) :: s, init_abs, runoff
+
+    s = 25.4 * (1000.0/cn - 10.0)
+    init_abs = 0.2 * s
+    if (h_rain <= init_abs) then
+        runoff = 0.0
+    else
+        runoff = ((h_rain - init_abs)**2) / (h_rain - init_abs + s)
+    end if
+end function get_runoff
+
+! consults cn_table to get the CN value for the cell/day combination, 
+! , and then adjusts it by slope, (phenology) and first layer's moisture.
 function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
     integer, intent(in) :: s_id, c_id, cn_input_pheno
     real(rk), intent(in) :: lai, slope, h_
     integer :: group, class, condition
-    real :: cn, cn_adj
+    real(rk) :: cn, cn_adj, dummy_please_remove
+
+    dummy_please_remove = lai
 
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
@@ -57,7 +75,7 @@ end function get_cn
 ! Adjusts cn depending on the slope of the cell. 
 ! This approach is implemented in EPIC, and is also suggested in the SWAT manual.
 function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird 
-    real, intent(in) :: cn
+    real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
     cn3 = cn * exp(0.00673*(100.0 - cn)) ! todo: apparently, cn3 can be found tabulated. Then, consider not using this empirical equation.
@@ -65,7 +83,7 @@ function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better 
 end function adjust_by_slope
 
 ! mirrors the IdrAgrav2 function. todo : after testing, change!
-function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj) 
+function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk), intent(in) :: cn
     integer, intent(in) :: cn_residue
     integer, intent(in) :: cn_input_pheno
@@ -112,15 +130,3 @@ function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2
 end function adjust_by_moisture
 
 end module mod_runoff
-
-!function calculate_runoff(rain, lyr) result(runoff)
-!    real(sp), intent(in) :: rain
-!    type(soil_layer_status), intent(in) :: lyr(:)
-!    real(sp) :: runoff
-!    real(sp) :: s, cn, init_abs  ! is cn always integer?
-
-!    cn = get_cn()
-!    s = 25.4 * (1000 / CN - 10)
-!    init_abs = 0.2 * S
-!    runoff = (rain - init_abs)**2 / (rain - init_abs + s)
-!end function calculate_runoff

@@ -20,12 +20,12 @@ function percolate(h_, id, ly) result(h_perc)
 
     t_ = h_ / (t_sat * thickness)
 
-    if (t_ < t_res) then
-        h_perc = 0.
+    if (t_ <= t_res) then
+        h_perc = 0.0
     else if (t_ >= t_sat) then
         h_perc = ksat
     else
-        h_perc = ksat * (((t_ - t_res) / (t_sat - t_res))**(options%param%brooks_fit))
+        h_perc = ksat * ((t_ - t_res) / (t_sat - t_res))**options%param%brooks_fit
     end if
 end function percolate
 

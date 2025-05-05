@@ -42,8 +42,10 @@ function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     real(rk), intent(in) :: kc_max, kcb, h
     real(rk) :: f_exposed, kc_min, f_covered
     kc_min = options%param%kc_min
-    f_covered = max(0.0, min(1.0,((kcb - kc_min) / (kc_max - kc_min))**(1.0 + 0.5 * h))) !FAO 56 eq. 76
+
+    f_covered = max(0.0, min(1.0, ((kcb - kc_min)/(kc_max - kc_min))**(1.0 + 0.5*h))) !FAO 56 eq. 76
     f_exposed = 1 - f_covered
+    if (f_exposed == 0.0) print *, 'f_exposed is zero! kcb:', kcb, 'kc_min:', kc_min, 'kc_max:', kc_max, 'h:', h
 end function get_exposed_fraction
 
 function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
@@ -69,15 +71,16 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
         kr = 0.0
     end if
     few = min(fe, fw) ! FAO56 eq. 75
-    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance.
+    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance
+    if (ke == 0) print *, 'ke is zero! first term:', kr * (kc_max - kcb), 'second term:', few * kc_max, 'fw:', fw, 'fe:', fe
     h_e = ke * h_et0
 end function evaporate
 
 ! Tentative function for evaporation to be used when h_pond > 0.
 function evaporate_pond(h_et0) result(h_e)
-    real, intent(in) :: h_et0
+    real(rk), intent(in) :: h_et0
     real(rk) :: h_e
-    h_e = h_et0  ! TODO implement an actual equation (how to ma)
+    h_e = h_et0  ! TODO implement an actual equation (look into pan evaporation?)
 end function evaporate_pond
 
 ! For each layer, calculates:
@@ -133,7 +136,9 @@ function get_weight(c_id, depth, thickness, k_expl) result(w)
     real(rk), intent(in) :: depth, thickness, k_expl
     integer, intent(in) :: c_id
     real(rk) :: w, avg_lay_depth
-    avg_lay_depth = depth - thickness / 2   ! depth of the layer's center
+    avg_lay_depth = depth - thickness / 2   ! depth of the layer's center todo: change approach
+                                            ! this works, but leads to unrealistic scenarios like
+                                            ! lyr(1)%et increasing when decreasing to lyr(2)%thickness (even if root is in lyr(3))
     w = exp(-crop_db(c_id)%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl
 end function get_weight
 

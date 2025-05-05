@@ -189,7 +189,12 @@ subroutine read_crop_ts(crop_ts)
     crop_ts%height = import_time_series(crop_folder, height_file)
     crop_ts%cn_input_pheno = int(import_time_series(crop_folder, cn_input_pheno_file))
 
+    where (crop_ts%kcb < options%param%kc_min) ! todo: find a prettier way to make sure kcb is never lower than kc_min?
+        crop_ts%kcb = options%param%kc_min
+    end where
+
     print *, 'Crop time series succesfully imported!'
+    print *, 'Note: kcb values lower than ', options%param%kc_min, ' were set to ', options%param%kc_min, '.'
 end subroutine read_crop_ts
 
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).

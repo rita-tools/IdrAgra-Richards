@@ -2,9 +2,11 @@
 ! they are either space- (geographic location) or time- dependant
 
 module mod_spacetime
+use mod_utility, only: rk
 implicit none
 private
-public :: get_sim_length, is_leap, get_date_string, update_date
+public :: get_sim_length, is_leap, get_date_string, update_date, to_hourly_et0, to_hourly_rain
+
 
 contains
 
@@ -64,5 +66,45 @@ function get_date_string(year, in_doy, eu_date) result(date_str)
         write(date_str, '(I2.2, "/", I2.2, "/", I4)') month, day, year  ! mm/dd/yyyy
     end if
 end function get_date_string
+
+function to_hourly_et0(h_et0) result(h_et0_24)
+    real(rk), intent(in) :: h_et0
+    real(rk), dimension(24) :: h_et0_24
+    integer :: i
+    real(rk),dimension(24),parameter :: cost_fet0 =  &  ! todo: Reference for these values? Why night-time local peak (3 am)?
+    &   (/0.001784677,&
+    &     0.001640849,&
+    &     0.002308392,&
+    &     0.002801005,&
+    &     0.002505317,&
+    &     0.001244509,&
+    &     0.00546749,&
+    &     0.018271901,&
+    &     0.04046744,&
+    &     0.074224044,&
+    &     0.108566773,&
+    &     0.140097667,&
+    &     0.166536044,&
+    &     0.166524601,&
+    &     0.122840875,&
+    &     0.072098911,&
+    &     0.038270891,&
+    &     0.015545331,&
+    &     0.006179273,&
+    &     0.004320957,&
+    &     0.002402308,&
+    &     0.002143947,&
+    &     0.001850866,&
+    &     0.001905931/)
+    do i = 1, 24
+        h_et0_24(i) = h_et0 * cost_fet0(i)
+    end do
+end function to_hourly_et0
+
+function to_hourly_rain(h_rain) result(h_rain_24)
+    real(rk), intent(in) :: h_rain
+    real(rk), dimension(24) :: h_rain_24
+    h_rain_24 = h_rain / 24
+end function to_hourly_rain
 
 end module mod_spacetime
