@@ -10,12 +10,15 @@ program main
     type(soil_status), allocatable :: soil(:)
     type(cell_info), allocatable :: cell(:)
 
+    ! Imports files and initialize variables
     call initialize_sim(weather, crop, soil, cell)
 
+    ! Actually runs the simulation
     call execute_sim_loop(weather, crop, soil, cell)
 
-    call print_outputs(soil)
+    ! Prints final condition on screen - writing to file as of now pertains to execute_sim_loop (files are kept open throughout the simulation, and filled day by day)
+    !call print_outputs(soil)
 
-    print *, "Program execution completed"
+    print *, "Program execution completed!"
 
 end program main

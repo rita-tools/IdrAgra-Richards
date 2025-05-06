@@ -1,6 +1,6 @@
 module mod_et
     use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, irr_db
-    use mod_utility, only: rk
+    use mod_utility, only: rk, itoa, ftoa
     implicit none
     private
     public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
@@ -8,7 +8,6 @@ module mod_et
 contains
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
-! 
 function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
     integer, intent(in) :: irr_method
@@ -19,11 +18,11 @@ function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_
         ! weighted average, as suggested by FAO56
         fw_new = ((h_rain - options%param%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
     else if (h_rain > options%param%signif_rain .and. h_irr < 0) then
-        fw_new = 1
+        fw_new = 1.0
     else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing
-    else
+    else ! No rain or irrigation, and ponding < 0
         fw_new = fw_old
     end if
 end function get_wet_fraction
@@ -45,7 +44,6 @@ function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
 
     f_covered = max(0.0, min(1.0, ((kcb - kc_min)/(kc_max - kc_min))**(1.0 + 0.5*h))) !FAO 56 eq. 76
     f_exposed = 1 - f_covered
-    if (f_exposed == 0.0) print *, 'f_exposed is zero! kcb:', kcb, 'kc_min:', kc_min, 'kc_max:', kc_max, 'h:', h
 end function get_exposed_fraction
 
 function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
@@ -72,7 +70,6 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
     end if
     few = min(fe, fw) ! FAO56 eq. 75
     ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance
-    if (ke == 0) print *, 'ke is zero! first term:', kr * (kc_max - kcb), 'second term:', few * kc_max, 'fw:', fw, 'fe:', fe
     h_e = ke * h_et0
 end function evaporate
 
@@ -86,9 +83,10 @@ end function evaporate_pond
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
     ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
-subroutine distribute_et(root_z_m, c_id, s_id, lyr)
+subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
     real(rk), intent(in) :: root_z_m ! root length in meters
-    integer, intent(in) :: c_id, s_id
+    integer, intent(in) :: c_id, s_id, cell
+    character(len=10), intent(in) :: date
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk) :: root_z, depth, sum_w
     real(rk), allocatable :: w(:)
@@ -120,8 +118,9 @@ subroutine distribute_et(root_z_m, c_id, s_id, lyr)
         if (depth >= root_z) exit
     end do
     if (depth < root_z .and. .not. warned) then
-        print *, "Warning: root depth (", root_z, "mm) exceeds total soil depth (", depth,"mm) in cell ", s_id
-        print *, "Root depth will be considered equal to soil depth while this situation last."
+        print *, date, " - Warning: root depth (", adjustl(trim(ftoa(root_z))), "mm) exceeds total soil depth (", &
+                 & adjustl(trim(ftoa(depth))), "mm) in cell", trim(itoa(cell)), &
+                 & ". Root depth will be considered equal to soil depth. Further instances of this warning will be ignored."
         warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
     do i = 1, size(lyr)

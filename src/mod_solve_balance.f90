@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_initialization, only: soil_layer_status, options, soil_db, crop_db
-use mod_utility, only: rk, no_value
+use mod_utility, only: rk, no_value, itoa, ftoa
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
 use mod_runoff, only: infiltrate, get_cn, get_runoff
 use mod_percolation, only: percolate
@@ -17,12 +17,13 @@ subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
     &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
     &    s_id, h_pond, fw, lyr, h_e_day, h_inf_day,                &!<--soil
-    &    h_irr_day, slope, irr_method, cn_input_pheno              )!<--other
+    &    h_irr_day, slope, irr_method, cn_input_pheno, date, cell  )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
-    integer, intent(in) :: c_id, s_id, irr_method, cn_input_pheno
+    integer, intent(in) :: c_id, s_id, irr_method, cn_input_pheno, cell
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), dimension(24), intent(inout) :: h_irr_day, h_inf_day, h_e_day
+    character(len=10), intent(in) :: date
 
     real(rk), dimension(24) :: h_et024
     real(rk), dimension(24) :: h_rain24
@@ -32,7 +33,7 @@ subroutine solve_cell_balance(                                     &
     dummy_please_remove = h_forecast
 
     ! daily part: calculates a few things at a daily time-step
-    call distribute_et(root_z, c_id, s_id, lyr) ! sets lyr%k_expl and lyr%et_frac for each layer
+    call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! sets lyr%k_expl and lyr%et_frac for each layer
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
     fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56
@@ -47,24 +48,27 @@ subroutine solve_cell_balance(                                     &
     
         layer_by_layer: do lyr_n = 1, size(lyr)
             h_next_lyr = merge(lyr(lyr_n+1)%h_, no_value, lyr_n < size(lyr)) ! Next layer's moisture, if it exists
-            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, &
+            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, date, cell, &
             & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe, c_id, h_next_lyr) ! todo order arguments properly
         end do layer_by_layer
 
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, h_pond, lyr, kc_max, tot_et, & 
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, cell, h_pond, lyr, kc_max, tot_et, & 
                                & h_e, h_inf, h_irr, fe, c_id, h_next_lyr)
     real(rk), intent(in) :: h_rain, h_et0, kcb, kc_max, tot_et, fe, h_next_lyr
-    integer, intent(in) :: c_id, s_id, lyr_n, hr
-    real(rk), intent(inout) :: h_pond, h_inf, h_e, h_irr, fw
+    integer, intent(in) :: c_id, s_id, lyr_n, hr, cell
+    character(len=10), intent(in) :: date
+    real(rk), intent(inout) :: h_pond, h_irr, fw
+    real(rk), intent(out) :: h_inf, h_e
     type(soil_layer_status), intent(inout) :: lyr
     integer :: i
     real(rk) :: k_stress, h_t, h_og, h_old, h_new, h_, h_free_next_lyr, h_inf_pond, h_sat
     real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
 
     h_irr = 0.0 ! todo: implement irrigation
+    h_inf_pond = 0.0 ! resets infiltration from pond
 
     ! Non-iterative part: adds incoming water to the layer
     if (lyr_n == 1 .and. h_pond > 0) then
@@ -77,12 +81,11 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, h_pond,
     end if
 
     ! Iterative part
-    h_og  = lyr%h_                 ! h_ before any iterations ("original")
+    h_og  = lyr%h_                 ! h_ before any iterations ("original") todo: consider using lyr%h - h_rain - h_perc instead.
     h_old = lyr%h_                 ! h_ before last iteration
     h_new = lyr%h_                 ! h_ after last iteration
     h_    = lyr%h_                 ! h_ mean, updated after each iteration and used in calculations
-    do i = 1, max(1, options%n_iterations) ! max(1,) avoids [-Wmaybe-uninitialized] warnings, assuring the compiler that at least one iteration is done
-        h_inf_pond = 0.0
+    do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
                 h_e = evaporate_pond(h_et0)
@@ -101,35 +104,37 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, h_pond,
         h_perc = percolate(lyr%h_, s_id, lyr_n) ! todo: consider reducing h_perc gradually according to h_next_lyr
         if (h_next_lyr /= -1) then
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
-            h_perc = min(h_perc, h_free_next_lyr) ! limits percolation to the next layer's free water
+            h_perc = min(h_perc, h_free_next_lyr) ! limits percolation to the next layer's saturation deficit
         end if
 
         ! solves balance equation
         if (lyr_n == 1) then
             h_new = h_og - h_t - h_perc - h_e + h_inf_pond
-
         else
             h_new = h_og - h_t - h_perc
         end if
 
         ! checks whether stable-state has been reached
-        if (abs(h_new - h_old) > 0.0001) then
+        if (abs(h_new - h_old) > options%h_converg) then
             lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use lyr%h_ = (h_new + h_old) / 2.0 instead?
-            if (i > 15) print *, "Warning: layer", lyr_n, "did not converge after", i, "iterations at hour ",hr,". &
-                                               & h_=", h_new, "h_og=", h_og, "h_old=", h_old, "delta=", (h_new - h_old)
+            if (i == options%n_iterations) print *, date, " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell),              &
+                                           & "did not reach stable state after", itoa(i), "iterations at hour", trim(itoa(hr)) &
+                                           & , ". Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. "&
+                                           & , "Acceptable difference:", ftoa(options%h_converg), "mm."
             h_old = h_new
             ! --> new iteration! (if i < options%n_iterations)
-            !print *, "Layer", lyr_n, "iteration", i, "h_=", h_new, "h_og=", h_og, "h_old=", h_old
-            
         else
             exit  ! leaves the iteration loop
         end if
     end do
+    if (date == "01/01/2020" .and. lyr_n==1) print *, "hr", hr, "h_pond", h_pond, "h_inf_pond", h_inf_pond, "h_e", h_e
+    if (lyr_n == 1) h_inf = merge(h_inf_pond, h_rain, h_inf_pond > 0.0)
+    if (date == "01/01/2020" .and. lyr_n==1) print *, h_inf
     h_pond = h_pond - h_inf_pond  ! updates ponding water
     lyr%h_ = h_new  ! updates h_ with the last value calculated
     lyr%h_t_day(hr) = h_t
     lyr%h_perc_day(hr) = h_perc
-    h_inf = merge(h_inf_pond, h_inf, h_inf_pond > 0)
+
 end subroutine solve_layer_balance
 
 end module mod_solve_balance

@@ -2,7 +2,7 @@ module mod_sim_loop
 use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db, cell_info
 use mod_spacetime, only: is_leap, get_date_string, update_date
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: rk
+use mod_utility, only: rk, itoa
 implicit none
 private
 public :: execute_sim_loop
@@ -16,14 +16,17 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
 
     integer :: i, j, doy, year
     real(rk) :: h_forecast
+    character(len=10) :: date
 
     doy = options%start_doy
     year = options%start_year
 
     day_by_day: do i = 1, options%sim_length
-        if (doy == 1) print *, "simulating year", year
+        if (doy == 1) print *, "Simulating year", itoa(year)
 !       if (doy == 1 .and. year /= options%start_year) then call set_new_year()                                  ! if initialization for first year is before loop
 ! or:   if (doy == 1 .or. (year == options%start_year .and. doy == options%start_doy)) then call set_new_year()  ! includes initialization for first year
+
+        date = get_date_string(year, doy, options%eu_date)
 
         cell_by_cell : do j = 1, options%tot_cells
             h_forecast = sum(weather%h_rain(i:min(i + options%fc_days, size(weather%h_rain, 1)), j)) ! sums rain from day i to day i+fc_days. 
@@ -32,7 +35,7 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           &!<-- weather
             &    crop%id(i,j), crop%et0(i,j), crop%root_z(i,j), crop%kcb(i,j), crop%lai(i,j), crop%height(i,j),      &!<-- crop
             &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,       &!<-- soil
-            &    soil(j)%h_irr_day, cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j)                      )!<-- other
+            &    soil(j)%h_irr_day, cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j), date, j             )!<-- other
         end do cell_by_cell
         call write_daily_outputs(i, year, doy, soil(:), cell)
         call update_date(doy, year)
@@ -40,7 +43,7 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
 
 end subroutine execute_sim_loop
 
-subroutine write_daily_outputs(dos, year, doy, soil, cell)
+subroutine write_daily_outputs(dos, year, doy, soil, cell) ! todo: eventually move to mod_outputfiles
     integer, intent(in) :: year, doy, dos
     type (cell_info), intent(in) :: cell(:)
     type(soil_status), intent(in) :: soil(:)

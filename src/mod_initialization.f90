@@ -1,7 +1,7 @@
 ! This module contains procedures to read various input data
 module mod_initialization
 use mod_spacetime, only: get_sim_length
-use mod_utility, only: rk
+use mod_utility, only: rk, ftoa, itoa
 use mod_cn_table, only: write_cn_table
 implicit none
 private
@@ -16,20 +16,19 @@ type cell_info
 end type
 
 type parameters
-    real(rk) :: root_distrib = 0.1! influences the distribution of ET0 among the soil layers. TODO: move to crop parameters
-    real(rk) :: p_raw = 0.5       ! =RAW/TAW                                                  TODO: move to crop parameters
     real(rk) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
     real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
     logical :: dynamic_rasters, hourly_data
-    logical :: eu_date                ! if .true., output files have date in dd/mm/yyyy format (instead of mm/dd/yyyy)
+    logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
     integer :: tot_cells, max_profiles
-    integer :: n_iterations = 1       ! max number of soil balance iterations for each layer
-    integer :: fc_days = 4            ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    type(parameters) :: param
+    integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
+    real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
+    integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
+    type(parameters) :: param ! todo: consider moving outside of this type (although it would mean having two global variables instead of one)
 end type
 
 type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
@@ -141,7 +140,7 @@ subroutine read_user_options()
     options%hourly_data = .false.
     options%max_profiles = 100
     options%eu_date = .false.
-    print *, 'User options succesfully imported! simulation length is ', options%sim_length, ' days.'
+    print *, 'User options succesfully imported! simulation length is', itoa(options%sim_length), 'days.'
 end subroutine read_user_options
 
 subroutine read_weather_ts(weather_ts)
@@ -194,7 +193,7 @@ subroutine read_crop_ts(crop_ts)
     end where
 
     print *, 'Crop time series succesfully imported!'
-    print *, 'Note: kcb values lower than ', options%param%kc_min, ' were set to ', options%param%kc_min, '.'
+    print *, 'Note: kcb values lower than', ftoa(options%param%kc_min), 'were set to', trim(ftoa(options%param%kc_min)), '.'
 end subroutine read_crop_ts
 
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
@@ -324,7 +323,7 @@ function import_soil_db() result(db)
         db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
     print *, 'Soil database successfully imported!'
-    print *, num_soils, ' soil profiles were found, for a total of ', sum(n_layers), ' layers.'
+    print *, itoa(num_soils), 'soil profiles were found, for a total of', itoa(sum(n_layers)), 'layers.'
     deallocate(id_list, n_layers)
 end function import_soil_db
 
@@ -376,7 +375,7 @@ subroutine import_crop_db(db)  ! todo: tidy up
     end do
     close(unit)
     print *, "Crop database successfully imported!"
-    print *, max_id, ' crops were found, excluding default condition (bare soil).'
+    print *, itoa(max_id), 'crops were found, excluding default condition (bare soil).'
     db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0 ! default values for bare soil
     crop_db = db
 end subroutine import_crop_db
@@ -417,7 +416,6 @@ function import_cell_info() result(cell)
     allocate(cell(num_cells))
     rewind(unit)  ! Second pass: stores data
     read(unit, *) ! skips header
-    print *, num_cells
     do i = 1, num_cells
         read(unit, *, iostat=iostat) cell_id, soil_id, district_id, slope
         if (iostat /= 0) exit
