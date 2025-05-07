@@ -25,7 +25,7 @@ type simulation_options
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
     integer :: tot_cells, max_profiles
-    integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
+    integer :: n_iterations = 50  ! max number of soil balance iterations for each layer
     real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     type(parameters) :: param ! todo: consider moving outside of this type (although it would mean having two global variables instead of one)
@@ -95,6 +95,7 @@ end type irrigation_method_database
 
 type inout_units
     integer :: out_bal
+    integer :: iterations_log
 end type
 
 !####### GLOBAL VARIABLES #######
@@ -431,8 +432,11 @@ end function import_cell_info
 subroutine open_output_files()
     open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
     write(io_units%out_bal, &
-&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
-&'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)'
+&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
+&'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)','rain'
+
+    open(newunit=io_units%iterations_log, file='Output/iterations_log.txt', status='replace', action='write')
+    write(io_units%iterations_log, *) "date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain"
 end subroutine open_output_files
 
 end module mod_initialization

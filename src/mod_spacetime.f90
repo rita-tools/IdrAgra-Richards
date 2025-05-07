@@ -5,7 +5,7 @@ module mod_spacetime
 use mod_utility, only: rk
 implicit none
 private
-public :: get_sim_length, is_leap, get_date_string, update_date, to_hourly_et0, to_hourly_rain
+public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain
 
 
 contains
@@ -35,14 +35,14 @@ logical function is_leap(year) result(result)
 end function is_leap
 
 ! updates doy and year to use in the next day of simulation
-subroutine update_date(doy, year)
+subroutine update_doy(doy, year)
     integer, intent(inout) :: doy, year
     doy = doy + 1
     if (doy == merge(367, 366, is_leap(year))) then
         doy = 1
         year = year + 1
     end if
-end subroutine update_date
+end subroutine update_doy
 
 function get_date_string(year, in_doy, eu_date) result(date_str)
     integer, intent(in) :: year, in_doy

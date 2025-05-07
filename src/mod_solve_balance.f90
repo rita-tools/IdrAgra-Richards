@@ -1,5 +1,5 @@
 module mod_solve_balance
-use mod_initialization, only: soil_layer_status, options, soil_db, crop_db
+use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, io_units
 use mod_utility, only: rk, no_value, itoa, ftoa
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
 use mod_runoff, only: infiltrate, get_cn, get_runoff
@@ -63,28 +63,37 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
     real(rk), intent(inout) :: h_pond, h_irr, fw
     real(rk), intent(out) :: h_inf, h_e
     type(soil_layer_status), intent(inout) :: lyr
+
     integer :: i
-    real(rk) :: k_stress, h_t, h_og, h_old, h_new, h_, h_free_next_lyr, h_inf_pond, h_sat
+    real(rk) :: k_stress, h_t, h_og, h_old, h_new, h_, h_free_next_lyr, h_inf_pond, h_sat, h_before_it
     real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
 
     h_irr = 0.0 ! todo: implement irrigation
     h_inf_pond = 0.0 ! resets infiltration from pond
+    h_og  = lyr%h_                 ! h_ at the end of the previous time-step ("original").
+    h_before_it = lyr%h_           ! Similar to h_og, but already includes infiltration and percolation from the previous layer.
+                                   ! todo: find a way to avoid this variable, its messy
 
     ! Non-iterative part: adds incoming water to the layer
+    ! todo: inconsistently, infiltration is calculated immediatly when pond isn't present (due to daily cn calculation),
+    ! , but in the iterative part if h_pond > 0. Not necessarily a problem, but code is unclear.
     if (lyr_n == 1 .and. h_pond > 0) then
         h_pond = h_pond + h_rain
-        h_perc = 0.0 ! resets percolation (actually redundant?)
+        h_perc = 0.0 ! resets percolation (actually redundant except for the very first call, but clearer)
     else if (lyr_n == 1) then
-        lyr%h_ = lyr%h_ + h_rain
+        h_before_it = lyr%h_ + h_rain
     else
-        lyr%h_ = lyr%h_ + h_perc ! adds percolation from the previous layer
+        h_before_it = lyr%h_ + h_perc ! adds percolation from the previous layer
     end if
 
     ! Iterative part
-    h_og  = lyr%h_                 ! h_ before any iterations ("original") todo: consider using lyr%h - h_rain - h_perc instead.
-    h_old = lyr%h_                 ! h_ before last iteration
-    h_new = lyr%h_                 ! h_ after last iteration
-    h_    = lyr%h_                 ! h_ mean, updated after each iteration and used in calculations
+ 
+
+    h_old = lyr%h_                 ! h_ obtained two iterations ago
+    h_new = lyr%h_                 ! h_ obtained after last iteration
+    h_    = lyr%h_                 ! calculated after each iteration as ((h_new + h_old) / 2.0 + h_og) / 2.0
+                                   ! Balance components (e, t, perc, inf_pond) are calculated using this value,
+                                   ! which represents the average moisture throughout the hour. 
     do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
@@ -106,17 +115,24 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
             h_perc = min(h_perc, h_free_next_lyr) ! limits percolation to the next layer's saturation deficit
         end if
-
         ! solves balance equation
         if (lyr_n == 1) then
-            h_new = h_og - h_t - h_perc - h_e + h_inf_pond
+            h_new = h_before_it - h_t - h_perc - h_e + h_inf_pond
         else
-            h_new = h_og - h_t - h_perc
+            h_new = h_before_it - h_t - h_perc
         end if
 
         ! checks whether stable-state has been reached
         if (abs(h_new - h_old) > options%h_converg) then
             lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use lyr%h_ = (h_new + h_old) / 2.0 instead?
+                                                          ! It would be incorrect! By including the original value in the mean,
+                                                          ! , we are using in calculations a h_ value that is midway between initial state
+                                                          ! and the final state, kind of like calculating things midway through the hour.
+                                                          ! So, h_og must be included.
+                                                          ! Instead, consider lyr_h = (h_new - h_og) / 2.0 .
+            write(io_units%iterations_log, & 
+            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
+            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
             if (i == options%n_iterations) print *, date, " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell),              &
                                            & "did not reach stable state after", itoa(i), "iterations at hour", trim(itoa(hr)) &
                                            & , ". Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. "&
@@ -127,9 +143,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
             exit  ! leaves the iteration loop
         end if
     end do
-    if (date == "01/01/2020" .and. lyr_n==1) print *, "hr", hr, "h_pond", h_pond, "h_inf_pond", h_inf_pond, "h_e", h_e
     if (lyr_n == 1) h_inf = merge(h_inf_pond, h_rain, h_inf_pond > 0.0)
-    if (date == "01/01/2020" .and. lyr_n==1) print *, h_inf
     h_pond = h_pond - h_inf_pond  ! updates ponding water
     lyr%h_ = h_new  ! updates h_ with the last value calculated
     lyr%h_t_day(hr) = h_t
