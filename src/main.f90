@@ -17,7 +17,7 @@ program main
     call execute_sim_loop(weather, crop, soil, cell)
 
     ! Prints final condition on screen - writing to file as of now pertains to execute_sim_loop (files are kept open throughout the simulation, and filled day by day)
-    !call print_outputs(soil)
+    call print_outputs(soil)
 
     print *, "Program execution completed!"
 

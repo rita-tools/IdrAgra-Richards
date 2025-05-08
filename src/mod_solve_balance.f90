@@ -129,7 +129,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
                                                           ! , we are using in calculations a h_ value that is midway between initial state
                                                           ! and the final state, kind of like calculating things midway through the hour.
                                                           ! So, h_og must be included.
-                                                          ! Instead, consider lyr_h = (h_new - h_og) / 2.0 .
+                                                          ! Instead, lyr_h = (h_new - h_og) / 2.0 could be considered.
             write(io_units%iterations_log, & 
             &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
             & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain

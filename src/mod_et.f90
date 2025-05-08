@@ -7,6 +7,10 @@ module mod_et
 
 contains
 
+! TODO: it seems transpiration is sometimes > 0 even when crop id is 0. this is not the case in v2. check
+! TODO: evaporation is one order of magnitude lower than expected!
+
+
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
 function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
@@ -21,7 +25,7 @@ function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_
         fw_new = 1.0
     else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
-                                       ! todo: consider implementing
+                                       ! todo: consider implementing.
     else ! No rain or irrigation, and ponding < 0
         fw_new = fw_old
     end if
@@ -56,7 +60,9 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
     t_fc = soil_db(id)%t_fc(1)
     t_wp = soil_db(id)%t_wp(1)
     tew = (t_fc - 0.5*t_wp) * thickness
-    rew = tew * 0.4 ! from idragra v2 (?). todo: source?
+    rew = tew * 0.4 ! IdrAgra_v2 approach. todo: revert after testing
+!    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! From IdrAgra tools, but not implemented in v2
+                                                      ! Caution! Can lead to rew < 0 in weird soils.
     h_fc = t_fc * thickness
 
     if (h_ >= h_fc - rew) then
@@ -68,6 +74,20 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
     else
         kr = 0.0
     end if
+
+! v2 approach (its equivalent, just messier because it doesn't use tew)
+!    if(h_soil>=h_rew) then    ! (h_rew = h_fc - rew)
+!        k_r=1
+!    else if(h_soil>=0.5*h_wp)then      ! (h_fc - tew = h_fc - (t_fc - 0.5*t_wp)*thic = 0.5*h_wp)
+!        k_r=(h_soil-0.5*h_wp)/(h_rew-0.5*h_wp) 
+!            !h_soil-0.5*h_wp = h_ - (h_fc - tew) = tew - h_fc + h_
+!            !h_rew-0.5*h_wp = h_fc - rew - (h_fc - tew) = tew - rew
+!        ! tew - h_de = tew - (h_fc - h_) = tew - h_fc + h_ --> both kr calculations are equivalent
+!    else ! h_soil < 0.5*h_wp
+!        k_r=0
+!    end if
+
+
     few = min(fe, fw) ! FAO56 eq. 75
     ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance
     h_e = ke * h_et0

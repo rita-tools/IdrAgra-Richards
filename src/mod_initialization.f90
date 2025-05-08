@@ -25,7 +25,7 @@ type simulation_options
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
     integer :: tot_cells, max_profiles
-    integer :: n_iterations = 50  ! max number of soil balance iterations for each layer
+    integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
     real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     type(parameters) :: param ! todo: consider moving outside of this type (although it would mean having two global variables instead of one)
@@ -192,9 +192,8 @@ subroutine read_crop_ts(crop_ts)
     where (crop_ts%kcb < options%param%kc_min) ! todo: find a prettier way to make sure kcb is never lower than kc_min?
         crop_ts%kcb = options%param%kc_min
     end where
-
-    print *, 'Crop time series succesfully imported!'
     print *, 'Note: kcb values lower than', ftoa(options%param%kc_min), 'were set to', trim(ftoa(options%param%kc_min)), '.'
+    print *, 'Crop time series succesfully imported!'
 end subroutine read_crop_ts
 
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
@@ -235,15 +234,15 @@ subroutine set_default(soil_stat, cell)
     allocate(soil_stat(options%tot_cells))
     do j = 1, options%tot_cells
         id = cell(j)%soil_id
-        soil_stat(j)%h_pond = 100
-        soil_stat(j)%fw = 0.1
+        soil_stat(j)%h_pond = 0.0
+        soil_stat(j)%fw = 1
         allocate(soil_stat(j)%lyr(soil_db(id)%num_layers))
         do i = 1, size(soil_stat(j)%lyr)
             soil_stat(j)%lyr(i)%h_ = soil_db(id)%thickness(i) * soil_db(id)%t_fc(i)
         end do
     end do
     print *, 'Default soil status succesfully set!'
-    print *, '(each layer at its field capacity, with 100 mm of ponding on top)'
+    print *, '(each layer at its field capacity, with', ftoa(soil_stat(1)%h_pond), 'mm of ponding on top)'
 end subroutine set_default
 
 function import_soil_db() result(db)
