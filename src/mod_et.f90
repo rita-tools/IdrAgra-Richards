@@ -7,26 +7,23 @@ module mod_et
 
 contains
 
-! TODO: it seems transpiration is sometimes > 0 even when crop id is 0. this is not the case in v2. check
-! TODO: evaporation is one order of magnitude lower than expected!
-
-
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
 function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
     integer, intent(in) :: irr_method
     real(rk) :: fw_new
+    ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
     if (h_pond > 0) then
         fw_new = 1.0
     else if (h_rain > options%param%signif_rain .and. h_irr > 0) then
         ! weighted average, as suggested by FAO56
         fw_new = ((h_rain - options%param%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
-    else if (h_rain > options%param%signif_rain .and. h_irr < 0) then
+    else if (h_rain > options%param%signif_rain .and. h_irr == 0) then
         fw_new = 1.0
     else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing.
-    else ! No rain or irrigation, and ponding < 0
+    else ! No rain or irrigation, and no ponding
         fw_new = fw_old
     end if
 end function get_wet_fraction
@@ -59,10 +56,10 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
     thickness = soil_db(id)%thickness(1)
     t_fc = soil_db(id)%t_fc(1)
     t_wp = soil_db(id)%t_wp(1)
-    tew = (t_fc - 0.5*t_wp) * thickness
-    rew = tew * 0.4 ! IdrAgra_v2 approach. todo: revert after testing
-!    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! From IdrAgra tools, but not implemented in v2
-                                                      ! Caution! Can lead to rew < 0 in weird soils.
+    tew = (t_fc - 0.5*t_wp) * thickness ! todo: consider using t_res instead of 0.5*t_wp
+                                        ! currently, if t_res>0.5*t_wp, evaporation happens below residual water content.
+    rew = tew * 0.4                                   ! IdrAgra_v2 approach.
+!    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! IdrAgraTools approach. Caution! Can lead to rew < 0 in weird soils.
     h_fc = t_fc * thickness
 
     if (h_ >= h_fc - rew) then
@@ -71,10 +68,9 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
         h_de = h_fc - h_ ! depletion from field capacity
         kr = (tew - h_de)/(tew - rew) ! FAO 56 eq. 74
         !old results use kr = (t_ - t_res) / (t_fc - t_res)
-    else
+    else ! tew completely depleted
         kr = 0.0
     end if
-
 ! v2 approach (its equivalent, just messier because it doesn't use tew)
 !    if(h_soil>=h_rew) then    ! (h_rew = h_fc - rew)
 !        k_r=1
@@ -86,10 +82,9 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
 !    else ! h_soil < 0.5*h_wp
 !        k_r=0
 !    end if
-
-
     few = min(fe, fw) ! FAO56 eq. 75
-    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance
+!    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71. few*kc_max represents a maximum due to energy balance
+    ke = kr * (kc_max - kcb) * few ! IdrAgra_v2 approach (todo: verify the logic behind this - is this better than FAO56?)
     h_e = ke * h_et0
 end function evaporate
 

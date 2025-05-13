@@ -1,7 +1,7 @@
 ! This module contains procedures to read various input data
 module mod_initialization
 use mod_spacetime, only: get_sim_length
-use mod_utility, only: rk, ftoa, itoa
+use mod_utility, only: rk, ftoa, itoa, no_value
 use mod_cn_table, only: write_cn_table
 implicit none
 private
@@ -96,6 +96,7 @@ end type irrigation_method_database
 type inout_units
     integer :: out_bal
     integer :: iterations_log
+    integer :: out_lyr_mm
 end type
 
 !####### GLOBAL VARIABLES #######
@@ -188,11 +189,22 @@ subroutine read_crop_ts(crop_ts)
     crop_ts%lai = import_time_series(crop_folder, lai_file)
     crop_ts%height = import_time_series(crop_folder, height_file)
     crop_ts%cn_input_pheno = int(import_time_series(crop_folder, cn_input_pheno_file))
-
-    where (crop_ts%kcb < options%param%kc_min) ! todo: find a prettier way to make sure kcb is never lower than kc_min?
+    crop_ts%cn_input_pheno = 1
+    print *, 'Note: hydrologic condition used for CN calculation is set to 1 ("good") for every day and crop.'
+    where (crop_ts%kcb > 0.0 .and. crop_ts%kcb < options%param%kc_min) ! todo: find a prettier way to make sure kcb is never lower than kc_min?
         crop_ts%kcb = options%param%kc_min
     end where
-    print *, 'Note: kcb values lower than', ftoa(options%param%kc_min), 'were set to', trim(ftoa(options%param%kc_min)), '.'
+    print *, 'Note: kcb values > 0 and <', ftoa(options%param%kc_min), 'were set to', trim(ftoa(options%param%kc_min)), '.' 
+    ! todo: eventually decide whether kcb should be allowed to be lower than kc_min (even for bare soil: see FAO56)
+    where (crop_ts%lai < 0.0)
+        crop_ts%lai = 0.0
+    end where
+    where (crop_ts%height < 0.0)
+        crop_ts%height = 0.0
+    end where
+    where (crop_ts%root_z < 0.0)
+        crop_ts%root_z = 0.0
+    end where
     print *, 'Crop time series succesfully imported!'
 end subroutine read_crop_ts
 
@@ -235,7 +247,7 @@ subroutine set_default(soil_stat, cell)
     do j = 1, options%tot_cells
         id = cell(j)%soil_id
         soil_stat(j)%h_pond = 0.0
-        soil_stat(j)%fw = 1
+        soil_stat(j)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
         allocate(soil_stat(j)%lyr(soil_db(id)%num_layers))
         do i = 1, size(soil_stat(j)%lyr)
             soil_stat(j)%lyr(i)%h_ = soil_db(id)%thickness(i) * soil_db(id)%t_fc(i)
@@ -436,6 +448,9 @@ subroutine open_output_files()
 
     open(newunit=io_units%iterations_log, file='Output/iterations_log.txt', status='replace', action='write')
     write(io_units%iterations_log, *) "date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain"
+
+    open(newunit=io_units%out_lyr_mm, file='Output/lyr_mm.txt', status='replace', action='write')
+    write(io_units%out_lyr_mm, *) "t_"
 end subroutine open_output_files
 
 end module mod_initialization

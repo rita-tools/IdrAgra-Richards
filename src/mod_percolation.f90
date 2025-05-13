@@ -11,21 +11,21 @@ contains
 function percolate(h_, id, ly) result(h_perc)
     real(rk), intent(in) :: h_
     integer, intent(in) :: id, ly
-    real(rk) :: h_perc, t_, thickness, t_sat, t_res, ksat
+    real(rk) :: h_perc, t_, thickness, t_sat, t_res, k_sat
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)
     t_res = soil_db(id)%t_res(ly)
-    ksat = soil_db(id)%k_sat(ly)
+    k_sat = soil_db(id)%k_sat(ly)
 
-    t_ = h_ / (t_sat * thickness)
+    t_ = h_ / thickness
 
     if (t_ <= t_res) then
         h_perc = 0.0
     else if (t_ >= t_sat) then
-        h_perc = ksat
+        h_perc = k_sat
     else
-        h_perc = ksat * ((t_ - t_res) / (t_sat - t_res))**options%param%brooks_fit
+        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**options%param%brooks_fit
     end if
 end function percolate
 

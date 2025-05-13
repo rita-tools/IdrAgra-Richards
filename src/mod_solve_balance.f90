@@ -48,25 +48,26 @@ subroutine solve_cell_balance(                                     &
     
         layer_by_layer: do lyr_n = 1, size(lyr)
             h_next_lyr = merge(lyr(lyr_n+1)%h_, no_value, lyr_n < size(lyr)) ! Next layer's moisture, if it exists
-            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, date, cell, &
+            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, date, cell, h_runoff, &
             & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe, c_id, h_next_lyr) ! todo order arguments properly
         end do layer_by_layer
 
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, cell, h_pond, lyr, kc_max, tot_et, & 
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, cell, h_runoff, h_pond, lyr, kc_max, tot_et, & 
                                & h_e, h_inf, h_irr, fe, c_id, h_next_lyr)
     real(rk), intent(in) :: h_rain, h_et0, kcb, kc_max, tot_et, fe, h_next_lyr
     integer, intent(in) :: c_id, s_id, lyr_n, hr, cell
     character(len=10), intent(in) :: date
-    real(rk), intent(inout) :: h_pond, h_irr, fw
+    real(rk), intent(inout) :: h_pond, h_irr, fw, h_runoff
     real(rk), intent(out) :: h_inf, h_e
     type(soil_layer_status), intent(inout) :: lyr
 
     integer :: i
     real(rk) :: k_stress, h_t, h_og, h_old, h_new, h_, h_free_next_lyr, h_inf_pond, h_sat, h_before_it
     real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
+    h_sat = soil_db(s_id)%t_sat(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
     h_irr = 0.0 ! todo: implement irrigation
     h_inf_pond = 0.0 ! resets infiltration from pond
@@ -75,13 +76,17 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
                                    ! todo: find a way to avoid this variable, its messy
 
     ! Non-iterative part: adds incoming water to the layer
-    ! todo: inconsistently, infiltration is calculated immediatly when pond isn't present (due to daily cn calculation),
-    ! , but in the iterative part if h_pond > 0. Not necessarily a problem, but code is unclear.
+    ! todo: inconsistently, infiltration from rain is added immediatly (its calculated daily and divided by 24),
+    ! , but infiltration from pond is calculated in the iterative part. This is not necessarily a problem, but makes for unclear code.
     if (lyr_n == 1 .and. h_pond > 0) then
         h_pond = h_pond + h_rain
         h_perc = 0.0 ! resets percolation (actually redundant except for the very first call, but clearer)
     else if (lyr_n == 1) then
-        h_before_it = lyr%h_ + h_rain
+        h_before_it = lyr%h_ + h_rain ! This potentially causes moisture in the first layer to exceed saturation.
+                                      ! This happens because CN is adjusted for moisture only at the beginning of the day.
+                                      ! Even then, CN adjustment limits the % of rain that infiltrates, not the total amount, 
+                                      ! , meaning that a very high precipitation would still cause h_ to exceed saturation.
+                                      ! I think its reasonable to assume any excess to be lost to runoff. This is done after the iterative part.
     else
         h_before_it = lyr%h_ + h_perc ! adds percolation from the previous layer
     end if
@@ -93,12 +98,12 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
     h_new = lyr%h_                 ! h_ obtained after last iteration
     h_    = lyr%h_                 ! calculated after each iteration as ((h_new + h_old) / 2.0 + h_og) / 2.0
                                    ! Balance components (e, t, perc, inf_pond) are calculated using this value,
-                                   ! which represents the average moisture throughout the hour. 
+                                   ! , which represents the average moisture throughout the hour.
     do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
+                print *, date, " - pond is present in cell", itoa(cell), "at hour", trim(itoa(hr)), "with", ftoa(h_pond), "mm"
                 h_e = evaporate_pond(h_et0)
-                h_sat = soil_db(s_id)%k_sat(1) * soil_db(s_id)%thickness(1)
                 h_inf_pond = min(h_pond, h_sat-h_, soil_db(s_id)%k_sat(1))
             else
                 h_e = evaporate(kcb, lyr%h_, fe, fw, s_id, kc_max, h_et0)
@@ -130,11 +135,11 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
                                                           ! and the final state, kind of like calculating things midway through the hour.
                                                           ! So, h_og must be included.
                                                           ! Instead, lyr_h = (h_new - h_og) / 2.0 could be considered.
-            write(io_units%iterations_log, & 
-            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
-            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+!            write(io_units%iterations_log, & 
+!            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
+!            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
             if (i == options%n_iterations) print *, date, " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell),              &
-                                           & "did not reach stable state after", itoa(i), "iterations at hour", trim(itoa(hr)) &
+                                           & "did not reach stable state after", itoa(i), "iterations at hour", trim(itoa(hr))  &
                                            & , ". Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. "&
                                            & , "Acceptable difference:", ftoa(options%h_converg), "mm."
             h_old = h_new
@@ -143,6 +148,21 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
             exit  ! leaves the iteration loop
         end if
     end do
+
+    if (h_new > h_sat) then
+        if (lyr_n == 1) then ! only the first layer can (temporarily) exceed saturation
+            print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", &
+            & ftoa(h_new - h_sat), "mm. Excess water is lost to runoff. This is intended behaviour."
+            h_runoff = h_runoff + h_new - h_sat ! excess water is lost to runoff
+            h_new = h_sat  ! limits h_ to saturation
+        else 
+            print *, date, " - Error: layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", &
+            & ftoa(h_new - h_sat), "mm. This is not intended behaviour, since water flowing into deep layers should be limited &
+            & by saturation. Please investigate the problem within the code. Simulation will terminate"
+            stop
+        end if
+    end if
+
     if (lyr_n == 1) h_inf = merge(h_inf_pond, h_rain, h_inf_pond > 0.0)
     h_pond = h_pond - h_inf_pond  ! updates ponding water
     lyr%h_ = h_new  ! updates h_ with the last value calculated

@@ -38,16 +38,13 @@ function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
     integer, intent(in) :: s_id, c_id, cn_input_pheno
     real(rk), intent(in) :: lai, slope, h_
     integer :: group, class, condition
-    real(rk) :: cn, cn_adj, dummy_please_remove
+    real(rk) :: cn, cn_adj, dummy_please_remove_avoids_LAI_unused
 
-    dummy_please_remove = lai
+    dummy_please_remove_avoids_LAI_unused = lai
 
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
-!    print *, crop_db(1)%p_raw, crop_db(1)%cn_class
-!    print *, "crop id", c_id, "soil id", s_id, "group", group, "class", class
-
-    condition = 3 ! always good as in IdrAgrav2, temporarily
+    condition = 3 ! always good as in IdrAgrav2, temporarily. todo: implement condition based on LAI (below)
 !    if (lai < crop_db(c_id)%lai_max * 1/3) then
 !        condition = 1 ! poor
 !    else if (lai <= crop_db(c_id)%lai_max * 2/3) then
@@ -60,15 +57,10 @@ function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
 !        condition = 3 ! good
 !    end if
 
-!    print *, "lai", lai, "condition", condition, "group", group, "class", class
-
     cn = (cn_table(group, class, condition))
-!    print *, cn
 
     cn_adj = adjust_by_slope(cn, slope)
-
     cn_adj = adjust_by_pheno(cn_adj, cn_table(group, 8, 3), cn_input_pheno) ! from IdrAgrav2; todo: remove after testing; use hydr. condition instead
-
     cn_adj = adjust_by_moisture(cn_adj, s_id, h_)
 end function get_cn
 
@@ -78,7 +70,7 @@ function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better 
     real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
-    cn3 = cn * exp(0.00673*(100.0 - cn)) ! todo: apparently, cn3 can be found tabulated. Then, consider not using this empirical equation.
+    cn3 = cn * exp(0.00673*(100.0 - cn))
     cn_adj = ((cn3 - cn)/3.0)*(1.0 - 2.0*exp(-13.86*slope)) + cn
 end function adjust_by_slope
 
@@ -90,7 +82,7 @@ function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk) :: cn_adj
     select case (cn_input_pheno)
         case (0); cn_adj=cn_residue      ! soil cover = 0 (bare soil)
-        case (1); cn_adj=cn              ! soil cover = 1 (growing phase)
+        case (1); cn_adj=cn              ! soil cover = 1 (growing phase)   ! currently manually silenced by setting cn_input_pheno = 1
         case (2)                         ! soil cover = 2 (peak)
             cn_adj=2.0*cn - cn_residue
         case default
@@ -100,7 +92,7 @@ function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
 end function adjust_by_pheno!
 
 function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2 function. todo: find original source
-                                                         ! only difference: moisture adjustment is based on first layer's only
+                                                         ! only difference from original code: moisture adjustment is now based on first layer's only
     real(rk), intent(in) :: cn, h_
     integer, intent(in) :: s_id
     real(rk) :: cn1, cn3, t_, t_fc, t_wp, t_sat, cn_adj, t_midway
@@ -109,7 +101,7 @@ function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2
         ! cn3 is to be used for wet soil (~field capacity) --> less infiltration
         ! cn1 and cn3 values are obtained empirically, so that cn3 > cn > cn1:
     cn1 = cn - ((20.0*(100.0 - cn))/(100.0 - cn + exp(2.533 - 0.0636*(100.0 - cn))))
-    cn3 = cn * exp(0.00673*(100.0 - cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted.
+    cn3 = cn * exp(0.00673*(100.0 - cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.
     t_ = h_ / soil_db(s_id)%thickness(1)
     t_wp = soil_db(s_id)%t_wp(1)
     t_fc = soil_db(s_id)%t_fc(1)

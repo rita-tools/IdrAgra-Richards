@@ -1,4 +1,4 @@
-module mod_sim_loop
+module mod_sim_loop ! todo rename (mod_simulation?)
 use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db, cell_info
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
@@ -76,6 +76,9 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
             end if
         end do
     end do
+    write (io_units%out_lyr_mm, *) &
+    & soil(1)%lyr(1)%h_, soil(1)%lyr(2)%h_, soil(2)%lyr(1)%h_, soil(2)%lyr(2)%h_, &
+    & soil(3)%lyr(1)%h_, soil(3)%lyr(2)%h_, 0, 0
 end subroutine write_daily_outputs
 
 end module mod_sim_loop
