@@ -29,4 +29,7 @@ function percolate(h_, id, ly) result(h_perc)
     end if
 end function percolate
 
+! todo: implement capillary rise
+! function capillary_rise() result(h_cap_rise)
+
 end module mod_percolation

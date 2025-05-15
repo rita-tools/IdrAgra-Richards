@@ -85,6 +85,7 @@ type crop_properties_database
     real(rk) :: p_raw
     real(rk) :: root_distrib
     real(rk) :: lai_max
+    real(rk) :: a_intercept
 end type crop_properties_database
 
 type irrigation_method_database
@@ -345,7 +346,7 @@ subroutine import_crop_db(db)  ! todo: tidy up
     character(len=64) :: path = 'Input/Crop/'
     character(len=64) :: file_name = 'crop_parameters.txt'
     character(len=128) :: full_path
-    real(rk) :: p_raw, root_distrib, lai_max
+    real(rk) :: p_raw, root_distrib, lai_max, a
     character(len=128) :: dummy
 
     ! Determine the maximum crop id to allocate the array
@@ -358,7 +359,7 @@ subroutine import_crop_db(db)  ! todo: tidy up
     max_id = 0
     read(unit, '(A)', iostat=iostat) dummy  ! Skip header
     do
-        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max
+        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
         if (iostat /= 0) exit
         if (id > max_id) max_id = id
     end do
@@ -368,19 +369,21 @@ subroutine import_crop_db(db)  ! todo: tidy up
         db(i)%p_raw = -1.0
         db(i)%root_distrib = -1.0
         db(i)%lai_max = -1.0
-        db(i)%cn_class = -1
+        db(i)%cn_class = -1.0
+        db(i)%a_intercept = -1.0
     end do
     ! Second pass: Read the crop data and store it in the correct position
     rewind(unit)
     read(unit, '(A)', iostat=iostat) dummy  ! Skip header
     do
-        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max
+        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
         if (iostat /= 0) exit
         if (id >= 1 .and. id <= max_id) then
             db(id)%p_raw = p_raw
             db(id)%root_distrib = root_distrib
             db(id)%lai_max = lai_max
             db(id)%cn_class = cn_class
+            db(id)%a_intercept = a
         else
             print *, "Warning: Invalid crop id ", id, " found in file. Skipping..."
         end if
@@ -388,7 +391,7 @@ subroutine import_crop_db(db)  ! todo: tidy up
     close(unit)
     print *, "Crop database successfully imported!"
     print *, itoa(max_id), 'crops were found, excluding default condition (bare soil).'
-    db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0 ! default values for bare soil
+    db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0; db(0)%a_intercept = 0.0 ! default values for bare soil
     crop_db = db
 end subroutine import_crop_db
 

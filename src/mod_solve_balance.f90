@@ -2,7 +2,7 @@ module mod_solve_balance
 use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, io_units
 use mod_utility, only: rk, no_value, itoa, ftoa
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
-use mod_runoff, only: infiltrate, get_cn, get_runoff
+use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 implicit none
@@ -26,29 +26,34 @@ subroutine solve_cell_balance(                                     &
     character(len=10), intent(in) :: date
 
     real(rk), dimension(24) :: h_et024
-    real(rk), dimension(24) :: h_rain24
+    real(rk), dimension(24) :: h_inf24
     integer :: lyr_n, hr, i
-    real(rk) :: kc_max, tot_et, fe, cn, h_runoff, h_inf_rain, h_next_lyr, dummy_please_remove
+    real(rk) :: kc_max, tot_et, fe, cn, h_runoff, h_inf, h_next_lyr, h_intercept, h_eff_rain, dummy_please_remove
 
     dummy_please_remove = h_forecast
 
     ! daily part: calculates a few things at a daily time-step
-    call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! sets lyr%k_expl and lyr%et_frac for each layer
+    call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! updates lyr%k_expl and lyr%et_frac for each layer
+
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
-    fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56
+    fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56.
+                                                                          ! todo: consider passing h_eff_rain instead of h_rain.
+    h_intercept = calc_interception(h_rain, lai, c_id)
+    h_eff_rain = h_rain - h_intercept
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_input_pheno)
     h_runoff = get_runoff(cn, h_rain)
-    h_inf_rain = h_rain - h_runoff
+    if (h_runoff > h_eff_rain) h_runoff = h_eff_rain
+    h_inf = h_eff_rain - h_runoff
+    h_inf24 = to_hourly_rain(h_inf)
 
-    h_rain24 = to_hourly_rain(h_inf_rain)
     h_et024 = to_hourly_et0(h_et0)
     hour_by_hour: do hr = 1, 24
     tot_et = sum([(lyr(i)%h_t_day, i=1,size(lyr))]) + sum(h_e_day) ! last 24 hours t + e. Used in calculate_stress()
     
         layer_by_layer: do lyr_n = 1, size(lyr)
             h_next_lyr = merge(lyr(lyr_n+1)%h_, no_value, lyr_n < size(lyr)) ! Next layer's moisture, if it exists
-            call solve_layer_balance (hr, lyr_n, h_rain24(hr), h_et024(hr), kcb, fw, s_id, date, cell, h_runoff, &
+            call solve_layer_balance (hr, lyr_n, h_inf24(hr), h_et024(hr), kcb, fw, s_id, date, cell, h_runoff, &
             & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe, c_id, h_next_lyr) ! todo order arguments properly
         end do layer_by_layer
 
@@ -92,7 +97,6 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
     end if
 
     ! Iterative part
- 
 
     h_old = lyr%h_                 ! h_ obtained two iterations ago
     h_new = lyr%h_                 ! h_ obtained after last iteration
@@ -110,13 +114,13 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
             end if
         end if
         if (lyr%k_expl > 0) then
-            k_stress = calculate_stress(lyr, s_id, c_id, lyr_n, tot_et) 
+            k_stress = calculate_stress(lyr%h_, lyr%k_expl, s_id, c_id, lyr_n, tot_et) 
             h_t = h_et0 * lyr%et_frac * k_stress * kcb      ! From ET0 to actual transpiration
         else
             h_t = 0
         end if
         h_perc = percolate(lyr%h_, s_id, lyr_n) ! todo: consider reducing h_perc gradually according to h_next_lyr
-        if (h_next_lyr /= -1) then
+        if (h_next_lyr /= no_value) then
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
             h_perc = min(h_perc, h_free_next_lyr) ! limits percolation to the next layer's saturation deficit
         end if
@@ -152,7 +156,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
     if (h_new > h_sat) then
         if (lyr_n == 1) then ! only the first layer can (temporarily) exceed saturation
             print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", &
-            & ftoa(h_new - h_sat), "mm. Excess water is lost to runoff. This is intended behaviour."
+            & ftoa(h_new - h_sat), "mm. Excess water is lost to runoff. This is intended behaviour." ! todo: remove this after testing
             h_runoff = h_runoff + h_new - h_sat ! excess water is lost to runoff
             h_new = h_sat  ! limits h_ to saturation
         else 

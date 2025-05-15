@@ -3,20 +3,27 @@ module mod_runoff
     use mod_initialization, only: cn_table, soil_layer_status, soil_db, crop_db
     implicit none
     private
-    public :: infiltrate, get_cn, get_runoff
+    public :: calc_interception, get_cn, get_runoff
 
 contains
 
-function infiltrate(h_rain, ksat, h_inf_pond) result(h_inf)
-    real(rk), intent(in) :: h_rain, ksat
-    real(rk), intent(in), optional :: h_inf_pond
-    real(rk) :: h_inf
-    if (present(h_inf_pond)) then
-        h_inf = min(h_rain, ksat - h_inf_pond) ! if some water already infiltrated from pond
+! Calculates the amount of above canopy water (rain and/or irrigation) that is intercepted. 
+! References: Von Hoyningen-Hune (1983) and Braden (1985).
+pure function calc_interception(h_above_canopy, lai, c_id) result(h_intercept)
+    real(rk), intent(in) :: h_above_canopy, lai
+    integer, intent(in) :: c_id
+    real(rk) :: h_intercept, a, f_covered
+    if (lai == 0 .or. h_above_canopy == 0) then
+        h_intercept = 0.0
     else
-        h_inf = min(h_rain, ksat)
+        f_covered = min(1.0, lai/3.0) ! todo: consider using f_covered used in few calculation instead
+                                      ! tried, tends to stabilize f_covered, keeping between 0.4 and 0.9.
+                                      ! however it seems it overestimates covered fraction in low LAI, e.g. lai 0.8 -> f_covered 0.55
+                                      ! also a few days have completely different results depending on method e.g. 0.05 vs 1. Probably LAI is safer.
+        a = crop_db(c_id)%a_intercept
+        h_intercept = a * lai * (1.0 - (1.0 / (1.0 + ((f_covered * h_above_canopy) /(a * lai)))))
     end if
-end function infiltrate
+end function
 
 ! calcuates the runoff amount for the day
 function get_runoff(cn, h_rain) result(runoff)
