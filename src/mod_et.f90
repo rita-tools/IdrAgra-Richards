@@ -174,7 +174,7 @@ function calculate_stress(h_, k_expl, s_id, c_id, lyr_n, et_last_24h) result(k_s
     else
         lay_depletion = (h_fc - h_) * k_expl
         dry_stress = (taw - lay_depletion) / (taw - raw) ! FAO 56 eq. 84
-        ! todo: how to deal with rice? FAO's p value refers to saturation instead of TAW
+        ! todo: how to deal with rice? FAO's "p" refers to saturation instead of TAW
     end if
     wet_stress = 999  ! todo implement waterlogging stress
     k_stress = min (dry_stress, wet_stress)
