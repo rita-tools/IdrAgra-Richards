@@ -3,7 +3,7 @@ use mod_initialization, only: options, weather_time_series, crop_time_series, so
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itoa
-use mod_outputfiles, only: write_daily_outputs
+use mod_output, only: write_daily_outputs
 implicit none
 private
 public :: execute_sim_loop

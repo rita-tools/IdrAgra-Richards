@@ -28,7 +28,7 @@ type simulation_options
     integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
     real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    type(parameters) :: param ! todo: consider moving outside of this type (although it would mean having two global variables instead of one)
+    type(parameters) :: param ! todo: consider moving outside of options (although it would mean having two global variables instead of one)
 end type
 
 type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
@@ -240,7 +240,7 @@ function import_time_series(path, file_name) result(output_variable)
     close (unit)
 end function import_time_series
 
-subroutine set_default(soil_stat, cell)
+subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Its not really needed, but it's probably better to do it
     type(soil_status), allocatable, intent(out) :: soil_stat(:)
     type(cell_info), intent(in) :: cell(:)
     integer :: j, i, id

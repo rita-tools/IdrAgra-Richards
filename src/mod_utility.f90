@@ -4,8 +4,8 @@ implicit none
 private
 public :: rk, no_value, itoa, ftoa
 
-! Symbolic names for kind types of single- and double-precision reals. Keep code tighter.
 ! NOTE! Make sure to "make cleanall" after changing precision.
+! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
 integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128

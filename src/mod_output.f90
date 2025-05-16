@@ -1,4 +1,4 @@
-module mod_outputfiles
+module mod_output
 use mod_initialization, only: soil_status, cell_info, weather_time_series, options, io_units, soil_db
 use mod_utility, only: rk, itoa, ftoa
 implicit none
@@ -57,4 +57,4 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     & soil(3)%lyr(1)%h_, soil(3)%lyr(2)%h_, 0, 0
 end subroutine write_daily_outputs
 
-end module mod_outputfiles
+end module mod_output

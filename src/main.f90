@@ -2,7 +2,7 @@
 program main
     use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, cell_info
     use mod_sim_loop, only: execute_sim_loop
-    use mod_outputfiles, only: print_outputs
+    use mod_output, only: print_outputs
     use mod_utility, only: ftoa, rk
     implicit none
     type(weather_time_series) :: weather
@@ -10,6 +10,7 @@ program main
     type(soil_status), allocatable :: soil(:)
     type(cell_info), allocatable :: cell(:)
     integer :: start, end, rate
+    real(rk) :: time
 
     call system_clock(start, count_rate=rate)
 
@@ -24,7 +25,8 @@ program main
     call print_outputs(soil)
 
     call system_clock(end, count_rate=rate)
-
-    print *, "Program execution completed! It took", ftoa(real(end-start, kind = rk)/real(rate, kind = rk)), "seconds."
+    time = real(end - start, kind = rk)/real(rate, kind = rk)
+    print *, "Program execution completed! It took", ftoa(time), "seconds."
+    if (time < 1) print *, "Woah! That was fast."
 
 end program main
