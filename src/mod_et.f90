@@ -3,9 +3,25 @@ module mod_et
     use mod_utility, only: rk, itoa, ftoa
     implicit none
     private
-    public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
+    public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
+            & , get_exposed_fraction, adjust_p
 
 contains
+
+! Sets the daily p_raw value, adjusting the crop parameter value according to daily et
+function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
+    real(rk), intent(in) :: h_et0, kc_max, kcb, few
+    integer, intent(in) :: c_id
+    real(rk) :: p, h_t_pot, h_e_pot
+
+    ! calculates daily evapotranspiration assuming unlimited water availability
+    h_t_pot = kcb * h_et0
+    h_e_pot = few * (kc_max - kcb) * h_et0 ! todo: is it conceptually right to consider few < 1? Isn't this evaporation entirely "potential"?
+                                           ! FAO56 is ambiguous in this regard (see early chapter 8), but makes it sound like
+                                           ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
+                                           ! (Without few, equation would boil down to h_et_pot = kc_max * h_et0)
+    p = crop_db(c_id)%p_raw + 0.04 * (5.0 - (h_e_pot + h_t_pot))
+end function adjust_p
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
 function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
@@ -49,10 +65,10 @@ function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     f_exposed = 1.0 - f_covered
 end function get_exposed_fraction
 
-function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
-    real(rk), intent(in) :: kcb, h_, kc_max, h_et0, fe, fw
+function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
+    real(rk), intent(in) :: kcb, h_, kc_max, h_et0, few
     integer, intent(in) :: id
-    real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, few, h_fc
+    real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, h_fc
     ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
     ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
     thickness = soil_db(id)%thickness(1)
@@ -74,7 +90,6 @@ function evaporate(kcb, h_, fe, fw, id, kc_max, h_et0) result(h_e)
         kr = 0.0
     end if
 
-    few = min(fe, fw) ! FAO56 eq. 75
 !    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71.
     ke = kr * (kc_max - kcb) * few ! IdrAgra_v2 approach (todo: verify the logic behind this - is this better than FAO56?)
     h_e = ke * h_et0
@@ -153,20 +168,17 @@ end function get_weight
 !   - 2. comparing it with the current water content of each layer
 ! Note that RAW adustment affects all layers equally, while depletion is layer-specific.
 !TODO: should we allow other layers to compensate for layer-specific stress?
-function calculate_stress(h_, k_expl, s_id, c_id, lyr_n, et_last_24h) result(k_stress)
-    real(rk), intent(in) :: h_, k_expl, et_last_24h
-    integer, intent(in) :: s_id, lyr_n, c_id
+function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
+    real(rk), intent(in) :: h_, k_expl, p
+    integer, intent(in) :: s_id, lyr_n
 
-    real(rk) :: k_stress, dry_stress, wet_stress, h_fc, h_wp, raw, taw, p, lay_depletion
+    real(rk) :: k_stress, dry_stress, wet_stress, h_fc, h_wp, raw, taw, lay_depletion
 
     h_fc = soil_db(s_id)%t_fc(lyr_n) * soil_db(s_id)%thickness(lyr_n)
     h_wp = soil_db(s_id)%t_wp(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
-    p = crop_db(c_id)%p_raw + 0.04*(5.0 - et_last_24h) ! p adjustment (FAO 56 chapter 8)
-                                                       ! (RAW decreases in hot-dry weather, i.e. when ET is higher)
-                                                       ! todo: verify whether to consider stress in et_last_24h (v2 doesn't)
-    taw = (h_fc - h_wp) * k_expl ! FAO 56 eq. 82 re-elaborated to account for soil layers
-    raw = max(0.1, min(0.8, p)) * taw            ! FAO 56 eq. 83 (max-min ensures 0.1<=p<=0.8 without modifying the value itself)
+    taw = (h_fc - h_wp) * k_expl      ! FAO 56 eq. 82 re-elaborated to account for soil layers
+    raw = max(0.1, min(0.8, p)) * taw ! FAO 56 eq. 83
     if (h_ <= h_wp) then
         dry_stress = 0 ! max stress (no transpiration)
     else if (h_ >= h_fc - raw) then

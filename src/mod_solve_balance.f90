@@ -1,7 +1,8 @@
 module mod_solve_balance
 use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, io_units
 use mod_utility, only: rk, no_value, itoa, ftoa
-use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72, get_exposed_fraction
+use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
+                & , get_exposed_fraction, adjust_p
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
@@ -15,7 +16,7 @@ contains
 ! gets called from mod_sim_loop
 subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
-    &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
+    &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop   todo: do we assume that kcb is valid in our climate? Or should we adjust it using FAO 56 eq. 70? If so, should we do it on a daily, yearly or multi-year basis?
     &    s_id, h_pond, fw, lyr, h_e_day, h_inf_day,                &!<--soil
     &    h_irr_day, slope, irr_method, cn_input_pheno, date, cell  )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
@@ -27,11 +28,10 @@ subroutine solve_cell_balance(                                     &
 
     real(rk), dimension(24) :: h_et024
     real(rk), dimension(24) :: h_inf24
-    integer :: lyr_n, hr, i
-    real(rk) :: kc_max, tot_et, fe, cn, h_runoff, h_inf, h_next_lyr, h_intercept, h_eff_rain, dummy_please_remove
+    integer :: lyr_n, hr
+    real(rk) :: kc_max, fe, cn, h_runoff, h_inf, h_next_lyr, h_intercept, h_eff_rain, dummy_please_remove, few, p_raw
 
     dummy_please_remove = h_forecast
-
     ! daily part: calculates a few things at a daily time-step
     call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! updates lyr%k_expl and lyr%et_frac for each layer
 
@@ -39,6 +39,8 @@ subroutine solve_cell_balance(                                     &
     fe = get_exposed_fraction(kc_max, kcb, height)
     fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56.
                                                                           ! todo: consider passing h_eff_rain instead of h_rain.
+    few = min(fe, fw) ! FAO56 eq. 75
+    p_raw = adjust_p(h_et0, kc_max, kcb, c_id, few)
     h_intercept = calc_interception(h_rain, lai, c_id)
     h_eff_rain = h_rain - h_intercept
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_input_pheno)
@@ -49,23 +51,22 @@ subroutine solve_cell_balance(                                     &
 
     h_et024 = to_hourly_et0(h_et0)
     hour_by_hour: do hr = 1, 24
-    tot_et = sum([(lyr(i)%h_t_day, i=1,size(lyr))]) + sum(h_e_day) ! last 24 hours t + e. Used in calculate_stress()
-    
+
         layer_by_layer: do lyr_n = 1, size(lyr)
             h_next_lyr = merge(lyr(lyr_n+1)%h_, no_value, lyr_n < size(lyr)) ! Next layer's moisture, if it exists
-            call solve_layer_balance (hr, lyr_n, h_inf24(hr), h_et024(hr), kcb, fw, s_id, date, cell, h_runoff, &
-            & h_pond, lyr(lyr_n), kc_max, tot_et, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), fe, c_id, h_next_lyr) ! todo order arguments properly
+            call solve_layer_balance (hr, lyr_n, h_inf24(hr), h_et024(hr), kcb, few, s_id, date, cell, h_runoff, &
+            & h_pond, lyr(lyr_n), kc_max, p_raw, h_e_day(hr), h_inf_day(hr), h_irr_day(hr), h_next_lyr) ! todo order arguments properly
         end do layer_by_layer
 
     end do hour_by_hour
 end subroutine solve_cell_balance
 
-subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, cell, h_runoff, h_pond, lyr, kc_max, tot_et, & 
-                               & h_e, h_inf, h_irr, fe, c_id, h_next_lyr)
-    real(rk), intent(in) :: h_rain, h_et0, kcb, kc_max, tot_et, fe, h_next_lyr
-    integer, intent(in) :: c_id, s_id, lyr_n, hr, cell
+subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, cell, h_runoff, h_pond, lyr, kc_max, p_raw, & 
+                               & h_e, h_inf, h_irr, h_next_lyr)
+    real(rk), intent(in) :: h_rain, h_et0, kcb, kc_max, p_raw, few, h_next_lyr
+    integer, intent(in) :: s_id, lyr_n, hr, cell
     character(len=10), intent(in) :: date
-    real(rk), intent(inout) :: h_pond, h_irr, fw, h_runoff
+    real(rk), intent(inout) :: h_pond, h_irr, h_runoff
     real(rk), intent(out) :: h_inf, h_e
     type(soil_layer_status), intent(inout) :: lyr
 
@@ -106,15 +107,15 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, fw, s_id, date, c
     do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
-                print *, date, " - pond is present in cell", itoa(cell), "at hour", trim(itoa(hr)), "with", ftoa(h_pond), "mm"
+                print *, date, " - pond is present in cell", itoa(cell), "at hour", trim(itoa(hr)), "with", ftoa(h_pond), "mm" ! for testing
                 h_e = evaporate_pond(h_et0)
                 h_inf_pond = min(h_pond, h_sat-h_, soil_db(s_id)%k_sat(1))
             else
-                h_e = evaporate(kcb, lyr%h_, fe, fw, s_id, kc_max, h_et0)
+                h_e = evaporate(kcb, lyr%h_, few, s_id, kc_max, h_et0)
             end if
         end if
         if (lyr%k_expl > 0) then
-            k_stress = calculate_stress(lyr%h_, lyr%k_expl, s_id, c_id, lyr_n, tot_et) 
+            k_stress = calculate_stress(lyr%h_, lyr%k_expl, s_id, lyr_n, p_raw)
             h_t = h_et0 * lyr%et_frac * k_stress * kcb      ! From ET0 to actual transpiration
         else
             h_t = 0

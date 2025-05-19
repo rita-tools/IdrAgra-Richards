@@ -17,11 +17,10 @@ program main
     ! Imports files and initialize variables
     call initialize_sim(weather, crop, soil, cell)
 
-    ! Actually runs the simulation
+    ! Actually runs the simulation + prints output files, which are kept open throughout the simulation
     call execute_sim_loop(weather, crop, soil, cell)
 
-    ! Prints final condition on screen - writing to file as of now pertains to execute_sim_loop
-    !                                    (files are kept open throughout the simulation, and filled day by day)
+    ! Prints final condition on screen
     call print_outputs(soil)
 
     call system_clock(end, count_rate=rate)
