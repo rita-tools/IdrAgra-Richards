@@ -1,1 +1,0 @@
- date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
