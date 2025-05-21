@@ -15,7 +15,7 @@ real(rk), parameter :: no_value = -9999.0 ! useful in merge() statements when ar
 contains
 
 ! integer (I) to string (A) conversion
-function itoa(value) result(string)
+pure function itoa(value) result(string)
     integer, intent(in) :: value
     character(len=:), allocatable :: string
     character(len=32) :: dummy
@@ -24,7 +24,7 @@ function itoa(value) result(string)
 end function itoa
 
 ! real (F) to string (A) conversion
-function ftoa(value) result(string)
+pure function ftoa(value) result(string)
     real(rk), intent(in) :: value
     character(len=:), allocatable :: string
     character(len=32) :: dummy

@@ -8,7 +8,7 @@ module mod_percolation
 contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-function percolate(h_, id, ly) result(h_perc)
+pure function percolate(h_, id, ly) result(h_perc)
     real(rk), intent(in) :: h_
     integer, intent(in) :: id, ly
     real(rk) :: h_perc, t_, thickness, t_sat, t_res, k_sat

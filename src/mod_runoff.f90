@@ -26,7 +26,7 @@ pure function calc_interception(h_above_canopy, lai, c_id) result(h_intercept)
 end function
 
 ! calcuates the runoff amount for the day
-function get_runoff(cn, h_rain) result(runoff)
+pure function get_runoff(cn, h_rain) result(runoff)
     real(rk), intent(in) :: cn, h_rain
     real(rk) :: s, init_abs, runoff
 
@@ -41,7 +41,7 @@ end function get_runoff
 
 ! consults cn_table to get the CN value for the cell/day combination, 
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
-function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
+pure function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
     integer, intent(in) :: s_id, c_id, cn_input_pheno
     real(rk), intent(in) :: lai, slope, h_
     integer :: group, class, condition
@@ -73,7 +73,7 @@ end function get_cn
 
 ! Adjusts cn depending on the slope of the cell. 
 ! This approach is implemented in EPIC, and is also suggested in the SWAT manual.
-function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird 
+pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird 
     real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
@@ -82,7 +82,7 @@ function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better 
 end function adjust_by_slope
 
 ! mirrors the IdrAgrav2 function. todo : after testing, change!
-function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
+pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk), intent(in) :: cn
     integer, intent(in) :: cn_residue
     integer, intent(in) :: cn_input_pheno
@@ -93,12 +93,11 @@ function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
         case (2)                         ! soil cover = 2 (peak)
             cn_adj=2.0*cn - cn_residue
         case default
-            print *, "Error in phenological parameters (CN)"
-            cn_adj = cn_residue
+            cn_adj = cn
     end select
 end function adjust_by_pheno!
 
-function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2 function. todo: find original source
+pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2 function. todo: find original source
                                                          ! only difference from original code: moisture adjustment is now based on first layer's only
     real(rk), intent(in) :: cn, h_
     integer, intent(in) :: s_id

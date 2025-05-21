@@ -12,7 +12,7 @@ contains
 
 ! for each year of simulation, sums 365 (366 if leap year) to sim_length. 
 ! treats all years as full-years (365/366 days), and corrects for mid-year start/end dates at the end.
-function get_sim_length(start_year, start_doy, end_year, end_doy) result(sim_length)
+pure function get_sim_length(start_year, start_doy, end_year, end_doy) result(sim_length)
     integer, intent(in) :: start_year, start_doy, end_year, end_doy
     integer :: sim_length
     integer :: start_buffer, end_buffer, year
@@ -28,14 +28,14 @@ function get_sim_length(start_year, start_doy, end_year, end_doy) result(sim_len
 end function get_sim_length
 
 ! returns .true. when input year is a leap year
-logical function is_leap(year) result(result)
+logical pure function is_leap(year) result(result)
     integer, intent(in) :: year
     result = mod(year, 4) == 0 .and.                      &
     &        (mod(year, 100) /= 0 .or. mod(year, 400) == 0)
 end function is_leap
 
 ! updates doy and year to use in the next day of simulation
-subroutine update_doy(doy, year)
+pure subroutine update_doy(doy, year)
     integer, intent(inout) :: doy, year
     doy = doy + 1
     if (doy == merge(367, 366, is_leap(year))) then
@@ -44,7 +44,7 @@ subroutine update_doy(doy, year)
     end if
 end subroutine update_doy
 
-function get_date_string(year, in_doy, eu_date) result(date_str)
+pure function get_date_string(year, in_doy, eu_date) result(date_str)
     integer, intent(in) :: year, in_doy
     logical, intent(in) :: eu_date
     character(len=10) :: date_str
@@ -67,11 +67,11 @@ function get_date_string(year, in_doy, eu_date) result(date_str)
     end if
 end function get_date_string
 
-function to_hourly_et0(h_et0) result(h_et0_24)
+pure function to_hourly_et0(h_et0) result(h_et0_24)
     real(rk), intent(in) :: h_et0
     real(rk), dimension(24) :: h_et0_24
     integer :: i
-    real(rk),dimension(24),parameter :: cost_fet0 =  &  ! todo: Reference for these values? Why night-time local peak (3 am)?
+    real(rk),dimension(24),parameter :: cost_fet0 =  &  ! todo: Reference for these values? Why night-time local peak (3-4 am)?
     &   (/0.001784677,&
     &     0.001640849,&
     &     0.002308392,&
@@ -101,7 +101,7 @@ function to_hourly_et0(h_et0) result(h_et0_24)
     end do
 end function to_hourly_et0
 
-function to_hourly_rain(h_rain) result(h_rain_24)
+pure function to_hourly_rain(h_rain) result(h_rain_24)
     real(rk), intent(in) :: h_rain
     real(rk), dimension(24) :: h_rain_24
     h_rain_24 = h_rain / 24

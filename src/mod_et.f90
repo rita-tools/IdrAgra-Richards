@@ -9,7 +9,7 @@ module mod_et
 contains
 
 ! Sets the daily p_raw value, adjusting the crop parameter value according to daily et
-function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
+pure function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
     real(rk), intent(in) :: h_et0, kc_max, kcb, few
     integer, intent(in) :: c_id
     real(rk) :: p, h_t_pot, h_e_pot
@@ -24,7 +24,7 @@ function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
 end function adjust_p
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
-function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
+pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
     integer, intent(in) :: irr_method
     real(rk) :: fw_new
@@ -54,7 +54,7 @@ pure function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
 end function fao56_eq72
 
 ! estimates fe based on FAO56 approach
-function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
+pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     real(rk), intent(in) :: kc_max, kcb, h
     real(rk) :: f_exposed, kc_min, f_covered
     kc_min = options%param%kc_min
@@ -65,7 +65,7 @@ function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     f_exposed = 1.0 - f_covered
 end function get_exposed_fraction
 
-function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
+pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
     real(rk), intent(in) :: kcb, h_, kc_max, h_et0, few
     integer, intent(in) :: id
     real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, h_fc
@@ -96,7 +96,7 @@ function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
 end function evaporate
 
 ! Tentative function for evaporation to be used when h_pond > 0.
-function evaporate_pond(h_et0) result(h_e)
+pure function evaporate_pond(h_et0) result(h_e)
     real(rk), intent(in) :: h_et0
     real(rk) :: h_e
     h_e = h_et0  ! TODO implement an actual equation (look into pan evaporation?)
@@ -153,7 +153,7 @@ end subroutine distribute_et
 
 ! Used in distribute_et (above). Gives different layers different weights in ET distribution,
 ! , based on average depth (through root_distrib parameter), exploration fraction, and thickness
-function get_weight(c_id, depth, thickness, k_expl) result(w)
+pure function get_weight(c_id, depth, thickness, k_expl) result(w)
     real(rk), intent(in) :: depth, thickness, k_expl
     integer, intent(in) :: c_id
     real(rk) :: w, avg_lay_depth
@@ -168,7 +168,7 @@ end function get_weight
 !   - 2. comparing it with the current water content of each layer
 ! Note that RAW adustment affects all layers equally, while depletion is layer-specific.
 !TODO: should we allow other layers to compensate for layer-specific stress?
-function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
+pure function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
     real(rk), intent(in) :: h_, k_expl, p
     integer, intent(in) :: s_id, lyr_n
 
