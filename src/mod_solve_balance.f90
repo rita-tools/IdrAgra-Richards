@@ -6,6 +6,7 @@ use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, ge
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
+use mod_irrigation, only: calculate_daily_irrigation
 implicit none
 private
 public :: solve_cell_balance
@@ -34,7 +35,8 @@ subroutine solve_cell_balance(                                     &
     dummy_please_remove = h_forecast
     ! daily part: calculates a few things at a daily time-step
     call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! updates lyr%k_expl and lyr%et_frac for each layer
-
+    
+    h_irr_day = calculate_daily_irrigation(irr_method, lyr, date, s_id)
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
     fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56.
@@ -75,7 +77,6 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
     h_sat = soil_db(s_id)%t_sat(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
-    h_irr = 0.0 ! todo: implement irrigation
     h_inf_pond = 0.0 ! resets infiltration from pond
     h_og  = lyr%h_                 ! h_ at the end of the previous time-step ("original").
     h_before_it = lyr%h_           ! Similar to h_og, but already includes infiltration and percolation from the previous layer.
@@ -85,10 +86,10 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     ! todo: inconsistently, infiltration from rain is added immediatly (its calculated daily and divided by 24),
     ! , but infiltration from pond is calculated in the iterative part. This is not necessarily a problem, but makes for unclear code.
     if (lyr_n == 1 .and. h_pond > 0) then
-        h_pond = h_pond + h_rain
+        h_pond = h_pond + h_rain + h_irr
         h_perc = 0.0 ! resets percolation (actually redundant except for the very first call, but clearer)
     else if (lyr_n == 1) then
-        h_before_it = lyr%h_ + h_rain ! This potentially causes moisture in the first layer to exceed saturation.
+        h_before_it = lyr%h_ + h_rain + h_irr ! This potentially causes moisture in the first layer to exceed saturation.
                                       ! This happens because CN is adjusted for moisture only at the beginning of the day.
                                       ! Even then, CN adjustment limits the % of rain that infiltrates, not the total amount, 
                                       ! , meaning that a very high precipitation would still cause h_ to exceed saturation.
@@ -97,7 +98,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
         h_before_it = lyr%h_ + h_perc ! adds percolation from the previous layer
     end if
 
-    ! Iterative part
+    ! Iterative part: here are all processes that depend on soil moisture
 
     h_old = lyr%h_                 ! h_ obtained two iterations ago
     h_new = lyr%h_                 ! h_ obtained after last iteration

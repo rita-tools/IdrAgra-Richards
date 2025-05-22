@@ -21,6 +21,7 @@ type parameters
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
+    integer :: sim_mode
     logical :: dynamic_rasters, hourly_data
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
@@ -134,6 +135,7 @@ subroutine initialize_sim(weather, crop, soil, cell)
 end subroutine initialize_sim
 
 subroutine read_user_options()
+    options%sim_mode = 1
     options%dynamic_rasters = .true.
     options%start_year = 2020
     options%end_year = 2020
@@ -395,11 +397,11 @@ subroutine import_crop_db(db)  ! todo: tidy up
     crop_db = db
 end subroutine import_crop_db
 
-function import_irr_db() result (db)
+function import_irr_db() result (db) ! todo: actually read from file. 
     type(irrigation_method_database), allocatable :: db(:)
     allocate(db(1))
     db(1)%id = 1
-    db(1)%above_canopy = .true.
+    db(1)%above_canopy = .false.
     db(1)%fw = 1
 end function import_irr_db
 
