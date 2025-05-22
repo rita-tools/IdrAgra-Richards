@@ -112,7 +112,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
-                print *, date, " - pond is present in cell", itoa(cell), "at hour", trim(itoa(hr)), "with", ftoa(h_pond), "mm" ! for testing
+                print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", ftoa(h_pond), "mm" ! for testing
                 h_e = evaporate_pond(h_et0)
                 h_inf_pond = min(h_pond, h_sat-h_, soil_db(s_id)%k_sat(1))
             else
@@ -161,9 +161,9 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
     if (h_new > h_sat) then
         if (lyr_n == 1) then ! only the first layer can (temporarily) exceed saturation
-            print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", &
-            & ftoa(h_new - h_sat), "mm. Excess water is lost to runoff. This is intended behaviour." ! todo: remove this after testing
-            h_runoff = h_runoff + h_new - h_sat ! excess water is lost to runoff
+            print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by", &
+            & ftoa(h_new - h_sat), "mm. Excess water is temporarily stored as ponding water. This is intended behaviour." ! todo: remove this after testing
+            h_pond = h_pond + (h_new - h_sat) ! excess water is stored as ponding water
             h_new = h_sat  ! limits h_ to saturation
         else 
             print *, date, " - Error: layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", &

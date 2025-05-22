@@ -96,6 +96,7 @@ type irrigation_method_database
     real(rk) :: fw
     real(rk), dimension(24) :: irrig_hours
     real(rk) :: trigger
+    real(rk) :: eff
 end type irrigation_method_database
 
 type inout_units
@@ -406,8 +407,8 @@ function import_irr_db() result (db) ! todo: actually read from file.
     db(1)%above_canopy = .false.
     db(1)%fw = 1
     db(1)%irrig_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
-    db(1)%trigger = 0.7
-
+    db(1)%trigger = 0.5
+    db(1)%eff = 0.6
 end function import_irr_db
 
 function import_cell_info() result(cell)

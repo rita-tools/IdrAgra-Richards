@@ -20,7 +20,7 @@ pure function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
                                            ! FAO56 is ambiguous in this regard (see early chapter 8), but makes it sound like
                                            ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
                                            ! (Without few, equation would boil down to h_et_pot = kc_max * h_et0)
-    p = crop_db(c_id)%p_raw + 0.04 * (5.0 - (h_e_pot + h_t_pot))
+    p = max(0.1, min(0.8, crop_db(c_id)%p_raw + 0.04 * (5.0 - (h_e_pot + h_t_pot))))
 end function adjust_p
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
@@ -178,7 +178,7 @@ pure function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
     h_wp = soil_db(s_id)%t_wp(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
     taw = (h_fc - h_wp) * k_expl      ! FAO 56 eq. 82 re-elaborated to account for soil layers
-    raw = max(0.1, min(0.8, p)) * taw ! FAO 56 eq. 83
+    raw = p * taw ! FAO 56 eq. 83
     if (h_ <= h_wp) then
         dry_stress = 0 ! max stress (no transpiration)
     else if (h_ >= h_fc - raw) then
