@@ -1,4 +1,5 @@
-! This module contains procedures to read various input data
+! This module contains procedures to read various input data.
+! It also contains most derived types and global variables that are used in other modules.
 module mod_initialization
 use mod_spacetime, only: get_sim_length
 use mod_utility, only: rk, ftoa, itoa, no_value
@@ -21,7 +22,7 @@ type parameters
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
-    integer :: sim_mode
+    integer :: sim_mode = 1
     logical :: dynamic_rasters, hourly_data
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
@@ -93,6 +94,8 @@ type irrigation_method_database
     integer :: id
     logical :: above_canopy
     real(rk) :: fw
+    real(rk), dimension(24) :: irrig_hours
+    real(rk) :: trigger
 end type irrigation_method_database
 
 type inout_units
@@ -118,24 +121,23 @@ subroutine initialize_sim(weather, crop, soil, cell)
     type(soil_status), allocatable, intent(out) :: soil(:)
     type(cell_info), allocatable, intent(out) :: cell(:)
 
-    call read_user_options()                  ! reads and stores grid size, simulation mode, start and end date, dynamic_rasters(boolean)
+    ! todo: which of these subroutines can be converted to functions?
+    call read_user_options()                  ! reads and stores simulation mode, start and end date, dynamic_rasters(boolean)... 
     cell = import_cell_info() 
     options%tot_cells = size(cell)
-!    call read_rasters()                       ! receives input maps from IdrAgraTools. Could overlay them to define final boundaries, if not already done in IdrAgraTools
-    call read_weather_ts(weather)             ! receives and stores weather time series
-    call read_crop_ts(crop)                   ! receives and stores crop-related time series (from cropcoeff)
+    call read_weather_ts(weather)             ! reads and stores weather time series
+    call read_crop_ts(crop)                   ! reads and stores crop-related time series (todo: implement cropcoeff's calculations)
     soil_db = import_soil_db()
-    call import_crop_db(crop_db) ! as a function, couldn't pass the zero index allocation properly. Consider changing import_soil_db to a subroutine aswell.
+    call import_crop_db(crop_db) ! needs to be a subroutine to pass the zero index allocation properly. Consider changing import_soil_db to a subroutine aswell, for consistency.
     irr_db = import_irr_db()
     cn_table = write_cn_table()
     call set_default(soil, cell)
 !    call add_events()
     call open_output_files()
     print *, "Simulation initialization complete."
-end subroutine initialize_sim
+end subroutine initialize_sim ! --> goes back to main.f90
 
 subroutine read_user_options()
-    options%sim_mode = 1
     options%dynamic_rasters = .true.
     options%start_year = 2020
     options%end_year = 2020
@@ -284,14 +286,14 @@ function import_soil_db() result(db)
     do
         read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
         if (iostat /= 0) exit
-        soil = -1
+        soil = no_value
         do i = 1, num_soils
             if (id_list(i) == soil_id) then
                 soil = i
                 exit
             end if
         end do
-        if (soil == -1) then  ! New soil_id found
+        if (soil == no_value) then  ! New soil_id found
             num_soils = num_soils + 1
             id_list(num_soils) = soil_id
             n_layers(num_soils) = 1
@@ -317,7 +319,7 @@ function import_soil_db() result(db)
         if (iostat /= 0) exit
         
         ! Find corresponding soil index (matching order in `id_list(:)`) 
-        soil = -1
+        soil = no_value
         do i = 1, num_soils
             if (id_list(i) == soil_id) then
                 soil = i
@@ -325,7 +327,7 @@ function import_soil_db() result(db)
             end if
         end do
         
-        if (soil /= -1 .and. layer <= db(soil)%num_layers) then
+        if (soil /= no_value .and. layer <= db(soil)%num_layers) then
             db(soil)%thickness(layer) = thickness
             db(soil)%k_sat(layer)  = ksat
             db(soil)%t_sat(layer) = t_sat
@@ -368,11 +370,11 @@ subroutine import_crop_db(db)  ! todo: tidy up
     allocate(db(0:max_id)) ! Array is zero-indexed to allow for bare soil (id=0)
     ! Initialize all entries to default values
     do i = 1, max_id
-        db(i)%p_raw = -1.0
-        db(i)%root_distrib = -1.0
-        db(i)%lai_max = -1.0
-        db(i)%cn_class = -1.0
-        db(i)%a_intercept = -1.0
+        db(i)%p_raw = no_value
+        db(i)%root_distrib = no_value
+        db(i)%lai_max = no_value
+        db(i)%cn_class = no_value
+        db(i)%a_intercept = no_value
     end do
     ! Second pass: Read the crop data and store it in the correct position
     rewind(unit)
@@ -403,6 +405,9 @@ function import_irr_db() result (db) ! todo: actually read from file.
     db(1)%id = 1
     db(1)%above_canopy = .false.
     db(1)%fw = 1
+    db(1)%irrig_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
+    db(1)%trigger = 0.7
+
 end function import_irr_db
 
 function import_cell_info() result(cell)

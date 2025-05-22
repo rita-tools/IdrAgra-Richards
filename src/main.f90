@@ -1,4 +1,3 @@
-! todo: which functions can be declared as pure?
 program main
     use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, cell_info
     use mod_sim_loop, only: execute_sim_loop

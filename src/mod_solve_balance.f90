@@ -31,18 +31,22 @@ subroutine solve_cell_balance(                                     &
     real(rk), dimension(24) :: h_inf24
     integer :: lyr_n, hr
     real(rk) :: kc_max, fe, cn, h_runoff, h_inf, h_next_lyr, h_intercept, h_eff_rain, dummy_please_remove, few, p_raw
-
     dummy_please_remove = h_forecast
+
     ! daily part: calculates a few things at a daily time-step
+
     call distribute_et(root_z, c_id, s_id, date, cell, lyr) ! updates lyr%k_expl and lyr%et_frac for each layer
-    
-    h_irr_day = calculate_daily_irrigation(irr_method, lyr, date, s_id)
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     fe = get_exposed_fraction(kc_max, kcb, height)
     fw = get_wet_fraction(fw, h_pond, h_rain, sum(h_irr_day), irr_method) ! while a hourly estimate would be more precise, updating daily is consistent with FAO56.
                                                                           ! todo: consider passing h_eff_rain instead of h_rain.
     few = min(fe, fw) ! FAO56 eq. 75
     p_raw = adjust_p(h_et0, kc_max, kcb, c_id, few)
+    if (options%sim_mode /= 0) then 
+        h_irr_day = calculate_daily_irrigation(irr_method, lyr, date, s_id, p_raw)
+    else 
+        h_irr_day = 0
+    end if
     h_intercept = calc_interception(h_rain, lai, c_id)
     h_eff_rain = h_rain - h_intercept
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_input_pheno)
