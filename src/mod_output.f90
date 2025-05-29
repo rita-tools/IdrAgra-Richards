@@ -19,12 +19,13 @@ subroutine print_outputs(soil_stat)
     end do
 end subroutine print_outputs
 
-subroutine write_daily_outputs(dos, date, soil, cell, weather)
+subroutine write_daily_outputs(dos, date, soil, cell, weather, h_irr_day)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type (weather_time_series), intent(in) :: weather
     type (cell_info), intent(in) :: cell(:)
     type(soil_status), intent(in) :: soil(:)
+    real(rk), intent(in) :: h_irr_day(:)
     real(rk) :: h, pond, perc, irr, inf, e, t, rain
     integer :: i, layer
     character(len=128) :: form1, form2
@@ -38,11 +39,11 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
             ! this makes write statements more readable
             h = soil(i)%lyr(layer)%h_
             pond = soil(i)%h_pond
-            t = sum(soil(i)%lyr(layer)%h_t_day)
-            e = sum(soil(i)%h_e_day)
-            irr = sum(soil(i)%h_irr_day)
-            inf = sum(soil(i)%h_inf_day)
-            perc = sum(soil(i)%lyr(layer)%h_perc_day)
+            t = sum(soil(i)%lyr(layer)%h_t_24)
+            e = sum(soil(i)%h_e_24)
+            irr = h_irr_day(i)
+            inf = sum(soil(i)%h_inf_24)
+            perc = sum(soil(i)%lyr(layer)%h_perc_24)
             rain = weather%h_rain(dos, i)
 
             if (layer == 1) then

@@ -17,8 +17,10 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
 
     integer :: i, j, doy, year
     real(rk) :: h_forecast
+    real(rk), allocatable :: h_irr_day(:)
     character(len=10) :: date
 
+    allocate(h_irr_day(options%tot_cells))
     doy = options%start_doy
     year = options%start_year
 
@@ -35,10 +37,10 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           &!<-- weather
             &    crop%id(i,j), crop%et0(i,j), crop%root_z(i,j), crop%kcb(i,j), crop%lai(i,j), crop%height(i,j),      &!<-- crop
-            &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_day, soil(j)%h_inf_day,       &!<-- soil
-            &    soil(j)%h_irr_day, cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j), date, j             )!<-- other
+            &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_24, soil(j)%h_inf_24,         &!<-- soil
+            &    h_irr_day(j), cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j), date, j                     )!<-- other
         end do cell_by_cell
-        call write_daily_outputs(i, date, soil(:), cell, weather)
+        call write_daily_outputs(i, date, soil(:), cell, weather, h_irr_day)
         call update_doy(doy, year)
     end do day_by_day
 

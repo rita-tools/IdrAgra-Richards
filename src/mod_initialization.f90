@@ -6,14 +6,14 @@ use mod_utility, only: rk, ftoa, itoa, no_value
 use mod_cn_table, only: write_cn_table
 implicit none
 private
-public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, &
-          & soil_status, soil_layer_status, soil_db, io_units, irr_db, cn_table, crop_db
+public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, soil_status &
+        & , soil_layer_status, soil_db, io_units, irr_db, cn_table, crop_db, irr_schedule
 
 type cell_info
-    integer :: soil_id
-    integer :: district_id
-    integer :: irr_method
-    real(rk) :: slope
+    integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
+    integer :: district_id              ! not yet implemented. todo. 
+    integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
+    real(rk) :: slope                   ! [m/m]
 end type
 
 type parameters
@@ -22,7 +22,7 @@ type parameters
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
-    integer :: sim_mode = 1
+    integer :: sim_mode = 1       ! 1 = need mode, 4 = scheduled irrigation. Other modes yet to be implemented.
     logical :: dynamic_rasters, hourly_data
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     integer :: start_year, end_year, start_doy, end_doy, sim_length
@@ -57,30 +57,29 @@ type soil_layer_status
     real(rk) :: h_          ! current water content in the layer (mm)
     real(rk) :: k_expl      ! fraction of the layer's thickness that is explored by roots
     real(rk) :: et_frac     ! fraction of the total ET0 for the day that should be extracted from this layer
-    real(rk), dimension(24) :: h_t_day     ! layer's transpiration in the last 24 hours
-    real(rk), dimension(24) :: h_perc_day  ! layer's percolation in the last 24 hours
+    real(rk), dimension(24) :: h_t_24     ! layer's transpiration in the last 24 hours
+    real(rk), dimension(24) :: h_perc_24  ! layer's percolation in the last 24 hours
     real(rk), dimension(24) :: h_capil_day ! layer's capillary uptake in the last 24 hours
 end type
 type soil_status
     real(rk) :: h_pond      ! ponding height (mm)
     real(rk) :: fw          ! fraction of soil surface that is wet
-    real(rk), dimension(24) :: h_e_day     ! evaporation in the last 24 hours
-    real(rk), dimension(24) :: h_inf_day   ! infiltration in the last 24 hours
-    real(rk), dimension(24) :: h_irr_day   ! irrigation in the last 24 hours
+    real(rk), dimension(24) :: h_e_24     ! evaporation in the last 24 hours
+    real(rk), dimension(24) :: h_inf_24   ! infiltration in the last 24 hours
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
 type soil_properties_database ! profiles should be indexed correctly so that they match the soil_status%id
                               ! example call: ksat = soil_db(soil_stat%id)%ksat(layer)
-integer :: num_layers
-real(rk), allocatable :: thickness(:) ! thickness of the layer (mm)
-real(rk), allocatable :: k_sat(:)
-real(rk), allocatable :: t_sat(:)
-real(rk), allocatable :: t_fc(:)
-real(rk), allocatable :: t_wp(:)
-real(rk), allocatable :: t_res(:)
-integer :: cn_group ! A=1, B=2, C=3, D=4
-end type soil_properties_database
+    integer :: num_layers
+    real(rk), allocatable :: thickness(:) ! thickness of the layer (mm)
+    real(rk), allocatable :: k_sat(:)
+    real(rk), allocatable :: t_sat(:)
+    real(rk), allocatable :: t_fc(:)
+    real(rk), allocatable :: t_wp(:)
+    real(rk), allocatable :: t_res(:)
+    integer :: cn_group ! A=1, B=2, C=3, D=4
+end type
 
 type crop_properties_database
     integer :: cn_class ! 1 = bare soil, 2 = row crops, 3 = small grains, 4 = close-seeded legumes, 5 = pasture/meadow, 6 = woods-grass combo, 7 = rice ...
@@ -88,16 +87,23 @@ type crop_properties_database
     real(rk) :: root_distrib
     real(rk) :: lai_max
     real(rk) :: a_intercept
-end type crop_properties_database
+end type
 
-type irrigation_method_database
-    integer :: id
-    logical :: above_canopy
-    real(rk) :: fw
-    real(rk), dimension(24) :: irrig_hours
-    real(rk) :: trigger
-    real(rk) :: eff
-end type irrigation_method_database
+type irrigation_methods_database
+    integer :: id                           ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood
+    logical :: above_canopy                 ! If .true., irrigation water can be intercepted by vegetation.
+    real(rk) :: fw                          ! fraction of soil surface that is wet during irrigation
+    real(rk), dimension(24) :: irr_hours    ! fraction of daily irrigation that is delivered each hour of the day
+    real(rk) :: trigger                     ! fraction of RAW that needs to be depleted for irrigation to begin
+    real(rk) :: eff                         ! estimated ratio between evapotranspirable water and irrigation amount. 
+                                            ! The lower it is, the more water the model will apply.
+                                            ! e.g. to increase soil mositure by 50 mm, and eff=0.8, the model will apply 50/0.8=62.5 mm.
+end type
+
+type irrigation_schedule
+    character(len=10), allocatable :: dates(:)
+    real(rk), allocatable :: h_irr(:)
+end type
 
 type inout_units
     integer :: out_bal
@@ -110,7 +116,8 @@ end type
 type(simulation_options) :: options
 type(soil_properties_database), allocatable :: soil_db(:)
 type(crop_properties_database), allocatable :: crop_db(:)
-type(irrigation_method_database), allocatable :: irr_db(:)
+type(irrigation_methods_database), allocatable :: irr_db(:)
+type(irrigation_schedule), allocatable :: irr_schedule
 type(inout_units) :: io_units
 integer, allocatable :: cn_table(:,:,:)
 
@@ -400,13 +407,13 @@ subroutine import_crop_db(db)  ! todo: tidy up
     crop_db = db
 end subroutine import_crop_db
 
-function import_irr_db() result (db) ! todo: actually read from file. 
-    type(irrigation_method_database), allocatable :: db(:)
+function import_irr_db() result (db) ! todo: actually read from file. Order entries so that id 1 is in position 1 of the array, and so on.
+    type(irrigation_methods_database), allocatable :: db(:)
     allocate(db(1))
     db(1)%id = 1
     db(1)%above_canopy = .false.
     db(1)%fw = 1
-    db(1)%irrig_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
+    db(1)%irr_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
     db(1)%trigger = 0.5
     db(1)%eff = 0.6
 end function import_irr_db

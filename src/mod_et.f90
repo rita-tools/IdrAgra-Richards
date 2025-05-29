@@ -9,17 +9,18 @@ module mod_et
 contains
 
 ! Sets the daily p_raw value, adjusting the crop parameter value according to daily et
-pure function adjust_p(h_et0, kc_max, kcb, c_id, few) result(p)
-    real(rk), intent(in) :: h_et0, kc_max, kcb, few
+pure function adjust_p(h_et0, kc_max, kcb, c_id) result(p)
+    real(rk), intent(in) :: h_et0, kc_max, kcb
     integer, intent(in) :: c_id
     real(rk) :: p, h_t_pot, h_e_pot
 
     ! calculates daily evapotranspiration assuming unlimited water availability
     h_t_pot = kcb * h_et0
-    h_e_pot = few * (kc_max - kcb) * h_et0 ! todo: is it conceptually right to consider few < 1? Isn't this evaporation entirely "potential"?
-                                           ! FAO56 is ambiguous in this regard (see early chapter 8), but makes it sound like
-                                           ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
-                                           ! (Without few, equation would boil down to h_et_pot = kc_max * h_et0)
+    h_e_pot = (kc_max - kcb) * h_et0 ! Differently from v2, here this evaporation is considered entirely "potential",
+                                     ! meaning it is not reduced when few < 1.
+                                     ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
+                                     ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
+                                     ! On the other hand, few does have an effect on the field's micro-climate. Todo: figure this out at last
     p = max(0.1, min(0.8, crop_db(c_id)%p_raw + 0.04 * (5.0 - (h_e_pot + h_t_pot))))
 end function adjust_p
 
