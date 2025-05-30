@@ -21,8 +21,8 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
     character(len=10) :: date
 
     allocate(h_irr_day(options%tot_cells))
-    doy = options%start_doy
-    year = options%start_year
+    doy = options%start_date%doy
+    year = options%start_date%year
 
     day_by_day: do i = 1, options%sim_length
         if (doy == 1) print *, "Simulating year", itoa(year)

@@ -1,14 +1,48 @@
-! This module contains procedures related to daytime calculations, leap years, ...
-! they are either space- (geographic location) or time- dependant
+! This module contains procedures that deal with daytime calculations, leap years, ...
+! i.e. things that are either space- (geographic location) or time- related
 
 module mod_spacetime
 use mod_utility, only: rk
 implicit none
 private
-public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain
+public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days
 
+type date
+    integer::day
+    integer::month
+    integer::year
+    integer::doy
+    integer::weekday
+end type date
 
+! todo: consider adding "days_in_month" as a module-level variable
 contains
+
+! calculates doy and weekday from day, month and year
+subroutine fill_date(dt)
+    use mod_utility, only: rk
+    implicit none
+    type(date), intent(inout) :: dt
+    integer, dimension(12) :: days_in_month
+    integer :: y, m, d, i
+
+    ! Calculate DOY
+    days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31]
+    if (is_leap(dt%year)) days_in_month(2) = 29
+    dt%doy = dt%day
+    if (dt%month > 1) dt%doy = dt%doy + sum(days_in_month(1:dt%month-1))
+
+    ! Calculate weekday using Zeller's Congruence (1=Monday, ..., 7=Sunday)
+    y = dt%year
+    m = dt%month
+    d = dt%day
+    if (m < 3) then
+        m = m + 12
+        y = y - 1
+    end if
+    i = mod(d + int((13*(m+1))/5) + y + int(y/4) - int(y/100) + int(y/400), 7)
+    dt%weekday = mod(i + 5, 7) + 1  ! 1=Monday, ..., 7=Sunday
+end subroutine fill_date
 
 ! for each year of simulation, sums 365 (366 if leap year) to sim_length. 
 ! treats all years as full-years (365/366 days), and corrects for mid-year start/end dates at the end.
@@ -106,5 +140,46 @@ pure function to_hourly_rain(h_rain) result(h_rain_24)
     real(rk), dimension(24) :: h_rain_24
     h_rain_24 = h_rain / 24
 end function to_hourly_rain
+
+function add_days(dt, n_days) result(new_date)
+    type(date), intent(in) :: dt
+    integer, intent(in) :: n_days
+    type(date) :: new_date
+    integer :: i, days_in_month(12)
+    new_date = dt
+
+    if (n_days >= 0) then ! adds days
+        do i = 1, n_days
+            ! Update days in month for leap years
+            days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31]
+            if (is_leap(new_date%year)) days_in_month(2) = 29
+            new_date%day = new_date%day + 1
+            if (new_date%day > days_in_month(new_date%month)) then
+                new_date%day = 1
+                new_date%month = new_date%month + 1
+                if (new_date%month > 12) then
+                    new_date%month = 1
+                    new_date%year = new_date%year + 1
+                end if
+            end if
+        end do
+    else                   ! subtracts days
+        do i = 1, -n_days
+            new_date%day = new_date%day - 1
+            if (new_date%day < 1) then
+                new_date%month = new_date%month - 1
+                if (new_date%month < 1) then
+                    new_date%month = 12
+                    new_date%year = new_date%year - 1
+                end if
+                days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31]
+                if (is_leap(new_date%year)) days_in_month(2) = 29
+                new_date%day = days_in_month(new_date%month)
+            end if
+        end do
+    end if
+
+    call fill_date(new_date) ! updates doy and weekday aswell
+end function add_days
 
 end module mod_spacetime

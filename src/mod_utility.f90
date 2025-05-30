@@ -2,7 +2,7 @@ module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
-public :: rk, no_value, itoa, ftoa, proportion
+public :: rk, no_value, itoa, ftoa, proportion, add_padding
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
@@ -11,6 +11,7 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
 real(rk), parameter :: no_value = -9999.0 ! useful in merge() statements when arguments "must be the same type and kind"
+real(rk), parameter :: pi = 3.1415926535897932384626433832795
 
 contains
 
@@ -32,15 +33,38 @@ pure function ftoa(value) result(string)
     string = ' ' // adjustl(trim(dummy)) // ' '
 end function ftoa
 
-pure function proportion(first, second) result(result)
-    real(rk), intent(in) :: first, second
-    real(rk) :: result, total
-    total = first + second
-    if (total == 0) then
-        result = 0 ! avoids 0/0 errors
+! c = a /(a + b)
+pure function proportion(a, b) result(c)
+    real(rk), intent(in) :: a, b
+    real(rk) :: c, tot
+    tot = a + b
+    if (tot == 0) then
+        c = 0 ! avoids 0/0 errors
     else
-        result = first/total
+        c = a / tot
     end if
 end function proportion
+
+! e.g. add_padding([2, 3, 4, 5], 2) returns [2, 3, 2, 3, 4, 5, 4, 5]
+pure function add_padding(og_array, window) result (new_array)
+    real(rk), dimension(:), intent(in) :: og_array
+    Integer, intent(in) :: window
+    real(rk), dimension(:), allocatable :: new_array
+    integer :: og_size, new_size, win
+
+    ! init new array
+    og_size = size(og_array) ! originally ubound(og_array, 1) (there should be no difference if og_array is 1-indexed)
+    win = window ! win can be modified; window can't due to intent(in)
+    if (og_size < win) then
+        win = og_size
+    end if
+    new_size = win + og_size + win
+    allocate(new_array(new_size))
+
+    ! copy values
+    new_array(1:win) = og_array(1:win) ! copy the first part
+    new_array(new_size - win + 1 : new_size) = og_array(og_size - win + 1 : og_size) ! copy the last part
+    new_array(win + 1 : new_size - win) = og_array(:)
+end function
 
 end module mod_utility

@@ -1,9 +1,10 @@
 ! This module contains procedures to read various input data.
 ! It also contains most derived types and global variables that are used in other modules.
 module mod_initialization
-use mod_spacetime, only: get_sim_length
+use mod_spacetime, only: get_sim_length, date, fill_date
 use mod_utility, only: rk, ftoa, itoa, no_value
 use mod_cn_table, only: write_cn_table
+!use mod_cropcoeff, only: launch_cropcoeff
 implicit none
 private
 public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, soil_status &
@@ -11,6 +12,7 @@ public :: initialize_sim, options, cell_info, weather_time_series, crop_time_ser
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
+    integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id (todo: implement)
     integer :: district_id              ! not yet implemented. todo. 
     integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
     real(rk) :: slope                   ! [m/m]
@@ -25,7 +27,8 @@ type simulation_options
     integer :: sim_mode = 1       ! 1 = need mode, 4 = scheduled irrigation. Other modes yet to be implemented.
     logical :: dynamic_rasters, hourly_data
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
-    integer :: start_year, end_year, start_doy, end_doy, sim_length
+    type(date) :: start_date, end_date
+    integer :: sim_length
     integer :: tot_cells, max_profiles
     integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
     real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
@@ -54,18 +57,18 @@ type crop_time_series     ! each variable is a 2d array (day of simulation, cell
 end type
 
 type soil_layer_status
-    real(rk) :: h_          ! current water content in the layer (mm)
-    real(rk) :: k_expl      ! fraction of the layer's thickness that is explored by roots
-    real(rk) :: et_frac     ! fraction of the total ET0 for the day that should be extracted from this layer
+    real(rk) :: h_                        ! current water content in the layer (mm)
+    real(rk) :: k_expl                    ! fraction of the layer's thickness that is explored by roots
+    real(rk) :: et_frac                   ! fraction of the total ET0 for the day that should be extracted from this layer
     real(rk), dimension(24) :: h_t_24     ! layer's transpiration in the last 24 hours
     real(rk), dimension(24) :: h_perc_24  ! layer's percolation in the last 24 hours
-    real(rk), dimension(24) :: h_capil_day ! layer's capillary uptake in the last 24 hours
+    real(rk), dimension(24) :: h_capil_day! layer's capillary uptake in the last 24 hours
 end type
 type soil_status
-    real(rk) :: h_pond      ! ponding height (mm)
-    real(rk) :: fw          ! fraction of soil surface that is wet
-    real(rk), dimension(24) :: h_e_24     ! evaporation in the last 24 hours
-    real(rk), dimension(24) :: h_inf_24   ! infiltration in the last 24 hours
+    real(rk) :: h_pond                  ! ponding height (mm)
+    real(rk) :: fw                      ! fraction of soil surface that is wet
+    real(rk), dimension(24) :: h_e_24   ! evaporation in the last 24 hours
+    real(rk), dimension(24) :: h_inf_24 ! infiltration in the last 24 hours
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
@@ -82,9 +85,9 @@ type soil_properties_database ! profiles should be indexed correctly so that the
 end type
 
 type crop_properties_database
-    integer :: cn_class ! 1 = bare soil, 2 = row crops, 3 = small grains, 4 = close-seeded legumes, 5 = pasture/meadow, 6 = woods-grass combo, 7 = rice ...
-    real(rk) :: p_raw
-    real(rk) :: root_distrib
+    integer :: cn_class      ! 1 = bare soil, 2 = row crops, 3 = small grains, ...
+    real(rk) :: p_raw        ! 
+    real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots.
     real(rk) :: lai_max
     real(rk) :: a_intercept
 end type
@@ -143,15 +146,19 @@ subroutine initialize_sim(weather, crop, soil, cell)
 !    call add_events()
     call open_output_files()
     print *, "Simulation initialization complete."
+
+!    call launch_cropcoeff(weather, cell, crop, options%start_date)
+
 end subroutine initialize_sim ! --> goes back to main.f90
 
 subroutine read_user_options()
     options%dynamic_rasters = .true.
-    options%start_year = 2020
-    options%end_year = 2020
-    options%start_doy = 1
-    options%end_doy = 366
-    options%sim_length = get_sim_length(options%start_year, options%start_doy, options%end_year, options%end_doy)
+    options%start_date%day = 1; options%start_date%month = 1; options%start_date%year = 2020
+    options%end_date%doy = 31;  options%end_date%month = 12;  options%end_date%year = 2020
+    ! uses day, month and year to get doy and weekday
+    call fill_date(options%start_date)
+    call fill_date(options%end_date)
+    options%sim_length = get_sim_length(options%start_date%year, options%start_date%doy, options%end_date%year, options%end_date%doy)
     options%hourly_data = .false.
     options%max_profiles = 100
     options%eu_date = .false.
@@ -244,7 +251,7 @@ function import_time_series(path, file_name) result(output_variable)
         read(unit, *, iostat=iostat) output_variable(i, :) ! copy the entire row of the file into row "i" of the array
         if (iostat /= 0) then
             print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period, "
-            print *, "i.e., from ", options%start_doy, options%start_year, " to ", options%end_doy, options%end_year
+            print *, "i.e., from ", options%start_date%doy, options%start_date%year, " to ", options%end_date%doy, options%end_date%year
             print *, "Terminating..."
             stop
         end if
