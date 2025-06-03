@@ -49,7 +49,7 @@ end type
 type crop_time_series     ! each variable is a 2d array (day of simulation, cell)
     integer, allocatable :: id (:,:)
     real(rk), allocatable :: root_z (:,:)
-    real(rk), allocatable :: et0 (:,:)
+    real(rk), allocatable :: et0 (:,:) ! todo: move to weather_time_series, since this only depends on weather
     real(rk), allocatable :: kcb (:,:)
     real(rk), allocatable :: lai (:,:)
     real(rk), allocatable :: height (:,:)
@@ -87,7 +87,7 @@ end type
 type crop_properties_database
     integer :: cn_class      ! 1 = bare soil, 2 = row crops, 3 = small grains, ...
     real(rk) :: p_raw        ! 
-    real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots.
+    real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots. !todo: consider adding a second parameter, that reduces root density in the very top layer (e.g 50 mm)
     real(rk) :: lai_max
     real(rk) :: a_intercept
 end type
@@ -99,8 +99,8 @@ type irrigation_methods_database
     real(rk), dimension(24) :: irr_hours    ! fraction of daily irrigation that is delivered each hour of the day
     real(rk) :: trigger                     ! fraction of RAW that needs to be depleted for irrigation to begin
     real(rk) :: eff                         ! estimated ratio between evapotranspirable water and irrigation amount. 
-                                            ! The lower it is, the more water the model will apply.
-                                            ! e.g. to increase soil mositure by 50 mm, and eff=0.8, the model will apply 50/0.8=62.5 mm.
+                                              ! The lower it is, the more water the model will apply.
+                                              ! e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 50/0.8=62.5 mm.
 end type
 
 type irrigation_schedule

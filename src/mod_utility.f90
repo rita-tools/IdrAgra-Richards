@@ -2,7 +2,7 @@ module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
-public :: rk, no_value, itoa, ftoa, proportion, add_padding
+public :: rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, pi, cumsum
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
@@ -66,5 +66,43 @@ pure function add_padding(og_array, window) result (new_array)
     new_array(new_size - win + 1 : new_size) = og_array(og_size - win + 1 : og_size) ! copy the last part
     new_array(win + 1 : new_size - win) = og_array(:)
 end function
+
+! from cropcoeff_v4
+pure function get_moving_mean(values, width) result(mov_mean)
+    ! n = number of values before and after the target
+    real(rk), intent(in) :: values(:)
+    integer, intent(in) :: width
+    real(rk) ::  mov_mean(size(values))
+    real(rk), allocatable :: aTemp(:), tailCount(:), diff(:), aMeanTemp(:)
+    integer :: newLen, origLen, after, before, i
+    
+    ! add tails
+    origLen = size(values, dim=1)
+    
+    newLen = width + origLen + width
+
+    allocate(aTemp(newLen), tailCount(newLen), diff(newLen),aMeanTemp(newLen))
+
+    aTemp = 0.
+    aTemp(1+width:newLen-width) = values
+
+    tailCount = 0.
+    tailCount(1+width:newLen-width) = 1.
+
+    aMeanTemp = 0.
+
+    do i= 1+width, newLen-width
+        aMeanTemp(i) = sum(aTemp(i-width:i+width))/sum(tailCount(i-width:i+width))
+    end do
+    
+    mov_mean = aMeanTemp(1+width:newLen-width)
+end function
+
+pure function cumsum(a) result (r)
+    real(rk), intent(in) :: a(:)
+    real(rk) :: r(size(a))
+    integer :: i
+    r(:) = [(sum(a(1:i)), i=1, size(a))]
+end function cumsum
 
 end module mod_utility
