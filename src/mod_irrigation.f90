@@ -1,6 +1,7 @@
 module mod_irrigation
 use mod_utility, only: rk, itoa
-use mod_initialization, only: irr_db, soil_layer_status, soil_db, options, irr_schedule
+use mod_initialization, only: soil_layer_status, options, irr_schedule
+use mod_databases, only: irr_db, soil_db
 implicit none
 private
 public :: calculate_daily_irrigation

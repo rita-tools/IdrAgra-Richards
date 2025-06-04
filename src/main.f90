@@ -1,15 +1,18 @@
 program main
-    use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, cell_info
-    use mod_sim_loop, only: execute_sim_loop
-    use mod_output, only: print_outputs
-    use mod_utility, only: ftoa, rk
-    implicit none
+use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, cell_info
+use mod_sim_loop, only: execute_sim_loop
+use mod_output, only: print_outputs
+use mod_utility, only: ftoa, rk
+implicit none
+
     type(weather_time_series) :: weather
     type(crop_time_series) :: crop
     type(soil_status), allocatable :: soil(:)
     type(cell_info), allocatable :: cell(:)
     integer :: start, end, rate
     real(rk) :: time
+
+    print *, "IdrAgra v3 alpha - beginning simulation..."
 
     call system_clock(start, count_rate=rate)
 
@@ -22,6 +25,7 @@ program main
     ! Prints final condition on screen
     call print_outputs(soil)
 
+    ! Prints execution time
     call system_clock(end, count_rate=rate)
     time = real(end - start, kind = rk)/real(rate, kind = rk)
     print *, "Program execution completed! It took", ftoa(time), "seconds."

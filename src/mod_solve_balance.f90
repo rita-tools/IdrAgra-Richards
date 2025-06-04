@@ -1,5 +1,6 @@
 module mod_solve_balance
-use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, io_units, irr_db
+use mod_databases, only: soil_db, crop_db, irr_db
+use mod_initialization, only: soil_layer_status, options, io_units
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
                 & , get_exposed_fraction, adjust_p

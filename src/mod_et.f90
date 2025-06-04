@@ -1,10 +1,11 @@
 module mod_et
-    use mod_initialization, only: soil_layer_status, options, soil_db, crop_db, irr_db
-    use mod_utility, only: rk, itoa, ftoa
-    implicit none
-    private
-    public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
-            & , get_exposed_fraction, adjust_p
+use mod_initialization, only: soil_layer_status, options
+use mod_utility, only: rk, itoa, ftoa
+use mod_databases, only: soil_db, crop_db, irr_db
+implicit none
+private
+public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
+        & , get_exposed_fraction, adjust_p
 
 contains
 

@@ -15,12 +15,12 @@ pure function write_cn_table() result (cn_table)
     ! todo: some value differ from idragraV2
 
     ! ==== BARE SOIL (1) ====
+!                     [A , B , C , D ]
     cn_table(:,1,1) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
     cn_table(:,1,2) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
     cn_table(:,1,3) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
 
     ! ==== ROW CROPS (2) ====
-!                     [A , B , C , D ]
     cn_table(:,2,1) = [72, 81, 88, 91]  ! Poor
     cn_table(:,2,3) = [67, 78, 85, 89]  ! Good
 
@@ -52,6 +52,7 @@ pure function write_cn_table() result (cn_table)
     cn_table(:,9,1) = [45, 66, 77, 83]  ! Poor
     cn_table(:,9,2) = [36, 60, 73, 79]  ! Fair
     cn_table(:,9,3) = [30, 55, 70, 77]  ! Good
+!                     [A , B , C , D ]
 end function write_cn_table
 
 end module mod_cn_table

@@ -1,9 +1,10 @@
 module mod_percolation
-    use mod_initialization, only: options, soil_db
-    use mod_utility, only: rk
-    implicit none
-    private
-    public :: percolate
+use mod_initialization, only: options
+use mod_databases, only: soil_db
+use mod_utility, only: rk
+implicit none
+private
+public :: percolate
 
 contains
 

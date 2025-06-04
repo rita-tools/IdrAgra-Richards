@@ -4,11 +4,12 @@ module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date
 use mod_utility, only: rk, ftoa, itoa, no_value
 use mod_cn_table, only: write_cn_table
+use mod_databases, only: import_databases
 !use mod_cropcoeff, only: launch_cropcoeff
 implicit none
 private
 public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, soil_status &
-        & , soil_layer_status, soil_db, io_units, irr_db, cn_table, crop_db, irr_schedule
+        & , soil_layer_status, io_units, cn_table, irr_schedule
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
@@ -72,49 +73,6 @@ type soil_status
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
-type soil_properties_database ! profiles should be indexed correctly so that they match the soil_status%id
-                              ! example call: ksat = soil_db(soil_stat%id)%ksat(layer)
-    integer :: num_layers
-    real(rk), allocatable :: thickness(:) ! thickness of the layer (mm)
-    real(rk), allocatable :: k_sat(:)
-    real(rk), allocatable :: t_sat(:)
-    real(rk), allocatable :: t_fc(:)
-    real(rk), allocatable :: t_wp(:)
-    real(rk), allocatable :: t_res(:)
-    integer :: cn_group ! A=1, B=2, C=3, D=4
-end type
-
-type crop_properties_database
-    integer :: cn_class      ! 1 = bare soil, 2 = row crops, 3 = small grains, ...
-    real(rk) :: p_raw        ! 
-    real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots. !todo: consider adding a second parameter, that reduces root density in the very top layer (e.g 50 mm)
-    real(rk) :: lai_max
-    real(rk) :: a_intercept
-    real(rk) :: sow_date_min
-    real(rk) :: sow_temp
-    real(rk) :: sow_delay_max
-    real(rk) :: harv_date_max
-    logical :: is_winter_crop
-    real(rk), allocatable :: gdd_prog(:)    ! GDD thresholds used to simulate lai, kcb, height and root depth progression.
-    real(rk), allocatable :: lai_prog(:)    ! lai values (m/m) at each GDD threshold
-    real(rk), allocatable :: kcb_prog(:)    ! kcb values at each GDD threshold
-    real(rk), allocatable :: height_prog(:) ! height (m) at each GDD threshold
-    real(rk), allocatable :: root_z_prog(:) ! root depth (m) at each GDD threshold
-!    real(rk) :: wat_prod ! water productivity (kg/m3) - not yet implemented
-!    real(rk) :: ky       ! sensitivity of yield to water stress (not yet implemented)
-end type
-
-type irrigation_methods_database
-    integer :: id                           ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood
-    logical :: above_canopy                 ! If .true., irrigation water can be intercepted by vegetation.
-    real(rk) :: fw                          ! fraction of soil surface that is wet during irrigation
-    real(rk), dimension(24) :: irr_hours    ! fraction of daily irrigation that is delivered each hour of the day
-    real(rk) :: trigger                     ! fraction of RAW that needs to be depleted for irrigation to begin
-    real(rk) :: eff                         ! estimated ratio between evapotranspirable water and irrigation amount. 
-                                              ! The lower it is, the more water the model will apply.
-                                              ! e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 50/0.8=62.5 mm.
-end type
-
 type irrigation_schedule
     character(len=10), allocatable :: dates(:)
     real(rk), allocatable :: h_irr(:)
@@ -129,38 +87,44 @@ end type
 !####### GLOBAL VARIABLES #######
 ! DO NOT USE in modules on which this module depends (mod_spacetime, mod_utility)
 type(simulation_options) :: options
-type(soil_properties_database), allocatable :: soil_db(:)
-type(crop_properties_database), allocatable :: crop_db(:)
-type(irrigation_methods_database), allocatable :: irr_db(:)
 type(irrigation_schedule), allocatable :: irr_schedule
 type(inout_units) :: io_units
 integer, allocatable :: cn_table(:,:,:)
 
 contains
 
-subroutine initialize_sim(weather, crop, soil, cell)
-    type(weather_time_series), intent(out) :: weather
-    type(crop_time_series), intent(out) :: crop
+subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
+    type(weather_time_series), intent(out) :: weather_ts
+    type(crop_time_series), intent(out) :: crop_ts
     type(soil_status), allocatable, intent(out) :: soil(:)
     type(cell_info), allocatable, intent(out) :: cell(:)
 
-    ! todo: which of these subroutines can be converted to functions?
-    call read_user_options()                  ! reads and stores simulation mode, start and end date, dynamic_rasters(boolean)... 
-    cell = import_cell_info() 
+    ! reads simulation options as well as user-defined parameters
+    call read_user_options()
+
+    ! creates the global variables soil_db, crop_db and irr_db
+    call import_databases()
+
+    ! imports information about each cell (soil_id, coordinates, landuse, etc.)
+    cell = import_cell_info() ! todo: make into a subroutine, for consistency
     options%tot_cells = size(cell)
-    call read_weather_ts(weather)             ! reads and stores weather time series
-    call read_crop_ts(crop)                   ! reads and stores crop-related time series (todo: implement cropcoeff's calculations)
-    soil_db = import_soil_db()
-    call import_crop_db(crop_db) ! needs to be a subroutine to pass the zero index allocation properly. Consider changing import_soil_db to a subroutine aswell, for consistency.
-    irr_db = import_irr_db()
-    cn_table = write_cn_table()
+
+    ! reads weather data from input files
+    call read_weather_ts(weather_ts)
+
+    ! builds crop time series for each cell knowing weather and crop parameters
+    call launch_cropcoeff(weather_ts, cell, options%start_date, crop_ts)
+
+    ! creates the global variable cn_table
+    cn_table = write_cn_table() ! todo: eventually read from file, to allow user modifications
+
+    ! sets starting conditions for each cell
     call set_default(soil, cell)
-!    call add_events()
+
+    ! opens output files and saves their unit numbers in the global variable io_units
     call open_output_files()
+
     print *, "Simulation initialization complete."
-
-!    call launch_cropcoeff(weather, cell, crop, options%start_date)
-
 end subroutine initialize_sim ! --> goes back to main.f90
 
 subroutine read_user_options()
@@ -288,154 +252,6 @@ subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initi
     print *, 'Default soil status succesfully set!'
     print *, '(each layer at its field capacity, with', ftoa(soil_stat(1)%h_pond), 'mm of ponding on top)'
 end subroutine set_default
-
-function import_soil_db() result(db)
-    type(soil_properties_database), allocatable :: db(:)
-    integer :: unit, iostat, i, num_soils = 0
-    integer, allocatable :: id_list(:), n_layers(:)
-    integer :: soil_id, layer, soil
-    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
-    character(len=64) :: path = 'Input/Soil/'
-    character(len=64) :: file_name = 'profiles_db.txt'
-    character(len=128) :: full_path
-
-    full_path = trim(path)//trim(file_name)
-    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
-    end if
-
-    ! First pass: counts instances and allocates memory
-    read(unit, *)    ! Skip header
-    allocate(id_list(options%max_profiles), n_layers(options%max_profiles))
-    n_layers = 0
-    do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
-                exit
-            end if
-        end do
-        if (soil == no_value) then  ! New soil_id found
-            num_soils = num_soils + 1
-            id_list(num_soils) = soil_id
-            n_layers(num_soils) = 1
-        else
-            n_layers(soil) = n_layers(soil) + 1
-        end if
-    end do
-    allocate(db(num_soils))
-    do i = 1, num_soils
-        db(i)%num_layers = n_layers(i)
-        allocate(db(i)%thickness(n_layers(i)))
-        allocate(db(i)%k_sat(n_layers(i)))
-        allocate(db(i)%t_sat(n_layers(i)))
-        allocate(db(i)%t_fc(n_layers(i)))
-        allocate(db(i)%t_wp(n_layers(i)))
-        allocate(db(i)%t_res(n_layers(i)))
-    end do
-
-    rewind(unit)  ! Second pass: stores data
-    read(unit, *)  ! Skip header
-    do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-        
-        ! Find corresponding soil index (matching order in `id_list(:)`) 
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
-                exit
-            end if
-        end do
-        
-        if (soil /= no_value .and. layer <= db(soil)%num_layers) then
-            db(soil)%thickness(layer) = thickness
-            db(soil)%k_sat(layer)  = ksat
-            db(soil)%t_sat(layer) = t_sat
-            db(soil)%t_fc(layer)  = t_fc
-            db(soil)%t_wp(layer)  = t_wp
-            db(soil)%t_res(layer) = t_res
-        end if
-    end do
-    do i = 1, num_soils
-        db(i)%cn_group = 2 ! todo: add calculation, or read from file
-    end do
-    print *, 'Soil database successfully imported!'
-    print *, itoa(num_soils), 'soil profiles were found, for a total of', itoa(sum(n_layers)), 'layers.'
-    deallocate(id_list, n_layers)
-end function import_soil_db
-
-subroutine import_crop_db(db)  ! todo: tidy up
-    type(crop_properties_database), allocatable :: db(:)
-    integer :: unit, iostat, i, id, max_id, cn_class
-    character(len=64) :: path = 'Input/Crop/'
-    character(len=64) :: file_name = 'crop_parameters.txt'
-    character(len=128) :: full_path
-    real(rk) :: p_raw, root_distrib, lai_max, a
-    character(len=128) :: dummy
-
-    ! Determine the maximum crop id to allocate the array
-    full_path = trim(path)//trim(file_name)
-    open(newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
-    end if
-    max_id = 0
-    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
-    do
-        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
-        if (iostat /= 0) exit
-        if (id > max_id) max_id = id
-    end do
-    allocate(db(0:max_id)) ! Array is zero-indexed to allow for bare soil (id=0)
-    ! Initialize all entries to default values
-    do i = 1, max_id
-        db(i)%p_raw = no_value
-        db(i)%root_distrib = no_value
-        db(i)%lai_max = no_value
-        db(i)%cn_class = no_value
-        db(i)%a_intercept = no_value
-    end do
-    ! Second pass: Read the crop data and store it in the correct position
-    rewind(unit)
-    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
-    do
-        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
-        if (iostat /= 0) exit
-        if (id >= 1 .and. id <= max_id) then
-            db(id)%p_raw = p_raw
-            db(id)%root_distrib = root_distrib
-            db(id)%lai_max = lai_max
-            db(id)%cn_class = cn_class
-            db(id)%a_intercept = a
-        else
-            print *, "Warning: Invalid crop id ", id, " found in file. Skipping..."
-        end if
-    end do
-    close(unit)
-    print *, "Crop database successfully imported!"
-    print *, itoa(max_id), 'crops were found, excluding default condition (bare soil).'
-    db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0; db(0)%a_intercept = 0.0 ! default values for bare soil
-    crop_db = db
-end subroutine import_crop_db
-
-function import_irr_db() result (db) ! todo: actually read from file. Order entries so that id 1 is in position 1 of the array, and so on.
-    type(irrigation_methods_database), allocatable :: db(:)
-    allocate(db(1))
-    db(1)%id = 1
-    db(1)%above_canopy = .false.
-    db(1)%fw = 1
-    db(1)%irr_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
-    db(1)%trigger = 0.5
-    db(1)%eff = 0.6
-end function import_irr_db
 
 function import_cell_info() result(cell)
     type(cell_info), allocatable :: cell(:)

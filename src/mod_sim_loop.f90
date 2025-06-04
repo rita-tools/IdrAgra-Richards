@@ -1,5 +1,5 @@
 module mod_sim_loop ! todo rename (mod_simulation?)
-use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, soil_db, cell_info
+use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, cell_info
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itoa

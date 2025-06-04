@@ -1,9 +1,10 @@
 module mod_runoff
-    use mod_utility, only: rk
-    use mod_initialization, only: cn_table, soil_layer_status, soil_db, crop_db
-    implicit none
-    private
-    public :: calc_interception, get_cn, get_runoff
+use mod_utility, only: rk
+use mod_initialization, only: cn_table, soil_layer_status
+use mod_databases, only: soil_db, crop_db
+implicit none
+private
+public :: calc_interception, get_cn, get_runoff
 
 contains
 
@@ -16,10 +17,7 @@ pure function calc_interception(h_above_canopy, lai, c_id) result(h_intercept)
     if (lai == 0 .or. h_above_canopy == 0) then
         h_intercept = 0.0
     else
-        f_covered = min(1.0, lai/3.0) ! todo: consider using f_covered used in few calculation instead
-                                      ! tried, tends to stabilize f_covered, keeping between 0.4 and 0.9.
-                                      ! however it seems it overestimates covered fraction in low LAI, e.g. lai 0.8 -> f_covered 0.55
-                                      ! also a few days have completely different results depending on method e.g. 0.05 vs 1. Probably LAI is safer.
+        f_covered = min(1.0, lai/3.0) ! todo: consider moving to an interception model that uses fao's f_covered formula (already calculated in get_exposed_fraction)
         a = crop_db(c_id)%a_intercept
         h_intercept = a * lai * (1.0 - (1.0 / (1.0 + ((f_covered * h_above_canopy) /(a * lai)))))
     end if

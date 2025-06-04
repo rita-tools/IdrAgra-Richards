@@ -1,28 +1,18 @@
 !todo: eventually rename (mod_build_crop_ts?)
 module mod_cropcoeff
+use mod_databases, only: crop_properties_database
 use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum
-use mod_initialization, only: options, cell_info, weather_time_series, crop_db, crop_time_series, crop_properties_database
+use mod_initialization, only: options, cell_info, weather_time_series, crop_time_series, crop_properties_database
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
 implicit none
 private
 public :: launch_cropcoeff
 
-
-! This module is made of several functions/subroutines that are called during initialization:
-
-! 1- Uses weather to determine crop sowing+harvest dates
-!    (after reading land uses to know which crop goes where)
-
-! 2- Calculates gdd accumulation
-
-! 3- Uses GDD to write crop time series (populates crop_ts%kcb, crop_ts%lai, ...)
-!    (after reading crop parameters)
-
 contains
 
-subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
+subroutine launch_cropcoeff (weather, cell, start_date, crop_ts)
     type(cell_info), intent(in) :: cell
-    type(weather_time_series), intent(in) :: weather  ! weather%variable(dos, cell)
+    type(weather_time_series), intent(in) :: weather ! weather%variable(dos, cell)
     type(crop_time_series), intent(out) :: crop_ts
 
     real, allocatable :: temp_max(:), temp_min(:), hum_min(:), wind(:)
@@ -31,8 +21,6 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
     integer :: window = 10
     type(date) :: start_date
     type(crop_properties_database), allocatable :: crop_par(:)
-
-
 
     start_date = add_days(start_date, - window)
 
@@ -52,8 +40,7 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
         end do
 
         call computeCropSeq_v4(cell(i)%latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
-                              & , gdd, id, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress                    &!<-- output
-                              & , printfun)
+                              & , gdd, id, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress                    )!<-- output
 
         ! filling missing values - todo: is this already done in computeCropSeq_v4?
 
@@ -89,10 +76,12 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
     end do
 end subroutine ! --> back to mod_initialization!
 
-! This subroutine is taken from CropCoeff v4.
-subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par,      &!<-- input
-                            & cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress, &!<-- output
-                            & printFun)
+! Taken from CropCoeff v4 with minor edits. This subroutine:
+!   1- Uses weather to determine crop sowing+harvest dates throughout the years
+!   2- Calculates GDD accumulation
+!   3- Uses GDD to write crop time series (populates crop_ts%kcb, crop_ts%lai, ...)
+subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par,    &!<-- input
+                            & cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress)!<-- output
     real(rk), intent(in) :: latitude
     type(date), intent(in) :: start_date
     real(rk), intent(in), dimension(:) :: temp_max, temp_min, hum_min, wind
@@ -108,12 +97,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     real(rk), dimension(:), allocatable :: Tave, dlh,Tmax_sub,Tmin_sub,Tave_sub,DLH_sub
     real(rk), dimension(:), allocatable :: T_GDD_sub,GDD_cum_sub, T_GDD_corr_sub,VF_sub, PF_sub
     real(rk), dimension(:), allocatable :: parGDD, parKcb, parLAI, parHc, parSr, parKy, parCNvalue, parFc, par_r_stress
-    interface
-        subroutine printFun(text)
-            character(len=*) :: text
-        end subroutine
-    end interface
-    
+
     nOfDays = size(temp_max)
     call calculateDoY(start_date,nOfDays,DoY) ! todo: isn't doy already part of the "date" type? In that case, I already calculated it during initialization. consider passing it as an argument
 
@@ -165,7 +149,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             end if
 
             if (e>nOfDays) then
-                call printFun('MaxHarvestIndex greater than maximum number of days')
+                print *, 'MaxHarvestIndex greater than maximum number of days'
                 e=nOfDays
             end if
             ! TODO: check when s<e
@@ -239,53 +223,52 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
             T_GDD_corr(s:e)=GDD_cum_sub
 
-            ! assign pars lai, hc,kcb, sr, cn
-            !call printFun('*** Assign LAI ***')
-            lai(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parLAI,printFun)
+            ! print *, '*** Assign LAI ***'
+            lai(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parLAI)
             lai(s:e) = fillMissingL(lai(s:e))
             if ((s-1)>0) lai(s-1) = minval(parLAI)
             if ((e+1)<nOfDays) lai(e+1) = minval(parLAI)
             !print*, 'min lai after compute: ', minval(lai)
 
-            !call printFun('*** Assign Hc ***')
-            hc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parHc,printFun)
+            ! print *, '*** Assign Hc ***'
+            hc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parHc)
 
             if ((s-1)>0) hc(s-1) = minval(parHc)
             if ((e+1)<nOfDays) hc(e+1) = minval(parHc)
 
-            !call printFun('*** Assign Kcb ***')
-            kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb,printFun)
+            ! print *, '*** Assign Kcb ***'
+            kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb)
             if (crop_par(c)%adj_flag) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
             kcb(s:e) = fillMissingL(kcb(s:e))
             if ((s-1)>0) kcb(s-1) = minval(parKcb)
             if ((e+1)<nOfDays) kcb(e+1) = minval(parKcb)
             
-            !call printFun('*** Assign Sr ***')
-            sr(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parSr, printFun)
+            ! print *, '*** Assign Sr ***'
+            sr(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parSr)
             sr(s:e) = fillMissingL(sr(s:e))
             if ((s-1)>0) sr(s-1) = minval(parSr)
             if ((e+1)<nOfDays) sr(e+1) = minval(parSr)
 
-            !call printFun('*** Assign Ky ***')
-            ky(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKy, printFun)
+            ! print *, '*** Assign Ky ***'
+            ky(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKy)
             ky(s:e) = fillMissingL(ky(s:e))
             if ((s-1)>0) ky(s-1) = minval(parKy)
             if ((e+1)<nOfDays) ky(e+1) = minval(parKy)
 
-            !call printFun('*** Assign CN ***')
-            cn(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parCNvalue, printFun)
+            ! print *, '*** Assign CN ***'
+            cn(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parCNvalue)
             cn(s:e) = fillMissingK(cn(s:e))
             if ((s-1)>0) cn(s-1) = minval(parCNvalue)
             if ((e+1)<nOfDays) cn(e+1) = minval(parCNvalue)
 
-            !call printFun('*** Assign fc ***')
-            fc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parFc, printFun)
+            ! print *, '*** Assign fc ***'
+            fc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parFc)
             fc(s:e) = fillMissingL(fc(s:e))
             if ((s-1)>0) fc(s-1) = minval(parFc)
             if ((e+1)<nOfDays) fc(e+1) = minval(parFc)
 
-            !call printFun('*** Assign r_stress ***')
-            r_stress(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, par_r_stress, printFun)
+            ! print *, '*** Assign r_stress ***'
+            r_stress(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, par_r_stress)
             r_stress(s:e) = fillMissingL(r_stress(s:e))
             if ((s-1)>0) r_stress(s-1) = minval(par_r_stress)
             if ((e+1)<nOfDays) r_stress(e+1) = minval(par_r_stress)
@@ -293,17 +276,10 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     end do
 end subroutine
 
-function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList, printFun) result(parValues)
+function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList) result(parValues)
     real(dp), dimension(:), intent(in) :: T_GDD_corr
     real(dp), dimension(:), intent(in) :: GDDList, pValueList
     real(dp), dimension(:), allocatable :: parValues
-            
-    interface ! todo: why is this here? Decide if want to keep; if so, move to mod_utility and integrate in the rest of the code
-        subroutine printFun(text)
-            character(len=*) :: text
-        end subroutine
-    end interface
-
     integer, dimension(:), allocatable :: gddTest, infPoints, idx
     real(dp) :: gdd, pValue, maxGDD
     INTEGER i, j, n, maxGDDIdx
@@ -348,19 +324,19 @@ function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList, printFun) resul
     idx = pack([(i,i=1,n)],T_GDD_corr==maxGDD,[(0,i=1,n)])
     
     if (size(idx)==0) then
-        call printFun('Idx is zero')
+        print *, 'Idx is zero'
         !print*,'Max GDD value: ',maxGDD
         !print*,'Max GDD value recalc: ',maxval(T_GDD_corr)
     end if
     
     maxGDDIdx = idx(1)
-    !call printFun('Max GDD index: '//trim(intToStr(maxGDDIdx)))
-    !call printFun('Value at max GDD: '//trim(realToStr(parValues(maxGDDIdx))))
+    ! print *, 'Max GDD index: '//trim(intToStr(maxGDDIdx)))
+    ! print *, 'Value at max GDD: '//trim(realToStr(parValues(maxGDDIdx))))
     
     ! assign interpolated value to the last -1
     if (parValues(maxGDDIdx)==no_value) then
         parValues(maxGDDIdx) =getValue(GDDList,pValueList,maxGDD)
-        !call printFun('Assigned interpolated value: '//trim(realToStr(parValues(maxGDDIdx))))
+        ! print *, 'Assigned interpolated value: '//trim(realToStr(parValues(maxGDDIdx))))
     end if
 
     ! Set first value (sowing) required for interpolation
@@ -377,7 +353,7 @@ function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList, printFun) resul
 end function
 
 ! From cropCoeff v4. Used to calculate the day of year (DoY) for each day of the simulation, starting from a given date.
-SUBROUTINE calculateDoY(startDate,nOfDays, nOfDay)
+SUBROUTINE calculateDoY(startDate, nOfDays, nOfDay)
     Type(date), Intent(IN) :: startDate
     integer, INTENT(IN) :: nOfDays
     integer, dimension(:), ALLOCATABLE :: nOfDay
@@ -664,6 +640,7 @@ function calcKcbCorrFact(RHmin, Wind, hc) result(kcbCorrFact)
     kcbCorrFact = (0.04 * (Wind - 2) - 0.004 * (RHmin - 45)) * (hc / 3) ** 0.3
 end function
 
+! From cropCoeff v4.
 pure function fillMissingK(y) result (r)
     real(dp), intent(in) :: y(:)
     real(dp) :: r(size(y))
@@ -687,6 +664,7 @@ pure function fillMissingK(y) result (r)
     end do
 end function
 
+! From cropCoeff v4.
 pure function fillMissingL(y,x) result (r)
     real(dp), intent(in) :: y(:)
     real(dp), optional, intent(in) :: x(:)
