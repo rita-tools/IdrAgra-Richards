@@ -90,6 +90,18 @@ type crop_properties_database
     real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots. !todo: consider adding a second parameter, that reduces root density in the very top layer (e.g 50 mm)
     real(rk) :: lai_max
     real(rk) :: a_intercept
+    real(rk) :: sow_date_min
+    real(rk) :: sow_temp
+    real(rk) :: sow_delay_max
+    real(rk) :: harv_date_max
+    logical :: is_winter_crop
+    real(rk), allocatable :: gdd_prog(:)    ! GDD thresholds used to simulate lai, kcb, height and root depth progression.
+    real(rk), allocatable :: lai_prog(:)    ! lai values (m/m) at each GDD threshold
+    real(rk), allocatable :: kcb_prog(:)    ! kcb values at each GDD threshold
+    real(rk), allocatable :: height_prog(:) ! height (m) at each GDD threshold
+    real(rk), allocatable :: root_z_prog(:) ! root depth (m) at each GDD threshold
+!    real(rk) :: wat_prod ! water productivity (kg/m3) - not yet implemented
+!    real(rk) :: ky       ! sensitivity of yield to water stress (not yet implemented)
 end type
 
 type irrigation_methods_database

@@ -32,11 +32,7 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
     type(date) :: start_date
     type(crop_properties_database), allocatable :: crop_par(:)
 
-    interface
-        subroutine printFun(text)
-            character(len=*) :: text
-        end subroutine
-    end interface
+
 
     start_date = add_days(start_date, - window)
 
@@ -52,7 +48,7 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
         ! but allowed to keep computeCropSeq_v4 (almost) unchanged from CropCoeff v4.
         allocate (crop_par(landuse_db(cell%landuse_id)%crop_ids))
         do i = 1, size(crop_par)
-            crop_par(i) = crop_db(i))
+            crop_par(i) = crop_db(i)
         end do
 
         call computeCropSeq_v4(cell(i)%latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
@@ -94,9 +90,9 @@ subroutine launch_cropcoeff (weather, cell, crop_ts, start_date)
 end subroutine ! --> back to mod_initialization!
 
 ! This subroutine is taken from CropCoeff v4.
-subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par,     &!<-- input
-                            & cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress &!<-- output
-                            & , printFun)
+subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par,      &!<-- input
+                            & cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress, &!<-- output
+                            & printFun)
     real(rk), intent(in) :: latitude
     type(date), intent(in) :: start_date
     real(rk), intent(in), dimension(:) :: temp_max, temp_min, hum_min, wind
@@ -107,15 +103,19 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     real(rk), intent(out), dimension(:), allocatable :: T_GDD_corr, lai, hc,kcb,adjKcb, sr, ky, cn, fc, r_stress
 
     integer :: nOfDays, i, c, s, e, timeSpan, harvestGDDIdx
-    integer, dimension(:), allocatable :: sow_dates, harvest_dates, DoY
+    integer, dimension(:), allocatable :: sow_dates, harvest_dates, DoY, rows
     real(rk) :: minPF, minVF, maxGDD
     real(rk), dimension(:), allocatable :: Tave, dlh,Tmax_sub,Tmin_sub,Tave_sub,DLH_sub
     real(rk), dimension(:), allocatable :: T_GDD_sub,GDD_cum_sub, T_GDD_corr_sub,VF_sub, PF_sub
-    integer, dimension(:), allocatable ::  rows
     real(rk), dimension(:), allocatable :: parGDD, parKcb, parLAI, parHc, parSr, parKy, parCNvalue, parFc, par_r_stress
-
+    interface
+        subroutine printFun(text)
+            character(len=*) :: text
+        end subroutine
+    end interface
+    
     nOfDays = size(temp_max)
-    call calculateDoY(start_date,nOfDays,DoY) ! todo: isn't doy already part of the "date" type? In that case, I already calculated it during initialization.
+    call calculateDoY(start_date,nOfDays,DoY) ! todo: isn't doy already part of the "date" type? In that case, I already calculated it during initialization. consider passing it as an argument
 
     ! make a list of crops in field
     allocate(cropsOverYear(nOfDays),T_GDD_corr(nOfDays), is_growing(nOfDays))
@@ -137,24 +137,23 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
     ! for each crop in cropsequence
     do c=1, size(crop_par)
-
         ! make the params with multiple harvest
-        parGDD      = repeat_par(crop_par(c)%GDD,      crop_par(c)%HarvNum_max, .true.)
-        parKcb      = repeat_par(crop_par(c)%Kcb,      crop_par(c)%HarvNum_max, .false.)
-        parLAI      = repeat_par(crop_par(c)%LAI,      crop_par(c)%HarvNum_max, .false.)
-        parHc       = repeat_par(crop_par(c)%Hc,       crop_par(c)%HarvNum_max, .false.)
-        parSr       = repeat_par(crop_par(c)%Sr,       crop_par(c)%HarvNum_max, .false.)
+        parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%HarvNum_max, .true.)
+        parKcb      = repeat_par(crop_par(c)%kcb_prog,    crop_par(c)%HarvNum_max, .false.)
+        parLAI      = repeat_par(crop_par(c)%lai_prog,    crop_par(c)%HarvNum_max, .false.)
+        parHc       = repeat_par(crop_par(c)%height_prog, crop_par(c)%HarvNum_max, .false.)
+        parSr       = repeat_par(crop_par(c)%root_z_prog, crop_par(c)%HarvNum_max, .false.)
         parKy       = repeat_par(crop_par(c)%Ky,       crop_par(c)%HarvNum_max, .false.)
-        parCNvalue  = repeat_par(crop_par(c)%CNvalue,  crop_par(c)%HarvNum_max, .false.)
-        parFc       = repeat_par(crop_par(c)%fc,       crop_par(c)%HarvNum_max, .false.)
-        par_r_stress= repeat_par(crop_par(c)%r_stress, crop_par(c)%HarvNum_max, .false.)
+        parCNvalue  = repeat_par(crop_par(c)%CNvalue,  crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
+        parFc       = repeat_par(crop_par(c)%fc,       crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
+        par_r_stress= repeat_par(crop_par(c)%r_stress, crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
 
         maxGDD = maxval(parGDD)
 
         ! select the period for sowing and harvesting
-        sow_dates = find_sow_dates(Tave, DoY, crop_par(c)%SowingDate_min, crop_par(c)%SowingDelay_max, &
-                                    & crop_par(c)%Tsowing, crop_par(c)%Vern)
-        harvest_dates = find_harvest_dates(DoY, crop_par(c)%HarvestDate_max, sow_dates)
+        sow_dates = find_sow_dates(Tave, DoY, crop_par(c)%sow_date_min, crop_par(c)%sow_delay_max, &
+                                    & crop_par(c)%sow_temp, crop_par(c)%is_winter_crop)
+        harvest_dates = find_harvest_dates(DoY, crop_par(c)%harv_date_max, sow_dates)
 
         do i=1,size(sow_dates)
             ! "sow" and assign crop id
@@ -162,7 +161,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             e = harvest_dates(i)
 
             if ((s == 0) .or. (e == 0)) then
-                exit
+                exit ! no crop found
             end if
 
             if (e>nOfDays) then
@@ -173,11 +172,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
             if (s>e) exit
 
-            !CALL printFun('Crop sown at '//trim(intToStr(s)))
-            !CALL printFun('Crop harvested at '//trim(intToStr(e)))
-
             timeSpan = e-s+1
-            !print*,'timeSpan = ', timeSpan
 
             ! set crop
             cropsOverYear(s:e) = crop_par(c)%cropId
@@ -216,7 +211,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
                                         T_GDD_sub)
 
             ! Corrects GDD for vernalization and photoperiod
-            if (crop_par(c)%Vern) then
+            if (crop_par(c)%is_winter_crop) then
                 CALL vernalization(Tave_sub, crop_par(c)%Tv_min, crop_par(c)%Tv_max,&
                                             crop_par(c)%Vslope, crop_par(c)%Vstart, &
                                             crop_par(c)%Vend, crop_par(c)%VFmin, &
@@ -260,49 +255,37 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
             !call printFun('*** Assign Kcb ***')
             kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb,printFun)
-
-            !call printFun('*** Assign Adjusted Kcb ***')
-            if (crop_par(c)%adj_flag) then
-                adjKcb(s:e) = adjustKcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e))
-            else
-                adjKcb(s:e) = kcb(s:e)
-            end if
-
+            if (crop_par(c)%adj_flag) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
             kcb(s:e) = fillMissingL(kcb(s:e))
-            adjKcb(s:e) = fillMissingL(adjKcb(s:e))
-            hc(s:e) = fillMissingL(hc(s:e))
-
             if ((s-1)>0) kcb(s-1) = minval(parKcb)
             if ((e+1)<nOfDays) kcb(e+1) = minval(parKcb)
-            if ((s-1)>0) adjKcb(s-1) = minval(parKcb)
-            if ((e+1)<nOfDays) adjKcb(e+1) = minval(parKcb)
-
+            
             !call printFun('*** Assign Sr ***')
-            sr(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parSr,printFun)
+            sr(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parSr, printFun)
             sr(s:e) = fillMissingL(sr(s:e))
             if ((s-1)>0) sr(s-1) = minval(parSr)
             if ((e+1)<nOfDays) sr(e+1) = minval(parSr)
 
             !call printFun('*** Assign Ky ***')
-            ky(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKy,printFun)
+            ky(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKy, printFun)
             ky(s:e) = fillMissingL(ky(s:e))
             if ((s-1)>0) ky(s-1) = minval(parKy)
             if ((e+1)<nOfDays) ky(e+1) = minval(parKy)
 
             !call printFun('*** Assign CN ***')
-            cn(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parCNvalue,printFun)
+            cn(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parCNvalue, printFun)
             cn(s:e) = fillMissingK(cn(s:e))
             if ((s-1)>0) cn(s-1) = minval(parCNvalue)
             if ((e+1)<nOfDays) cn(e+1) = minval(parCNvalue)
 
             !call printFun('*** Assign fc ***')
-            fc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parFc,printFun)
+            fc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parFc, printFun)
             fc(s:e) = fillMissingL(fc(s:e))
             if ((s-1)>0) fc(s-1) = minval(parFc)
             if ((e+1)<nOfDays) fc(e+1) = minval(parFc)
 
             !call printFun('*** Assign r_stress ***')
-            r_stress(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, par_r_stress,printFun)
+            r_stress(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, par_r_stress, printFun)
             r_stress(s:e) = fillMissingL(r_stress(s:e))
             if ((s-1)>0) r_stress(s-1) = minval(par_r_stress)
             if ((e+1)<nOfDays) r_stress(e+1) = minval(par_r_stress)
@@ -444,7 +427,7 @@ function find_sow_dates(Tave,DoY,minSowingDate,sowingDelay,T_sowing,isWinterCrop
         ! add negative control to prevent unrealistic results
         if (sum(testTemp)<=0) then
             ! no temperature condition to sow, assign default
-            if (isWinterCrop .eqv. .true.) then
+            if (isWinterCrop) then
                 sowingDateIdx(j) = s
             else
                 sowingDateIdx(j) = e
@@ -620,7 +603,7 @@ subroutine photoperiod(DLH, ph_r, daylength_if, daylength_ins,PF)
 end subroutine
 
 ! From cropCoeff v4.
-function adjustKcb(Kcb,RHmin, Wind, hc) result(adjKcb)
+function adjust_kcb(Kcb,RHmin, Wind, hc) result(adjKcb)
     ! todo: why not daily correction?
     real(rk), intent(in) :: Kcb(:)
     real(rk), intent(in) :: RHmin(:)
@@ -653,6 +636,32 @@ function adjustKcb(Kcb,RHmin, Wind, hc) result(adjKcb)
             end if
         end if
     end do
+end function
+
+! From cropCoeff v4.
+function calcKcbCorrFact(RHmin, Wind, hc) result(kcbCorrFact)
+    real(dp) :: RHmin, Wind, hc
+    real(dp) :: kcbCorrFact
+
+    if (RHmin < 20) then
+        RHmin = 20
+    else    if (RHmin > 80) then
+        RHmin = 80
+    end if
+
+    if (Wind < 1) then
+        Wind = 1
+    else if (Wind > 6) then 
+        Wind = 6
+    end if
+
+    if (hc < 0.1) then
+        hc = 0.1
+    else if (hc > 10) then
+        hc = 10
+    end if
+
+    kcbCorrFact = (0.04 * (Wind - 2) - 0.004 * (RHmin - 45)) * (hc / 3) ** 0.3
 end function
 
 pure function fillMissingK(y) result (r)

@@ -17,7 +17,7 @@ contains
 ! gets called from mod_sim_loop
 subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
-    &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop   todo: do we assume that kcb is valid in our climate? Or should we adjust it using FAO 56 eq. 70? If so, should we do it on a daily, yearly or multi-year basis?
+    &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
     &    s_id, h_pond, fw, lyr, h_e_24, h_inf_24,                  &!<--soil
     &    h_irr, slope, irr_method, cn_input_pheno, date, cell      )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
