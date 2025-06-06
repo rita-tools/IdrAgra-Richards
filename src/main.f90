@@ -1,8 +1,10 @@
 program main
-use mod_initialization, only: initialize_sim, weather_time_series, crop_time_series, soil_status, cell_info
+use mod_initialization, only: initialize_sim, soil_status, cell_info
+use mod_cropcoeff, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_outputs
 use mod_utility, only: ftoa, rk
+use mod_weather, only: weather_time_series
 implicit none
 
     type(weather_time_series) :: weather

@@ -20,9 +20,9 @@ subroutine solve_cell_balance(                                     &
     &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
     &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
     &    s_id, h_pond, fw, lyr, h_e_24, h_inf_24,                  &!<--soil
-    &    h_irr, slope, irr_method, cn_input_pheno, date, cell      )!<--other
+    &    h_irr, slope, irr_method, cn_pheno, date, cell      )!<--other
     real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
-    integer, intent(in) :: c_id, s_id, irr_method, cn_input_pheno, cell
+    integer, intent(in) :: c_id, s_id, irr_method, cn_pheno, cell
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24
@@ -61,7 +61,7 @@ subroutine solve_cell_balance(                                     &
     h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0.0)
 
     ! Calculates runoff of rain and/or irrigation
-    cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_input_pheno)
+    cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_pheno)
     h_runoff = get_runoff(cn, h_rain_ground) ! Currently, runoff is not calculated for irrigation. Todo: implement in a way that is reasonable
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
     h_irr_net = h_irr_ground - h_runoff * proportion(h_irr_ground, h_rain_ground)

@@ -1,5 +1,7 @@
-module mod_sim_loop ! todo rename (mod_simulation?)
-use mod_initialization, only: options, weather_time_series, crop_time_series, soil_status, io_units, cell_info
+module mod_sim_loop
+use mod_initialization, only: options, soil_status, io_units, cell_info
+use mod_cropcoeff, only: crop_time_series
+use mod_weather, only: weather_time_series
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itoa
@@ -10,12 +12,12 @@ public :: execute_sim_loop
 contains
 
 subroutine execute_sim_loop(weather, crop, soil, cell)
-    type(weather_time_series), intent(in) :: weather
-    type(crop_time_series), intent(in) :: crop
+    type(weather_time_series), intent(in) :: weather ! possibly rename to weather_ts for clarity
+    type(crop_time_series), intent(in) :: crop       ! possibly rename to crop_ts for clarity
     type(soil_status), intent(inout) :: soil(:)
     type(cell_info), intent(in) :: cell(:)
 
-    integer :: i, j, doy, year
+    integer :: d, c, doy, year
     real(rk) :: h_forecast
     real(rk), allocatable :: h_irr_day(:)
     character(len=10) :: date
@@ -24,23 +26,21 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
     doy = options%start_date%doy
     year = options%start_date%year
 
-    day_by_day: do i = 1, options%sim_length
+    day_by_day: do d = 1, options%sim_length
         if (doy == 1) print *, "Simulating year", itoa(year)
-!       if (doy == 1 .and. year /= options%start_year) then call set_new_year()                                  ! if initialization for first year is before loop
-! or:   if (doy == 1 .or. (year == options%start_year .and. doy == options%start_doy)) then call set_new_year()  ! includes initialization for first year
 
         date = get_date_string(year, doy, options%eu_date)
 
-        cell_by_cell : do j = 1, options%tot_cells
-            h_forecast = sum(weather%h_rain(i:min(i + options%fc_days, size(weather%h_rain, 1)), j)) ! sums rain from day i to day i+fc_days. 
+        cell_by_cell : do c = 1, options%tot_cells
+            h_forecast = sum(weather%h_rain(d:min(d + options%fc_days, size(weather%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
                                                                                                      ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
-            &    weather%h_rain(i,j), weather%hum_min(i,j), weather%wind(i,j), h_forecast,                           &!<-- weather
-            &    crop%id(i,j), crop%et0(i,j), crop%root_z(i,j), crop%kcb(i,j), crop%lai(i,j), crop%height(i,j),      &!<-- crop
-            &    cell(j)%soil_id, soil(j)%h_pond, soil(j)%fw, soil(j)%lyr, soil(j)%h_e_24, soil(j)%h_inf_24,         &!<-- soil
-            &    h_irr_day(j), cell(j)%slope, cell(j)%irr_method, crop%cn_input_pheno(i,j), date, j                     )!<-- other
+            &    weather%h_rain(d,c), weather%hum_min(d,c), weather%wind(d,c), h_forecast,                           &!<-- weather
+            &    crop%id(d,c), crop%et0(d,c), crop%root_z(d,c), crop%kcb(d,c), crop%lai(d,c), crop%height(d,c),      &!<-- crop
+            &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr, soil(c)%h_e_24, soil(c)%h_inf_24,         &!<-- soil
+            &    h_irr_day(c), cell(c)%slope, cell(c)%irr_method, crop%cn_pheno(d,c), date, c                        )!<-- other
         end do cell_by_cell
-        call write_daily_outputs(i, date, soil(:), cell, weather, h_irr_day)
+        call write_daily_outputs(d, date, soil(:), cell, weather, h_irr_day)
         call update_doy(doy, year)
     end do day_by_day
 

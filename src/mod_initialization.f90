@@ -5,11 +5,12 @@ use mod_spacetime, only: get_sim_length, date, fill_date
 use mod_utility, only: rk, ftoa, itoa, no_value
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases
+use mod_cropcoeff, only: crop_time_series
+use mod_weather, only: weather_time_series, read_weather_ts
 !use mod_cropcoeff, only: launch_cropcoeff
 implicit none
 private
-public :: initialize_sim, options, cell_info, weather_time_series, crop_time_series, soil_status &
-        & , soil_layer_status, io_units, cn_table, irr_schedule
+public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, cn_table, irr_schedule
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
@@ -17,6 +18,9 @@ type cell_info
     integer :: district_id              ! not yet implemented. todo. 
     integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
     real(rk) :: slope                   ! [m/m]
+    real(rk) :: x_coord = no_value ! [m] x coordinate of the cell in the raster
+    real(rk) :: y_coord = no_value ! [m] y coordinate of the cell in the raster
+    real(rk) :: latitude
 end type
 
 type parameters
@@ -25,36 +29,17 @@ type parameters
     real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
 end type
 type simulation_options
+    character(len=16) :: system = 'windows'
     integer :: sim_mode = 1       ! 1 = need mode, 4 = scheduled irrigation. Other modes yet to be implemented.
     logical :: dynamic_rasters, hourly_data
     logical :: eu_date            ! if .true., dates are written in dd/mm/yyyy format (instead of mm/dd/yyyy)
     type(date) :: start_date, end_date
     integer :: sim_length
-    integer :: tot_cells, max_profiles
+    integer :: tot_cells
     integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
     real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     type(parameters) :: param ! todo: consider moving outside of options (although it would mean having two global variables instead of one)
-end type
-
-type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
-    real(rk), allocatable :: hum_max (:,:)
-    real(rk), allocatable :: hum_min (:,:)
-    real(rk), allocatable :: temp_max (:,:)
-    real(rk), allocatable :: temp_min (:,:)
-    real(rk), allocatable :: rad (:,:)
-    real(rk), allocatable :: wind (:,:)
-    real(rk), allocatable :: h_rain (:,:)
-end type
-
-type crop_time_series     ! each variable is a 2d array (day of simulation, cell)
-    integer, allocatable :: id (:,:)
-    real(rk), allocatable :: root_z (:,:)
-    real(rk), allocatable :: et0 (:,:) ! todo: move to weather_time_series, since this only depends on weather
-    real(rk), allocatable :: kcb (:,:)
-    real(rk), allocatable :: lai (:,:)
-    real(rk), allocatable :: height (:,:)
-    integer, allocatable :: cn_input_pheno (:,:)
 end type
 
 type soil_layer_status
@@ -103,17 +88,17 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call read_user_options()
 
     ! creates the global variables soil_db, crop_db and irr_db
-    call import_databases()
+    call import_databases(system)
 
     ! imports information about each cell (soil_id, coordinates, landuse, etc.)
     cell = import_cell_info() ! todo: make into a subroutine, for consistency
     options%tot_cells = size(cell)
 
     ! reads weather data from input files
-    call read_weather_ts(weather_ts)
+    call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
 
     ! builds crop time series for each cell knowing weather and crop parameters
-    call launch_cropcoeff(weather_ts, cell, options%start_date, crop_ts)
+    call launch_cropcoeff(weather_ts, cell%landuse_id, cell%latitude, options%start_date, crop_ts)
 
     ! creates the global variable cn_table
     cn_table = write_cn_table() ! todo: eventually read from file, to allow user modifications
@@ -136,104 +121,10 @@ subroutine read_user_options()
     call fill_date(options%end_date)
     options%sim_length = get_sim_length(options%start_date%year, options%start_date%doy, options%end_date%year, options%end_date%doy)
     options%hourly_data = .false.
-    options%max_profiles = 100
     options%eu_date = .false.
     print *, 'User options succesfully imported! simulation length is', itoa(options%sim_length), 'days.'
 end subroutine read_user_options
 
-subroutine read_weather_ts(weather_ts)
-    type(weather_time_series), intent(out) :: weather_ts
-
-    character(len=128) :: weather_folder = 'Input/Weather/'
-
-    character(len=32) :: temp_max_file = 'temp_max.txt'
-    character(len=32) :: temp_min_file = 'temp_min.txt'
-    character(len=32) :: hum_max_file = 'hum_max.txt'
-    character(len=32) :: hum_min_file = 'hum_min.txt'
-    character(len=32) :: rad_file = 'rad.txt'
-    character(len=32) :: wind_file = 'wind.txt'
-    character(len=32) :: rain_file = 'rain.txt'
-
-    weather_ts%temp_max = import_time_series(weather_folder, temp_max_file)
-    weather_ts%temp_min = import_time_series(weather_folder, temp_min_file)
-    weather_ts%hum_max = import_time_series(weather_folder, hum_max_file)
-    weather_ts%hum_min = import_time_series(weather_folder, hum_min_file)
-    weather_ts%rad = import_time_series(weather_folder, rad_file)
-    weather_ts%wind = import_time_series(weather_folder, wind_file)
-    weather_ts%h_rain = import_time_series(weather_folder, rain_file)
-
-    print *, 'Weather time series succesfully imported!'
-end subroutine read_weather_ts
-
-subroutine read_crop_ts(crop_ts)
-    type(crop_time_series), intent(out) :: crop_ts
-
-    character(len=128) :: crop_folder = 'Input/Crop/'
-
-    character(len=32) :: id_file = 'crop_id.txt'
-    character(len=32) :: root_depth_file = 'root_depth.txt'
-    character(len=32) :: et0_file = 'et0.txt'
-    character(len=32) :: kcb_file = 'kcb.txt'
-    character(len=32) :: lai_file = 'lai.txt'
-    character(len=32) :: height_file = 'height.txt'
-    character(len=32) :: cn_input_pheno_file = 'CNvalue.txt'
-
-    crop_ts%id = int(import_time_series(crop_folder, id_file))
-    crop_ts%root_z = import_time_series(crop_folder, root_depth_file)
-    crop_ts%et0 = import_time_series(crop_folder, et0_file)
-    crop_ts%kcb = import_time_series(crop_folder, kcb_file)
-    crop_ts%lai = import_time_series(crop_folder, lai_file)
-    crop_ts%height = import_time_series(crop_folder, height_file)
-    crop_ts%cn_input_pheno = int(import_time_series(crop_folder, cn_input_pheno_file))
-    crop_ts%cn_input_pheno = 1
-    print *, 'Note: hydrologic condition used for CN calculation is set to 1 ("good") for every day and crop.'
-    where (crop_ts%kcb > 0.0 .and. crop_ts%kcb < options%param%kc_min) ! todo: find a prettier way to make sure kcb is never lower than kc_min?
-        crop_ts%kcb = options%param%kc_min
-    end where
-    print *, 'Note: kcb values > 0 and <', ftoa(options%param%kc_min), 'were set to', trim(ftoa(options%param%kc_min)), '.' 
-    ! todo: eventually decide whether kcb should be allowed to be lower than kc_min (even for bare soil: see FAO56)
-    where (crop_ts%lai < 0.0)
-        crop_ts%lai = 0.0
-    end where
-    where (crop_ts%height < 0.0)
-        crop_ts%height = 0.0
-    end where
-    where (crop_ts%root_z < 0.0)
-        crop_ts%root_z = 0.0
-    end where
-    print *, 'Crop time series succesfully imported!'
-end subroutine read_crop_ts
-
-! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
-! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
-! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
-function import_time_series(path, file_name) result(output_variable)
-    character(len=*), intent(in) :: path, file_name
-    real(rk), allocatable :: output_variable (:,:)
-    integer :: unit, iostat, i
-    character(160) :: full_path
-    full_path = trim(path)//trim(file_name)
-
-    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name," in folder ", path,". Terminating..."
-        stop
-    end if
-    read(unit, *) !skips a line (header)
-
-    allocate(output_variable(options%sim_length, options%tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
-                                                                     ! i.e., options%sim%length + options%fc_days
-    do i = 1, options%sim_length
-        read(unit, *, iostat=iostat) output_variable(i, :) ! copy the entire row of the file into row "i" of the array
-        if (iostat /= 0) then
-            print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period, "
-            print *, "i.e., from ", options%start_date%doy, options%start_date%year, " to ", options%end_date%doy, options%end_date%year
-            print *, "Terminating..."
-            stop
-        end if
-    end do
-    close (unit)
-end function import_time_series
 
 subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Its not really needed, but it's probably better to do it
     type(soil_status), allocatable, intent(out) :: soil_stat(:)

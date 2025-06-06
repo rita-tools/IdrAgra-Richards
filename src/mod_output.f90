@@ -1,5 +1,6 @@
 module mod_output
-use mod_initialization, only: soil_status, cell_info, weather_time_series, options, io_units
+use mod_initialization, only: soil_status, cell_info, options, io_units
+use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
 use mod_utility, only: rk, itoa, ftoa
 implicit none

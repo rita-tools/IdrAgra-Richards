@@ -39,33 +39,23 @@ end function get_runoff
 
 ! consults cn_table to get the CN value for the cell/day combination, 
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
-pure function get_cn(s_id, c_id, lai, slope, h_, cn_input_pheno) result(cn_adj)
-    integer, intent(in) :: s_id, c_id, cn_input_pheno
+pure function get_cn(s_id, c_id, lai, slope, h_, cn_pheno) result(cn_adj)
+    integer, intent(in) :: s_id, c_id, cn_pheno
     real(rk), intent(in) :: lai, slope, h_
     integer :: group, class, condition
     real(rk) :: cn, cn_adj, dummy_please_remove_avoids_LAI_unused
 
     dummy_please_remove_avoids_LAI_unused = lai
 
+    ! gets the CN value from the table
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
-    condition = 3 ! always good as in IdrAgrav2, temporarily. todo: implement condition based on LAI (below)
-!    if (lai < crop_db(c_id)%lai_max * 1/3) then
-!        condition = 1 ! poor
-!    else if (lai <= crop_db(c_id)%lai_max * 2/3) then
-!        if (cn_table(group, class, 2) /= 0) then
-!            condition = 2 ! fair
-!        else if (lai <= crop_db(c_id)%lai_max * 1/2) then
-!            condition = 1 ! poor
-!        end if
-!    else 
-!        condition = 3 ! good
-!    end if
-
+    condition = 3 ! todo: condition is read in input as hydr_cond in v2 (geodata). Ask if the value is actually changed in big simulations or is constant (i.e. silenced).
     cn = (cn_table(group, class, condition))
 
+    ! adjusts the tabulated value depending on local conditions
     cn_adj = adjust_by_slope(cn, slope)
-    cn_adj = adjust_by_pheno(cn_adj, cn_table(group, 8, 3), cn_input_pheno) ! from IdrAgrav2; todo: remove after testing; use hydr. condition instead
+    cn_adj = adjust_by_pheno(cn_adj, cn_table(group, 8, 3), cn_pheno)
     cn_adj = adjust_by_moisture(cn_adj, s_id, h_)
 end function get_cn
 
@@ -79,7 +69,7 @@ pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any be
     cn_adj = ((cn3 - cn)/3.0)*(1.0 - 2.0*exp(-13.86*slope)) + cn
 end function adjust_by_slope
 
-! mirrors the IdrAgrav2 function. todo : after testing, change!
+! Mirrors the IdrAgrav2 function. todo : after testing, change! Shouldn't this be taken into account by hydr. condition?
 pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk), intent(in) :: cn
     integer, intent(in) :: cn_residue
@@ -87,22 +77,23 @@ pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk) :: cn_adj
     select case (cn_input_pheno)
         case (0); cn_adj=cn_residue      ! soil cover = 0 (bare soil)
-        case (1); cn_adj=cn              ! soil cover = 1 (growing phase)   ! currently manually silenced by setting cn_input_pheno = 1
+        case (1); cn_adj=cn              ! soil cover = 1 (growing phase) ! currently manually silenced by setting cn_input_pheno = 1
         case (2)                         ! soil cover = 2 (peak)
             cn_adj=2.0*cn - cn_residue
         case default
             cn_adj = cn
     end select
-end function adjust_by_pheno!
+end function adjust_by_pheno
 
-pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj) ! mirrors the IdrAgrav2 function. todo: find original source
-                                                         ! only difference from original code: moisture adjustment is now based on first layer's only
+! Mirrors the IdrAgrav2 function. todo: find original source
+! Note: moisture adjustment is now based on first layer's only (v2 computed average moisture for all layers)
+pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj) 
     real(rk), intent(in) :: cn, h_
     integer, intent(in) :: s_id
     real(rk) :: cn1, cn3, t_, t_fc, t_wp, t_sat, cn_adj, t_midway
     ! cn2 (here called just cn) is valid in average moisture condition
         ! cn1 is to be used for dry soil (~wilting point) --> more infiltration
-        ! cn3 is to be used for wet soil (~field capacity) --> less infiltration
+        ! cn3 is to be used for wet soil (~field capacity)--> less infiltration
         ! cn1 and cn3 values are obtained empirically, so that cn3 > cn > cn1:
     cn1 = cn - ((20.0*(100.0 - cn))/(100.0 - cn + exp(2.533 - 0.0636*(100.0 - cn))))
     cn3 = cn * exp(0.00673*(100.0 - cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.

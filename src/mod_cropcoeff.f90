@@ -1,18 +1,30 @@
 !todo: eventually rename (mod_build_crop_ts?)
 module mod_cropcoeff
 use mod_databases, only: crop_properties_database
-use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum
-use mod_initialization, only: options, cell_info, weather_time_series, crop_time_series, crop_properties_database
+use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
+use mod_weather, only: weather_time_series
 implicit none
 private
 public :: launch_cropcoeff
 
+type crop_time_series     ! each variable is a 2d array (day of simulation, cell)
+    integer, allocatable :: id (:,:)
+    real(rk), allocatable :: root_z (:,:)
+    real(rk), allocatable :: et0 (:,:) ! todo: move to weather_time_series, since this only depends on weather
+    real(rk), allocatable :: kcb (:,:)
+    real(rk), allocatable :: lai (:,:)
+    real(rk), allocatable :: height (:,:)
+    integer, allocatable :: cn_pheno (:,:)
+end type
+
 contains
 
-subroutine launch_cropcoeff (weather, cell, start_date, crop_ts)
-    type(cell_info), intent(in) :: cell
-    type(weather_time_series), intent(in) :: weather ! weather%variable(dos, cell)
+subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells, sim_length, crop_ts)
+    integer, allocatable, intent(in) :: land_ids(:)
+    real, allocatable, intent(in) :: latitude(:)
+    integer, intent(in) :: tot_cells, sim_length
+    type(weather_time_series), intent(in) :: weather ! structure: weather%variable(dos, cell)
     type(crop_time_series), intent(out) :: crop_ts
 
     real, allocatable :: temp_max(:), temp_min(:), hum_min(:), wind(:)
@@ -24,7 +36,7 @@ subroutine launch_cropcoeff (weather, cell, start_date, crop_ts)
 
     start_date = add_days(start_date, - window)
 
-    do i=1, options%tot_cells
+    do i=1, tot_cells
 
         ! extends weather time series (needed for moving means)
         temp_max = add_padding(weather%temp_max(:,i), window)
@@ -42,7 +54,7 @@ subroutine launch_cropcoeff (weather, cell, start_date, crop_ts)
         call computeCropSeq_v4(cell(i)%latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
                               & , gdd, id, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress                    )!<-- output
 
-        ! filling missing values - todo: is this already done in computeCropSeq_v4?
+        ! filling missing values - todo: isn't this already done in computeCropSeq_v4?
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
         gdd = gdd *       merge(1.0, 0.0, is_growing)
@@ -57,21 +69,20 @@ subroutine launch_cropcoeff (weather, cell, start_date, crop_ts)
         r_stress=r_stress*merge(1.0, 0.0, is_growing)
 
         ! These are currently used in the code
-        crop_ts%id(:,i) = id(1+window:options%sim_length+window)
-        crop_ts%lai(:,i) = lai(1+window:options%sim_length+window)
-        crop_ts%kcb(:,i) = kcb(1+window:options%sim_length+window) ! or is adjKcb used instead?
-        crop_ts%root_z(:,i) = sr(1+window:options%sim_length+window)
-        crop_ts%cn_input_pheno(:,i) = cn(1+window:options%sim_length+window)
-        crop_ts%height(:,i) = hc(1+window:options%sim_length+window)
+        crop_ts%id(:,i) = id(1+window:sim_length+window)
+        crop_ts%lai(:,i) = lai(1+window:sim_length+window)
+        crop_ts%kcb(:,i) = kcb(1+window:sim_length+window)
+        crop_ts%root_z(:,i) = sr(1+window:sim_length+window)
+        crop_ts%cn_pheno(:,i) = cn(1+window:sim_length+window)
+        crop_ts%height(:,i) = hc(1+window:sim_length+window)
 
         ! these are not used in the code (yet)
-        !crop_ts%adjKcb(:,i) = adjKcb(1+window:options%sim_length+window)
-        !crop_ts%ky(:,i) = ky(1+window:options%sim_length+window)
-        !crop_ts%fc(:,i) = fc(1+window:options%sim_length+window)
-        !crop_ts%r_stress(:,i) = r_stress(1+window:options%sim_length+window)
-        !crop_ts%doy(:,i) = doy(1+window:options%sim_length+window)
-        !crop_ts%is_growing(:,i) = is_growing(1+window:options%sim_length+window)
-        !crop_ts%gdd(:,i) = gdd(1+window:options%sim_length+window)
+        !crop_ts%ky(:,i) = ky(1+window:sim_length+window)
+        !crop_ts%fc(:,i) = fc(1+window:sim_length+window)
+        !crop_ts%r_stress(:,i) = r_stress(1+window:sim_length+window)
+        !crop_ts%doy(:,i) = doy(1+window:sim_length+window)
+        !crop_ts%is_growing(:,i) = is_growing(1+window:sim_length+window)
+        !crop_ts%gdd(:,i) = gdd(1+window:sim_length+window)
         deallocate(crop_par)
     end do
 end subroutine ! --> back to mod_initialization!
@@ -122,21 +133,21 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     ! for each crop in cropsequence
     do c=1, size(crop_par)
         ! make the params with multiple harvest
-        parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%HarvNum_max, .true.)
-        parKcb      = repeat_par(crop_par(c)%kcb_prog,    crop_par(c)%HarvNum_max, .false.)
-        parLAI      = repeat_par(crop_par(c)%lai_prog,    crop_par(c)%HarvNum_max, .false.)
-        parHc       = repeat_par(crop_par(c)%height_prog, crop_par(c)%HarvNum_max, .false.)
-        parSr       = repeat_par(crop_par(c)%root_z_prog, crop_par(c)%HarvNum_max, .false.)
-        parKy       = repeat_par(crop_par(c)%Ky,       crop_par(c)%HarvNum_max, .false.)
-        parCNvalue  = repeat_par(crop_par(c)%CNvalue,  crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
-        parFc       = repeat_par(crop_par(c)%fc,       crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
-        par_r_stress= repeat_par(crop_par(c)%r_stress, crop_par(c)%HarvNum_max, .false.) ! not currently used in v2
+        parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%harv_n_max, .true.)
+        parKcb      = repeat_par(crop_par(c)%kcb_prog,    crop_par(c)%harv_n_max, .false.)
+        parLAI      = repeat_par(crop_par(c)%lai_prog,    crop_par(c)%harv_n_max, .false.)
+        parHc       = repeat_par(crop_par(c)%height_prog, crop_par(c)%harv_n_max, .false.)
+        parSr       = repeat_par(crop_par(c)%root_z_prog, crop_par(c)%harv_n_max, .false.)
+        parKy       = repeat_par(crop_par(c)%ky_prog,       crop_par(c)%harv_n_max, .false.)
+        parCNvalue  = repeat_par(crop_par(c)%cn_prog,  crop_par(c)%harv_n_max, .false.) ! not currently used in v2
+        parFc       = repeat_par(crop_par(c)%fc_prog,       crop_par(c)%harv_n_max, .false.) ! not currently used in v2
+        par_r_stress= repeat_par(crop_par(c)%r_stress, crop_par(c)%harv_n_max, .false.) ! not currently used in v2
 
         maxGDD = maxval(parGDD)
 
         ! select the period for sowing and harvesting
         sow_dates = find_sow_dates(Tave, DoY, crop_par(c)%sow_date_min, crop_par(c)%sow_delay_max, &
-                                    & crop_par(c)%sow_temp, crop_par(c)%is_winter_crop)
+                                    & crop_par(c)%sow_temp, crop_par(c)%does_vern)
         harvest_dates = find_harvest_dates(DoY, crop_par(c)%harv_date_max, sow_dates)
 
         do i=1,size(sow_dates)
@@ -163,14 +174,14 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             is_growing(s:e) = .true.
 
             ! mark previous day to make field free
-            if (crop_par(c)%CropsOverlap>0) then
-                is_growing(s-crop_par(c)%CropsOverlap:s-1) = .false.
+            if (crop_par(c)%crops_overlap>0) then
+                is_growing(s-crop_par(c)%crops_overlap:s-1) = .false.
             end if
 
             ! check if there is enough time from the previous crop
-            if ((crop_par(c)%CropsOverlap>0).and.(crop_par(c)%CropsOverlap<s)) then
+            if ((crop_par(c)%crops_overlap>0).and.(crop_par(c)%crops_overlap<s)) then
                 ! check id s is one
-                cropsOverYear(s-crop_par(c)%CropsOverlap:s-1) = 0.
+                cropsOverYear(s-crop_par(c)%crops_overlap:s-1) = 0.
             end if
 
             ! make a subset of variable
@@ -191,19 +202,19 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             PF_sub = 1.0
 
             call calculateGDD(Tmax_sub, Tmin_sub, &
-                                        crop_par(c)%Tdaybase, crop_par(c)%Tcutoff, &
+                                        crop_par(c)%temp_base, crop_par(c)%temp_cutoff, &
                                         T_GDD_sub)
 
             ! Corrects GDD for vernalization and photoperiod
-            if (crop_par(c)%is_winter_crop) then
-                CALL vernalization(Tave_sub, crop_par(c)%Tv_min, crop_par(c)%Tv_max,&
-                                            crop_par(c)%Vslope, crop_par(c)%Vstart, &
-                                            crop_par(c)%Vend, crop_par(c)%VFmin, &
+            if (crop_par(c)%does_vern) then
+                CALL vernalization(Tave_sub, crop_par(c)%vern_min_temp, crop_par(c)%vern_max_temp,&
+                                            crop_par(c)%vern_slope, crop_par(c)%vern_start_days, &
+                                            crop_par(c)%vern_end_days, crop_par(c)%vern_fact_start, &
                                             VF_sub)
             end if
-            if (crop_par(c)%ph_r > 0) then
+            if (crop_par(c)%photo_class > 0) then
                 CALL photoperiod(DLH_sub, &
-                                            crop_par(c)%ph_r, crop_par(c)%daylength_if, crop_par(c)%daylength_ins,&
+                                            crop_par(c)%photo_class, crop_par(c)%photo_min_hrs, crop_par(c)%photo_max_hrs,&
                                             PF_sub)
             end if
             T_GDD_corr_sub = T_GDD_sub * min(VF_sub, PF_sub)
@@ -238,7 +249,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
             ! print *, '*** Assign Kcb ***'
             kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb)
-            if (crop_par(c)%adj_flag) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
+            if (crop_par(c)%kcb_needs_adj) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
             kcb(s:e) = fillMissingL(kcb(s:e))
             if ((s-1)>0) kcb(s-1) = minval(parKcb)
             if ((e+1)<nOfDays) kcb(e+1) = minval(parKcb)
@@ -277,11 +288,11 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 end subroutine
 
 function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList) result(parValues)
-    real(dp), dimension(:), intent(in) :: T_GDD_corr
-    real(dp), dimension(:), intent(in) :: GDDList, pValueList
-    real(dp), dimension(:), allocatable :: parValues
+    real(rk), dimension(:), intent(in) :: T_GDD_corr
+    real(rk), dimension(:), intent(in) :: GDDList, pValueList
+    real(rk), dimension(:), allocatable :: parValues
     integer, dimension(:), allocatable :: gddTest, infPoints, idx
-    real(dp) :: gdd, pValue, maxGDD
+    real(rk) :: gdd, pValue, maxGDD
     INTEGER i, j, n, maxGDDIdx
 
     n = size(T_GDD_corr)
@@ -331,12 +342,12 @@ function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList) result(parValue
     
     maxGDDIdx = idx(1)
     ! print *, 'Max GDD index: '//trim(intToStr(maxGDDIdx)))
-    ! print *, 'Value at max GDD: '//trim(realToStr(parValues(maxGDDIdx))))
+    ! print *, 'Value at max GDD: '//trim(ftoa(parValues(maxGDDIdx))))
     
     ! assign interpolated value to the last -1
     if (parValues(maxGDDIdx)==no_value) then
         parValues(maxGDDIdx) =getValue(GDDList,pValueList,maxGDD)
-        ! print *, 'Assigned interpolated value: '//trim(realToStr(parValues(maxGDDIdx))))
+        ! print *, 'Assigned interpolated value: '//trim(ftoa(parValues(maxGDDIdx))))
     end if
 
     ! Set first value (sowing) required for interpolation
@@ -616,8 +627,8 @@ end function
 
 ! From cropCoeff v4.
 function calcKcbCorrFact(RHmin, Wind, hc) result(kcbCorrFact)
-    real(dp) :: RHmin, Wind, hc
-    real(dp) :: kcbCorrFact
+    real(rk) :: RHmin, Wind, hc
+    real(rk) :: kcbCorrFact
 
     if (RHmin < 20) then
         RHmin = 20
@@ -638,77 +649,4 @@ function calcKcbCorrFact(RHmin, Wind, hc) result(kcbCorrFact)
     end if
 
     kcbCorrFact = (0.04 * (Wind - 2) - 0.004 * (RHmin - 45)) * (hc / 3) ** 0.3
-end function
-
-! From cropCoeff v4.
-pure function fillMissingK(y) result (r)
-    real(dp), intent(in) :: y(:)
-    real(dp) :: r(size(y))
-    integer, allocatable :: idx(:)
-    integer :: i, j, nElem, eIdx, sIdx
-    integer :: n
-    n = size(y)
-    r = y
-
-    ! fill nan with constant value
-    idx = pack([(i,i=1,n)],y /= no_value,[(0,i=1,n)])
-    do i=1,size(idx)-1
-        sIdx =idx(i)
-        if (sIdx == 0) then
-            exit
-        end if
-        eIdx = idx(i+1)
-        ! note that eIdx element will be overwritten the next cycle
-        r(sIdx:eIdx-1) = y(sIdx)
-        !r(sIdx:eIdx) = y(sIdx)
-    end do
-end function
-
-! From cropCoeff v4.
-pure function fillMissingL(y,x) result (r)
-    real(dp), intent(in) :: y(:)
-    real(dp), optional, intent(in) :: x(:)
-    real(dp) :: r(size(y))
-    integer, allocatable :: idx(:)
-    real(dp), allocatable :: xi(:)
-    real(dp) :: m,q
-    integer :: i, j, nElem, eIdx, sIdx
-    integer :: n
-    n = size(y)
-    r = y
-
-    allocate(xi(n))
-    if(present(x)) then
-        xi = x(1:n)
-    else
-        xi=1.
-        xi = cumsum(xi)
-    end if
-
-    ! fill nan with linear interpolation
-    idx = pack([(i,i=1,n)],y /= no_value,[(0,i=1,n)])
-    do i=1,size(idx)-1
-        sIdx =idx(i)
-        if (sIdx == 0) then
-            exit
-        end if
-        eIdx = idx(i+1)
-        if (eIdx == 0) then
-            exit
-        end if
-        nElem = eIdx-sIdx
-        if (xi(eIdx)/=xi(sIdx)) then
-            m = (y(eIdx)-y(sIdx))/(xi(eIdx)-xi(sIdx))
-        else
-            m = 0.
-        end if
-
-        q = y(sIdx)-m*xi(sIdx)
-
-        if (nElem > 1) then
-            do j=1,nElem-1
-                r(sIdx+j) = m*xi(sIdx+j)+q
-            end do
-        end if
-    end do
 end function

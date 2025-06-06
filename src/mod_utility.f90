@@ -2,7 +2,8 @@ module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
-public :: rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, pi, cumsum
+public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
@@ -32,6 +33,33 @@ pure function ftoa(value) result(string)
     write(dummy, '(G10.4)') value
     string = ' ' // adjustl(trim(dummy)) // ' '
 end function ftoa
+
+! string (A) to integer (I) conversion
+pure function atoi(str) result(a)
+    integer :: a
+    character(*), intent(in) :: str
+    read(str,*) a
+end function atoi
+
+! string (A) to real (F) conversion
+pure function atof(str) result(a)
+    real(rk) :: a
+    character(*), intent(in) :: str
+    read(str,*) a
+end function atof
+
+! string (A) to logical (L) conversion
+pure function atol(str) result(a)
+    integer :: dummy
+    logical :: a
+    character(*), intent(in) :: str
+    dummy = atoi(str)
+    if (dummy<=0) then
+        a = .false.
+    else
+        a = .true.
+    end if
+end function atol
 
 ! c = a /(a + b)
 pure function proportion(a, b) result(c)
@@ -74,7 +102,7 @@ pure function get_moving_mean(values, width) result(mov_mean)
     integer, intent(in) :: width
     real(rk) ::  mov_mean(size(values))
     real(rk), allocatable :: aTemp(:), tailCount(:), diff(:), aMeanTemp(:)
-    integer :: newLen, origLen, after, before, i
+    integer :: newLen, origLen, i
     
     ! add tails
     origLen = size(values, dim=1)
@@ -104,5 +132,151 @@ pure function cumsum(a) result (r)
     integer :: i
     r(:) = [(sum(a(1:i)), i=1, size(a))]
 end function cumsum
+
+! From cropcoeff_v4
+subroutine resize_array(array, new_size)
+    real(rk), dimension(:), intent(inout), allocatable :: array
+    integer, intent(in) :: new_size
+    real(rk), dimension(new_size) :: dummy
+    integer :: i
+
+    do i=1,new_size
+        dummy(i) = array(i)
+    end do
+
+    deallocate(array)
+    allocate(array(new_size))
+    array = dummy
+end subroutine resize_array
+
+! From cropCoeff v4.
+pure function fillMissingK(y) result (r)
+    real(rk), intent(in) :: y(:)
+    real(rk) :: r(size(y))
+    integer, allocatable :: idx(:)
+    integer :: i, eIdx, sIdx
+    integer :: n
+    n = size(y)
+    r = y
+
+    ! fill nan with constant value
+    idx = pack([(i,i=1,n)],y /= no_value,[(0,i=1,n)])
+    do i=1,size(idx)-1
+        sIdx =idx(i)
+        if (sIdx == 0) then
+            exit
+        end if
+        eIdx = idx(i+1)
+        ! note that eIdx element will be overwritten the next cycle
+        r(sIdx:eIdx-1) = y(sIdx)
+        !r(sIdx:eIdx) = y(sIdx)
+    end do
+end function
+
+! From cropCoeff v4.
+pure function fillMissingL(y,x) result (r)
+    real(rk), intent(in) :: y(:)
+    real(rk), optional, intent(in) :: x(:)
+    real(rk) :: r(size(y))
+    integer, allocatable :: idx(:)
+    real(rk), allocatable :: xi(:)
+    real(rk) :: m,q
+    integer :: i, j, nElem, eIdx, sIdx
+    integer :: n
+    n = size(y)
+    r = y
+
+    allocate(xi(n))
+    if(present(x)) then
+        xi = x(1:n)
+    else
+        xi=1.
+        xi = cumsum(xi)
+    end if
+
+    ! fill nan with linear interpolation
+    idx = pack([(i,i=1,n)],y /= no_value,[(0,i=1,n)])
+    do i=1,size(idx)-1
+        sIdx =idx(i)
+        if (sIdx == 0) then
+            exit
+        end if
+        eIdx = idx(i+1)
+        if (eIdx == 0) then
+            exit
+        end if
+        nElem = eIdx-sIdx
+        if (xi(eIdx)/=xi(sIdx)) then
+            m = (y(eIdx)-y(sIdx))/(xi(eIdx)-xi(sIdx))
+        else
+            m = 0.
+        end if
+
+        q = y(sIdx)-m*xi(sIdx)
+
+        if (nElem > 1) then
+            do j=1,nElem-1
+                r(sIdx+j) = m*xi(sIdx+j)+q
+            end do
+        end if
+    end do
+end function
+
+! Replaces all occurrences of find_char with repl_char in a string
+pure subroutine replace_char(str, find_char, repl_char)
+    character(len=*), intent(inout) :: str
+    character(len=1), intent(in)    :: find_char, repl_char
+    integer :: i
+
+    do i = 1, len(str)
+        if (str(i:i) == find_char) str(i:i) = repl_char
+    end do
+end subroutine replace_char
+
+! Replaces all occurrences of text with repl in a string
+pure function replace_str(str, find_text, repl_text) result(out_str)
+    character(len=*), intent(in) :: str, find_text, repl_text
+    character(len=:), allocatable :: out_str
+    integer :: i, nt, nr
+    character(len=len(str)+100) :: temp_str  ! buffer with extra space
+
+    temp_str = str
+    nt = len_trim(find_text)
+    nr = len_trim(repl_text)
+
+    do
+        i = index(temp_str, find_text(:nt))
+        if (i == 0) exit
+        temp_str = temp_str(:i-1) // repl_text(:nr) // temp_str(i+nt:)
+    end do
+
+    out_str = trim(temp_str)
+end function replace_str
+
+pure function remove_rep_char(word, rep_char) result(cleaned_string)
+    ! Removes consecutive repeated rep_char from word
+    character(len=*), intent(in) :: word
+    character(len=1), intent(in) :: rep_char
+    character(len=len(word))     :: cleaned_string
+    integer :: i, new_len
+    character(len=1) :: prev_char
+
+    new_len = 0
+    prev_char = ''  ! Initialize to empty
+
+    do i = 1, len_trim(word)
+        if (.not. (word(i:i) == rep_char .and. prev_char == rep_char)) then
+            new_len = new_len + 1
+            cleaned_string(new_len:new_len) = word(i:i)
+        end if
+        prev_char = word(i:i)
+    end do
+
+    if (new_len > 0) then
+        cleaned_string = cleaned_string(1:new_len)
+    else
+        cleaned_string = ''
+    end if
+end function remove_rep_char
 
 end module mod_utility

@@ -2,7 +2,7 @@
 ! i.e. things that are either space- (geographic location) or time- related
 ! todo: consider splitting into mod_datetime and mod_geography
 module mod_spacetime
-use mod_utility, only: rk
+use mod_utility, only: rk, pi
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
@@ -185,7 +185,7 @@ end function add_days
 
 pure function get_daylight_hrs(doy, latitude) result(dhl)
     integer, dimension(:), intent(in) :: doy
-    real(rk), intent(in):: latitude, 
+    real(rk), intent(in) :: latitude
     real(rk) :: phi
     real(rk), dimension(:), allocatable :: delta, omega_s, dhl
     allocate(dhl(size(doy)))
