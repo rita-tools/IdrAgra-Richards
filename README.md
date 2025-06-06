@@ -1,1 +1,2 @@
-<img width="5265" alt="cell_info(2)" src="https://github.com/user-attachments/assets/32d2a350-1393-4a3f-98f0-ed5b958670e7" />
+A mostly rewritten from scratch version of IdrAgra. Work in progress - compilability is not assured.
+Other than cleaner code, the main change consists in the full integration of CropCoeff.
