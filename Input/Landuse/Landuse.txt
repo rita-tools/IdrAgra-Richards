@@ -1,6 +1,6 @@
-ID	is_urb	is_farm	crop1	crop2	crop3	crop4
-1	false	true	1	
-2	false	true	4	2
-4	true	false	
-8	false	false
-6	false	true  	3
+ID	is_urb	is_wild	crop1	          crop2	crop3	crop4
+1	0	0	3_maize_clas.tab
+2	0	0	4_autumn-sow.tab  2_maize_clas.tab
+4	1	0
+8	0	1
+6	0	0  	1_bare_soil.tab

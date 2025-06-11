@@ -30,7 +30,10 @@ implicit none
     ! Prints execution time
     call system_clock(end, count_rate=rate)
     time = real(end - start, kind = rk)/real(rate, kind = rk)
+
     print *, "Program execution completed! It took", ftoa(time), "seconds."
     if (time < 1) print *, "Woah! That was fast."
+
+    call execute_command_line("pause")  ! eventually remove
 
 end program main

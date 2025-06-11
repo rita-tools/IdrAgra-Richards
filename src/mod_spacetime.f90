@@ -47,18 +47,17 @@ end subroutine fill_date
 
 ! for each year of simulation, sums 365 (366 if leap year) to sim_length. 
 ! treats all years as full-years (365/366 days), and corrects for mid-year start/end dates at the end.
-pure function get_sim_length(start_year, start_doy, end_year, end_doy) result(sim_length)
-    integer, intent(in) :: start_year, start_doy, end_year, end_doy
-    integer :: sim_length
-    integer :: start_buffer, end_buffer, year
+pure function get_sim_length(start_date, end_date) result(sim_length)
+    type(date), intent(in) :: start_date, end_date
+    integer :: sim_length, start_buffer, end_buffer, year
 
     sim_length = 0
-    do year = start_year, end_year
+    do year = start_date%year, end_date%year
         sim_length = sim_length + merge(366, 365, is_leap(year))
     end do
 
-    start_buffer = start_doy - 1
-    end_buffer = merge(366, 365, is_leap(end_year)) - end_doy
+    start_buffer = start_date%doy - 1
+    end_buffer = merge(366, 365, is_leap(end_date%year)) - end_date%doy
     sim_length = sim_length - (start_buffer + end_buffer)
 end function get_sim_length
 

@@ -1,16 +1,16 @@
 module mod_cn_table
-use mod_utility, only: rk
 implicit none
 private
-public :: write_cn_table
+public :: write_cn_table, cn_table
+
+integer :: cn_table(4, 9, 3)
 
 contains
 
-pure function write_cn_table() result (cn_table)
-    integer :: cn_table(4, 9, 3)
-    cn_table = 0
+subroutine write_cn_table()
 
-    ! cn_table(soil group, crop class, hydrologic condition)
+    cn_table(:         , :         , :                   ) = 0
+  ! cn_table(soil group, crop class, hydrologic condition)
     ! todo: add bare soil and rice. Consider adding operations (e.g. residue management...)
     ! todo: some value differ from idragraV2
 
@@ -53,6 +53,6 @@ pure function write_cn_table() result (cn_table)
     cn_table(:,9,2) = [36, 60, 73, 79]  ! Fair
     cn_table(:,9,3) = [30, 55, 70, 77]  ! Good
 !                     [A , B , C , D ]
-end function write_cn_table
+end subroutine write_cn_table
 
 end module mod_cn_table

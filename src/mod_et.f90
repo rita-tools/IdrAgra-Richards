@@ -87,7 +87,6 @@ pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
     else if (h_ > h_fc - tew) then
         h_de = h_fc - h_ ! depletion from field capacity
         kr = (tew - h_de)/(tew - rew) ! FAO 56 eq. 74
-        !old results use kr = (t_ - t_res) / (t_fc - t_res)
     else ! tew completely depleted
         kr = 0.0
     end if

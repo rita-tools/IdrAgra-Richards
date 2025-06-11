@@ -3,7 +3,7 @@ use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
 public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
@@ -49,6 +49,7 @@ pure function atof(str) result(a)
 end function atof
 
 ! string (A) to logical (L) conversion
+! Note: input must be '1' or '0', not 'true' or 'false'.
 pure function atol(str) result(a)
     integer :: dummy
     logical :: a
@@ -60,6 +61,20 @@ pure function atol(str) result(a)
         a = .true.
     end if
 end function atol
+
+pure function lower_case(str) result(out)
+    character(len=*), intent(in) :: str
+    character(len=len(str)) :: out
+    integer :: i, ia
+    do i = 1, len(str)
+        ia = iachar(str(i:i))
+        if (ia >= iachar('A') .and. ia <= iachar('Z')) then
+            out(i:i) = achar(ia + 32)
+        else
+            out(i:i) = str(i:i)
+        end if
+    end do
+end function lower_case
 
 ! c = a /(a + b)
 pure function proportion(a, b) result(c)
@@ -82,7 +97,7 @@ pure function add_padding(og_array, window) result (new_array)
 
     ! init new array
     og_size = size(og_array) ! originally ubound(og_array, 1) (there should be no difference if og_array is 1-indexed)
-    win = window ! win can be modified; window can't due to intent(in)
+    win = window ! window can't be modified due to intent(in); win can.
     if (og_size < win) then
         win = og_size
     end if
@@ -278,5 +293,33 @@ pure function remove_rep_char(word, rep_char) result(cleaned_string)
         cleaned_string = ''
     end if
 end function remove_rep_char
+
+pure function mean(a) result (r)
+    real(rk), intent(in) :: a(:)
+    real(rk) :: r
+    
+    r = sum(a)/(max(1,size(a)))
+end function mean
+
+! From cropCoeff_v4, here used in database
+subroutine split_string(in_string, separator, first_part, second_part)
+    implicit none
+    character(len=*), intent(in) :: in_string
+    character(Len=*), intent(in) :: separator
+    character(len=*), intent(out):: first_part, second_part
+    character(len=1000) :: string
+    integer :: i, l
+
+    string = TRIM(in_string)
+    i = scan(string, separator)  ! find the first equal symbol
+    l = len(separator)
+    if (i>0) then ! split row
+        first_part = string(1:i-1) 
+        second_part = string(i+l:) 
+    else ! it could be a table row
+        first_part = string 
+        second_part = ''
+    end if
+END SUBROUTINE split_string
 
 end module mod_utility

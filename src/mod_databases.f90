@@ -5,11 +5,11 @@
 ! todo: implement!
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
-                     & replace_char, replace_str, remove_rep_char
+                     & replace_char, replace_str, remove_rep_char, split_string, lower_case
 use mod_spacetime, only: date
 implicit none
 private
-public :: soil_db, crop_db, irr_db, read_crop_par, crop_properties_database, import_databases
+public :: soil_db, crop_db, irr_db, land_db, read_crop_par, crop_properties_database, import_databases
 
 ! todo: make sure that all database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
@@ -50,6 +50,8 @@ type(landuse_properties_database), allocatable :: land_db(:) ! GLOBAL VARIABLE! 
 type crop_properties_database
     character(len=64) :: name
     character(len=64) :: file_name
+    integer :: id
+
     logical :: is_irrig      ! irrigation is only triggered if .true.
     logical :: kcb_needs_adj ! If .true., kcb values will undergo FAO's correction (they are not valid for the simulation's climate)
     integer :: cn_class      ! 1 = bare soil, 2 = row crops, 3 = small grains, ...
@@ -57,26 +59,26 @@ type crop_properties_database
     real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots. !todo: consider adding a second parameter, that reduces root density in the very top layer (e.g 50 mm)
     real(rk) :: a_intercept  ! used for empiric interception model
 
-    real(rk) :: sow_date_min
+    integer :: sow_date_min
     real(rk) :: sow_temp
-    real(rk) :: sow_delay_max
-    real(rk) :: harv_date_max
-    real(rk) :: harv_n_max
+    integer :: sow_delay_max
+    integer :: harv_date_max
+    integer :: harv_n_max
     integer :: crops_overlap
     real(rk) :: temp_base
     real(rk) :: temp_cutoff
 
-    logical :: does_vern        ! if .true., the crop responds to vernalization
+    logical :: does_vern        ! if .true., the crop responds to vernalization (and following parameters are relevant)
     real(rk) :: vern_min_temp
     real(rk) :: vern_max_temp
     real(rk) :: vern_fact_start
     integer :: vern_start_days
     integer :: vern_end_days
-    real(rk) :: vern_slope
+    real(rk) :: vern_slope      ! todo: verify whether this should be an integer (as in cropcoefv4 code) or real (as suggested by input files)
 
     integer :: photo_class   ! impact of photoperiod [0=Day-neutral plants, 1=Long-day plants, 2=Short-day plants]
-    integer :: photo_min_hrs ! day length threshold below (above) which no accumulation of physiological time occurs for long-day (short-day) crops
-    integer :: photo_max_hrs ! day length threshold above (below) which maximum accumulation of physiological time occurs for long-day (short-day) crops
+    real(rk) :: photo_min_hrs ! day length threshold below (above) which no accumulation of physiological time occurs for long-day (short-day) crops
+    real(rk) :: photo_max_hrs ! day length threshold above (below) which maximum accumulation of physiological time occurs for long-day (short-day) crops
 
     real(rk) :: wat_prod           ! water productivity (kg/m3)
     real(rk) :: k_sink             ! crop sink strength coefficient
@@ -91,97 +93,113 @@ type crop_properties_database
     real(rk), allocatable :: kcb_prog(:)    ! kcb values at each GDD threshold
     real(rk), allocatable :: height_prog(:) ! height (m) at each GDD threshold
     real(rk), allocatable :: root_z_prog(:) ! root depth (m) at each GDD threshold
-    real(rk), allocatable :: cn_prog(:)
-    reaL(rk), allocatable :: ky_prog(:)
-    real(rk), allocatable :: fc_prog(:)
-    real(rk), allocatable :: r_stress(:)
+    real(rk), allocatable :: cn_prog(:)     ! CN phenology progression. Follows a modified approach.
+    reaL(rk), allocatable :: ky_prog(:)     ! Water stress coefficient progression. Follows a modified approach.
+    real(rk), allocatable :: fc_prog(:)     ! Cover fraction progression. Follows a modified approach. Currently unused
+    real(rk), allocatable :: r_stress(:)    ! plant stress resistance progression. Follows a modified approach. Currently unused
 end type
 type(crop_properties_database), allocatable :: crop_db(:) ! GLOBAL VARIABLE! Example call: p_raw = crop_db(crop_id)%p_raw
 
 contains
 
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
-subroutine import_databases(system)
-    character(len=*), intent(in) :: system ! 'windows'
+subroutine import_databases()
+    character(len=256), allocatable :: crop_file_names(:)
 
     ! Import soil database
     call import_soil_db(soil_db) ! todo: pass file name and path as arguments
-
-    ! Import crop database
-    call import_crop_db(system, crop_db)
+    print *, "Imported parameters for", itoa(size(soil_db)), "soil profiles"
 
     ! Import landuse database
-    call import_landuse_db(land_db)
+    call import_landuse_db(land_db, crop_file_names)
+    print *, "Imported parameters for", itoa(size(land_db)), "landuse classes"
+
+    ! Import crop database
+    call import_crop_db(crop_file_names, crop_db)
+    print *, "Imported parameters for", itoa(size(crop_db)), "crops"
 
     ! Import irrigation database
     call import_irr_db(irr_db)
+    print *, "Imported parameters for", itoa(size(irr_db)), "irrigation methods"
 
 end subroutine import_databases
 
 ! acts as a link between import_databases and read_crop_par (which is mostly unaltered from cropcoeff v4)
-subroutine import_crop_db(system, db)
-    character(len=*), intent(in) :: system ! 'windows'...
+subroutine import_crop_db(crop_file_names, db)
+    character(len=*), allocatable, intent(inout) :: crop_file_names(:)
     type(crop_properties_database), allocatable, intent(out) :: db(:)
     character(len=256), parameter :: folder = 'Input/Crop/'
-    character(len=256) :: cmd, line, filename, filepath
-    integer, allocatable :: crop_id(:)
-    integer :: i, n, ios, errorFlag, unit, prefix, max_idx
-    character(len=256), allocatable :: files(:)
+    character(len=64) :: filename
+    character(len=512) :: filepath
+    integer :: i, id, ios, errorFlag, max_id, p
+    logical :: found
+    character(len=256), allocatable :: temp(:)
 
-    ! List all .tab files in the folder using system command ! todo: switch to a version without system-depdendent commands
-    if (system == 'windows') cmd = 'dir /b "'//trim(folder)//'*.tab" > crop_file_list.txt'
-    if (system /= 'windows') cmd = 'ls -1 "'//trim(folder)//'*.tab" > crop_file_list.txt'
-    call execute_command_line(cmd)
-
-    ! Count number of files
-    open(newunit=unit, file='crop_file_list.txt', status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, "Could not open crop_file_list.txt (it's a temporary file created at runtime in the crop folder)"
-        stop
+    ! --- Ensure 0_empty_crop.tab is present ---
+    found = .false.
+    do i = 1, size(crop_file_names)
+        if (trim(crop_file_names(i)) == '0_empty_crop.tab') then
+            found = .true.
+            exit
+        end if
+    end do
+    if (.not. found) then
+        allocate(temp(size(crop_file_names)+1))
+        temp(1:size(crop_file_names)) = crop_file_names
+        temp(size(temp)) = '0_empty_crop.tab'
+        deallocate(crop_file_names)
+        allocate(crop_file_names(size(temp)))
+        crop_file_names = temp
+        deallocate(temp)
     end if
 
-    n = 0
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        n = n + 1
-    end do
-    rewind(unit)
-    allocate(files(n), crop_id(n))
-
-    ! Read filenames and extract crop ids
-    do i = 1, n
-        read(unit, '(A)', iostat=ios) filename
-        files(i) = trim(filename)
-        ! Extract the number at the start of the filename
-        read(files(i)(:scan(files(i),'_')-1), *, iostat=ios) prefix
-        if (ios /= 0) then
-            print *, 'Filename does not start with a number: ', trim(files(i))
-            prefix = -1
+    ! Find the maximum crop id to allocate db
+    max_id = -1
+    do i = 1, size(crop_file_names)
+        filename = trim(crop_file_names(i))
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) id
+            if (ios == 0 .and. id > max_id) max_id = id
         end if
-        crop_id(i) = prefix
     end do
-    close(unit)
-    call execute_command_line('del crop_file_list.txt')
+    if (max_id < 0) then
+        print *, "No valid crop files found in crop_file_names."
+        allocate(db(0:-1))
+        return
+    end if
 
-    ! Find the maximum id to allocate crop_db
-    max_idx = maxval(crop_id)
-    allocate(db(0:max_idx))
+    allocate(db(0:max_id))
 
-    ! Read each file into the correct crop_db slot
-    do i = 1, n
-        if (crop_id(i) >= 0) then
-            filepath = trim(folder)//trim(files(i))
-            call read_crop_par(filepath, db(crop_id(i)), errorFlag)
-            if (errorFlag /= 0) then
-                print *, 'Error reading crop parameter file: ', trim(filepath)
+    ! Read each crop file and fill db(id)
+    do i = 1, size(crop_file_names)
+        filename = trim(crop_file_names(i))
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) id
+            if (ios == 0 .and. id >= 0 .and. id <= max_id) then
+                filepath = trim(folder)//filename
+                call read_crop_par(filepath, db(id), errorFlag)
+                if (errorFlag /= 0) then
+                    print *, 'Error reading crop parameter file: ', trim(filepath)
+                end if
+                db(id)%id = id
+                db(id)%file_name = filename
+                ! Optionally, extract crop name from filename (without id and extension)
+                if (len_trim(filename) > p+4) then
+                    db(id)%name = filename(p+1:len_trim(filename)-4)
+                else
+                    db(id)%name = filename(p+1:)
+                end if
             end if
+        else
+            print *, 'Filename does not start with a number: ', trim(filename)
         end if
     end do
 end subroutine import_crop_db
 
 ! read_crop parameters file (from cropcoeffv4)
-    ! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
+! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
 subroutine read_crop_par(parFilePath, crop, errorFlag)
 
     ! INOUT: aCrop -> An element of type <crop>. Info read are put here
@@ -191,8 +209,8 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
     integer, intent(out) :: errorFlag
 
     integer :: i, unit, ios, ie ! To iter and check for errors
-    character(len=256) :: rubbish ! To read and (eventually) throw away char
-    character(len=256) :: buffer, label
+    character(len=512) :: line_content
+    character(len=256) :: rubbish, buffer, value, label
     integer :: ncols, line, p, dummy_size
 
     ncols = -1
@@ -221,100 +239,93 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
     crop%r_stress = no_value
 
     do while (ios == 0)
-        read (unit, '(A)', iostat=ios) buffer
+        read (unit, '(A)', iostat=ios) line_content
         if (ios == 0) then
             line = line + 1
-            call replace_char(buffer, achar(9),' ')
-            buffer = remove_rep_char(buffer,' ')
-            CALL split_string(buffer,  '#', buffer, rubbish)
-            CALL split_string(buffer,  '=', label, buffer)
-            call lower_case(label)
-            
+            call replace_char(line_content, achar(9),' ')
+            line_content = remove_rep_char(line_content,' ')
+            CALL split_string(line_content, '#', buffer, rubbish)
+            CALL split_string(buffer, '=', label, value)
+            label = lower_case(label)
             label = trim(label) ! clear whitespaces
-            buffer = trim(buffer) ! clear whitespaces
+            value = trim(value) ! clear whitespaces
             ! check end of table
             if  (label =='endtable') then
                 ! stop reading table
                 ncols=-1
             end if
 
-            if (ncols==-1) then
+            if (ncols==-1) then ! todo: verify that all atoi, atol and atof are used according to the type of the variable
                 select case (label)
                     case('sowingdate_min')
-                        crop%sow_date_min = atoi(buffer)
+                        crop%sow_date_min = atoi(value)
                     case('sowingdelay_max')
-                        crop%sow_delay_max = atoi(buffer)
+                        crop%sow_delay_max = atoi(value)
                     case('harvestdate_max')
-                        crop%harv_date_max = atoi(buffer)
+                        crop%harv_date_max = atoi(value)
                     case('harvnum_max')
-                        crop%harv_n_max = atoi(buffer)
+                        crop%harv_n_max = atoi(value)
                     case('cropsoverlap')
-                        crop%crops_overlap = atoi(buffer)
+                        crop%crops_overlap = atoi(value)
                     case('tsowing')
-                        crop%sow_temp = atof(buffer)
+                        crop%sow_temp = atof(value)
                     case('tdaybase')
-                        crop%temp_base = atof(buffer)
+                        crop%temp_base = atof(value)
                     case('tcutoff')
-                        crop%temp_cutoff = atof(buffer)
+                        crop%temp_cutoff = atof(value)
                     case('vern')
-                        crop%does_vern = atol(buffer)
+                        crop%does_vern = atol(value)
                     case('tv_min')
-                        crop%vern_min_temp = atof(buffer)
+                        crop%vern_min_temp = atof(value)
                     case('tv_max')
-                        crop%vern_max_temp = atof(buffer)
+                        crop%vern_max_temp = atof(value)
                     case('vfmin')
-                        crop%vern_fact_start = atof(buffer)
+                        crop%vern_fact_start = atof(value)
                     case('vstart')
-                        crop%vern_start_days = atoi(buffer)
+                        crop%vern_start_days = atoi(value)
                     case('vend')
-                        crop%vern_end_days = atoi(buffer)
+                        crop%vern_end_days = atoi(value)
                     case('vslope')
-                        crop%vern_slope = atof(buffer)
+                        crop%vern_slope = atof(value)
                     case('ph_r')
-                        crop%photo_class = atoi(buffer)
+                        crop%photo_class = atoi(value)
                     case('daylength_if')
-                        crop%photo_min_hrs = atoi(buffer)
+                        crop%photo_min_hrs = atof(value)
                     case('daylength_ins')
-                        crop%photo_max_hrs = atoi(buffer)
+                        crop%photo_max_hrs = atof(value)
                     case('wp')
-                        crop%wat_prod = atof(buffer)
+                        crop%wat_prod = atof(value)
                     case('fsink')
-                        crop%k_sink = atof(buffer)
+                        crop%k_sink = atof(value)
                     case('tcrit_hs')
-                        crop%temp_crit = atof(buffer)
+                        crop%temp_crit = atof(value)
                     case('tlim_hs')
-                        crop%temp_lim = atof(buffer)
+                        crop%temp_lim = atof(value)
                     case('hi')
-                        crop%hi = atof(buffer)
+                        crop%hi = atof(value)
                     case('kyt')
-                        crop%kyT = atof(buffer)
+                        crop%kyT = atof(value)
                     case('ky1')
-                        crop%ky1 = atof(buffer)
+                        crop%ky1 = atof(value)
                     case('ky2')
-                        crop%ky2 = atof(buffer)
+                        crop%ky2 = atof(value)
                     case('ky3')
-                        crop%ky3 = atof(buffer)
+                        crop%ky3 = atof(value)
                     case('ky4')
-                        crop%ky4 = atof(buffer)
+                        crop%ky4 = atof(value)
                     case('praw')
-                        buffer = trim(replace_str(buffer,'*',trim(ftoa(no_value))))
-                        read(buffer,*,iostat=ie) crop%p_raw
+                        value = trim(replace_str(value,'*',trim(ftoa(no_value))))
+                        read(value,*,iostat=ie) crop%p_raw
                     case('ainterception')
-                        crop%a_intercept = atof(buffer)
+                        crop%a_intercept = atof(value)
                     case('cl_cn')
-                        crop%cn_class = atoi(buffer)
+                        crop%cn_class = atoi(value)
                     case('irrigation')
-                        crop%is_irrig = atol(buffer)
+                        crop%is_irrig = atol(value)
                     case('adj_flag')
-                        crop%kcb_needs_adj = atol(buffer)
-                    !case('ke') ![obsolete]
-                    !    aCrop%Ke = string_to_real(buffer)
-                    !case('kt') ![obsolete]
-                    !    aCrop%Kt = string_to_real(buffer)
-                    !case('rft') ![obsolete]
-                    !    crop%RFt = atof(buffer)
-                    case('root_distrib')
-                        crop%root_distrib = atof(buffer)
+                        crop%kcb_needs_adj = atol(value)
+                    case('root_distrib') ! <------------- v3 addition!
+                        crop%root_distrib = atof(value)
                     case('gdd kcb lai hc sr')
                         ! start reading 5xcols table
                         !print *,'init table 5'
@@ -343,14 +354,14 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                         i=i-1 ! update row counter
                         ncols = -1
                     CASE('')
-                        write (buffer, "(I2)") line
+                        write (value, "(I2)") line
                     CASE DEFAULT
                         CALL print_message(2,"mod_io_file","read_crop_par","Unrecognized variable:",label)
                 end select
             elseif (ncols == 5) then
                 !print *,'read row 5',trim(label)
-                buffer = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(buffer,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
+                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(value,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0D0
@@ -358,23 +369,23 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 i=i+1
             ELSEif (ncols == 6) then
                 !print *,'read row 6'
-                buffer = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(buffer,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
+                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0D0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 7) then
                 !print *,'read row 7'
-                buffer = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(buffer,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
+                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0D0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 8) then
                 !print *,'read row 8'
-                buffer = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(buffer,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
+                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
                                 crop%cn_prog(i),&
                                 crop%fc_prog(i),&
                                 crop%r_stress(i)
@@ -382,8 +393,8 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 i=i+1
             ELSEif (ncols == 9) then
                 !print *,'read row 9'
-                buffer = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(buffer,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
+                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
                                         crop%cn_prog(i),&
                                         crop%fc_prog(i),&
                                         crop%r_stress(i),&
@@ -488,8 +499,8 @@ subroutine import_soil_db(db)
         allocate(db(i)%t_res(n_layers(i)))
     end do
 
-    rewind(unit)  ! Second pass: stores data
-    read(unit, *)  ! Skip header
+    rewind(unit) ! Second pass: stores data
+    read(unit, *) ! Skip header
     do
         read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
         if (iostat /= 0) exit
@@ -515,8 +526,6 @@ subroutine import_soil_db(db)
     do i = 1, num_soils
         db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
-    print *, 'Soil database successfully imported!'
-    print *, itoa(num_soils), 'soil profiles were found, for a total of', itoa(sum(n_layers)), 'layers.'
     deallocate(id_list, n_layers)
 end subroutine import_soil_db
 
@@ -531,17 +540,18 @@ subroutine import_irr_db(db) ! todo: actually read from file. Order entries so t
     db(1)%eff = 0.6
 end subroutine import_irr_db
 
-subroutine import_landuse_db(db)
-    use mod_utility, only: atoi, atol, replace_char, remove_rep_char
-    implicit none
+subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
+    character(len=256), allocatable, intent(out) :: crop_file_names(:)
     character(len=256), parameter :: path = 'Input/Landuse/Landuse.txt'
-    integer :: unit, ios, id, max_id, n_crops, j, nfields
+    integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
     character(len=256) :: line, clean_line
-    character(len=32) :: tokens(10)
-    logical :: is_urb, is_farm
+    character(len=32) :: tokens(20)
+    logical :: is_urb, is_wild
+    character(len=256), allocatable :: temp_crop_files(:)
+    integer :: found
 
-    ! First pass: find max id
+    ! First pass: find max id and count unique crop file names
     open(newunit=unit, file=path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
         print *, "Could not open landuse file: ", trim(path)
@@ -549,20 +559,43 @@ subroutine import_landuse_db(db)
     end if
     read(unit, '(A)', iostat=ios) line ! skip header
     max_id = 0
+    nfiles = 0
+    allocate(temp_crop_files(99))
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
-        call replace_char(line, char(9), ' ')           ! tabs to spaces
-        clean_line = remove_rep_char(line, ' ')         ! collapse spaces
+        call replace_char(line, char(9), ' ')
+        clean_line = remove_rep_char(line, ' ')
         call split_space(clean_line, tokens, nfields)
         id = atoi(tokens(1))
         if (id > max_id) max_id = id
+        ! Collect unique crop file names (fields 4 and up)
+        do j = 4, nfields
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*' ) then
+                found = 0
+                do i = 1, nfiles
+                    if (trim(temp_crop_files(i)) == trim(tokens(j))) then
+                        found = 1
+                        exit
+                    end if
+                end do
+                if (found == 0) then
+                    nfiles = nfiles + 1
+                    temp_crop_files(nfiles) = trim(tokens(j))
+                end if
+            end if
+        end do
     end do
     close(unit)
+    allocate(crop_file_names(nfiles))
+    do i = 1, nfiles
+        crop_file_names(i) = trim(temp_crop_files(i))
+    end do
+    deallocate(temp_crop_files)
 
     allocate(db(0:max_id))
 
-    ! Second pass: fill db
+    ! Second pass: fill db and store crop indices
     open(newunit=unit, file=path, status='old', action='read', iostat=ios)
     read(unit, '(A)', iostat=ios) line ! skip header
     do
@@ -575,23 +608,40 @@ subroutine import_landuse_db(db)
         if (id < 0 .or. id > max_id) cycle
 
         is_urb  = atol(tokens(2))
-        is_farm = atol(tokens(3))
+        is_wild = atol(tokens(3))
 
-        ! Count crops (fields 4 and up, non-empty)
+        ! Count crops (fields 4 and up, non-empty and not '*')
         n_crops = 0
         do j = 4, nfields
-            if (len_trim(tokens(j)) > 0) n_crops = n_crops + 1
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') n_crops = n_crops + 1
         end do
         if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
         allocate(db(id)%crop_ids(n_crops))
         n_crops = 0
         do j = 4, nfields
-            if (len_trim(tokens(j)) > 0) then
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') then
                 n_crops = n_crops + 1
-                db(id)%crop_ids(n_crops) = atoi(tokens(j))
+                ! Find index in crop_file_names
+                do i = 1, size(crop_file_names)
+                    if (trim(crop_file_names(i)) == trim(tokens(j))) then
+                        ! Extract the file number (numeric prefix before '_')
+                        p = scan(crop_file_names(i), '_')
+                        if (p > 1) then
+                            read(crop_file_names(i)(:p-1), *, iostat=ios) file_num
+                            if (ios == 0) then
+                                db(id)%crop_ids(n_crops) = file_num
+                            else
+                                db(id)%crop_ids(n_crops) = -1 ! or handle error
+                            end if
+                        else
+                            db(id)%crop_ids(n_crops) = -1 ! or handle error
+                        end if
+                        exit
+                    end if
+                end do
             end if
         end do
-        db(id)%is_wild  = .false. ! not in file, set default
+        db(id)%is_wild  = is_wild
         db(id)%is_urban = is_urb
     end do
     close(unit)
@@ -602,24 +652,65 @@ subroutine split_space(line, tokens, nfields)
     character(len=*), intent(in) :: line
     character(len=*), dimension(:), intent(out) :: tokens
     integer, intent(out) :: nfields
-    integer :: p1, p2, ntok
+    integer :: p1, p2, ntok, llen
+    llen = len_trim(line)
     ntok = 0
     p1 = 1
     do
+        ! Skip leading spaces
+        do while (p1 <= llen .and. line(p1:p1) == ' ')
+            p1 = p1 + 1
+        end do
+        if (p1 > llen) exit
+        ! Find next space
         p2 = index(line(p1:), ' ')
         if (p2 == 0) then
             ntok = ntok + 1
-            tokens(ntok) = adjustl(line(p1:))
+            tokens(ntok) = adjustl(line(p1:llen))
             exit
         else
             ntok = ntok + 1
             tokens(ntok) = adjustl(line(p1:p1+p2-2))
-            p1 = p1 + p2
+            p1 = p1 + p2 - 1
         end if
         if (ntok >= size(tokens)) exit
     end do
     nfields = ntok
 end subroutine split_space
+
+
+
+subroutine print_message(error_flag,module_name,fun_Name,label,description)
+    ! Print messages in standard output.
+    ! error_flag: error number for which message must be printed 0=debug, 1=warning, 2=error
+    ! module_name: the name of module that generated the message
+    ! fun_name: the name of function/subroutine that generated the message
+    ! label: shirt name of the message
+    ! description: long description of the message
+
+    implicit none
+
+    integer  :: error_flag
+    character(LEN=*) :: module_name
+    character(LEN=*) :: fun_Name
+    character(LEN=*) :: label
+    character(LEN=*) :: description
+    character(LEN=16) :: msg_type = "Debug"
+
+    select case (error_flag)
+        case  (0) ! blocking error
+            msg_type = "Error"
+        case  (1) ! warning
+            msg_type = "Warning"
+    end select
+
+    print *
+    print *, trim(msg_type), " in ",trim(module_name)," - ",trim(fun_Name)
+    print *, trim(label)
+    print *, trim(description)
+
+end subroutine
+
 
 end module mod_databases
 

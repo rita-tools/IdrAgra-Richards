@@ -6,7 +6,7 @@ RELDIR = release
 
 # Fortran compiler and flags
 FC = gfortran
-FFLAGS = -g -O0 -Wall
+FFLAGS = -g -O0 -Wall #-fcheck=all (useful for debugging, but sometimes messes up with global databases?)
 
 # List of file names, without extension, separated by space
 FILES = mod_utility mod_spacetime mod_databases mod_weather mod_cropcoeff mod_cn_table mod_initialization mod_runoff mod_et mod_percolation mod_irrigation mod_solve_balance mod_output mod_sim_loop

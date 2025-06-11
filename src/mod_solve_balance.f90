@@ -16,13 +16,13 @@ contains
 
 ! solves soil balance for a single cell in a single day
 ! gets called from mod_sim_loop
-subroutine solve_cell_balance(                                     &
-    &    h_rain, hum_min, wind, h_forecast,                        &!<--weather
-    &    c_id, h_et0, root_z, kcb, lai, height,                    &!<--crop
-    &    s_id, h_pond, fw, lyr, h_e_24, h_inf_24,                  &!<--soil
-    &    h_irr, slope, irr_method, cn_pheno, date, cell      )!<--other
-    real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope
-    integer, intent(in) :: c_id, s_id, irr_method, cn_pheno, cell
+subroutine solve_cell_balance(                                           &
+                             & h_rain, hum_min, wind, h_forecast, h_et0, &!<--weather
+                             & c_id, root_z, kcb, lai, height, cn_pheno, &!<--crop
+                             & s_id, h_pond, fw, lyr, h_e_24, h_inf_24,  &!<--soil
+                             & h_irr, slope, irr_method, date, cell      )!<--other
+    real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope, cn_pheno
+    integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24
@@ -62,7 +62,7 @@ subroutine solve_cell_balance(                                     &
 
     ! Calculates runoff of rain and/or irrigation
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_pheno)
-    h_runoff = get_runoff(cn, h_rain_ground) ! Currently, runoff is not calculated for irrigation. Todo: implement in a way that is reasonable
+    h_runoff = get_runoff(cn, h_rain_ground) ! Currently, runoff is not calculated for below-canopy irrigation. Todo: implement in a way that is reasonable
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
     h_irr_net = h_irr_ground - h_runoff * proportion(h_irr_ground, h_rain_ground)
 
@@ -77,7 +77,12 @@ subroutine solve_cell_balance(                                     &
 
         layer_by_layer: do lyr_n = 1, size(lyr)
 
-            h_next_lyr = merge(lyr(lyr_n+1)%h_, no_value, lyr_n < size(lyr)) ! Next layer's moisture, if it exists
+            ! If this isn't the last layer, access the next layer's moisture (used to limit percolation)
+            if (lyr_n < size(lyr)) then
+                h_next_lyr = lyr(lyr_n+1)%h_
+            else
+                h_next_lyr = no_value
+            end if
 
             call solve_layer_balance (hr, lyr_n, h_rain_24(hr), h_et0_24(hr), kcb, few, s_id, date, cell, &
             & h_pond, lyr(lyr_n), kc_max, p_raw, h_e_24(hr), h_inf_24(hr), h_irr_24(hr), h_next_lyr) ! todo order arguments properly
@@ -136,7 +141,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
-                print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", ftoa(h_pond), "mm" ! for testing
+                !print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", ftoa(h_pond), "mm" ! for testing
                 h_e = evaporate_pond(h_et0)
                 h_inf_pond = min(h_pond, h_sat-h_, soil_db(s_id)%k_sat(1))
             else
@@ -163,15 +168,13 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
         ! checks whether stable-state has been reached
         if (abs(h_new - h_old) > options%h_converg) then
-            lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use lyr%h_ = (h_new + h_old) / 2.0 instead?
-                                                          ! It would be incorrect! By including the original value in the mean,
-                                                          ! , we are using in calculations a h_ value that is midway between initial state
-                                                          ! and the final state, kind of like calculating things midway through the hour.
-                                                          ! So, h_og must be included.
-                                                          ! Instead, lyr_h = (h_new - h_og) / 2.0 could be considered.
+            ! steady state not reached. Updating h_ to be used in the next iteration
+            lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
+
 !            write(io_units%iterations_log, & 
 !            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') & ! todo: add flag and subroutine in mod_output
 !            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+
             if (i == options%n_iterations) print *, date, " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell),              &
                                            & "did not reach stable state after", itoa(i), "iterations at hour", trim(itoa(hr))  &
                                            & , ". Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. "&

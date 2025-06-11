@@ -1,7 +1,8 @@
 module mod_runoff
 use mod_utility, only: rk
-use mod_initialization, only: cn_table, soil_layer_status
+use mod_initialization, only: soil_layer_status
 use mod_databases, only: soil_db, crop_db
+use mod_cn_table, only: cn_table
 implicit none
 private
 public :: calc_interception, get_cn, get_runoff
@@ -40,8 +41,8 @@ end function get_runoff
 ! consults cn_table to get the CN value for the cell/day combination, 
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
 pure function get_cn(s_id, c_id, lai, slope, h_, cn_pheno) result(cn_adj)
-    integer, intent(in) :: s_id, c_id, cn_pheno
-    real(rk), intent(in) :: lai, slope, h_
+    integer, intent(in) :: s_id, c_id
+    real(rk), intent(in) :: lai, slope, h_, cn_pheno
     integer :: group, class, condition
     real(rk) :: cn, cn_adj, dummy_please_remove_avoids_LAI_unused
 
@@ -71,18 +72,20 @@ end function adjust_by_slope
 
 ! Mirrors the IdrAgrav2 function. todo : after testing, change! Shouldn't this be taken into account by hydr. condition?
 pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
-    real(rk), intent(in) :: cn
+    real(rk), intent(in) :: cn, cn_input_pheno
     integer, intent(in) :: cn_residue
-    integer, intent(in) :: cn_input_pheno
     real(rk) :: cn_adj
-    select case (cn_input_pheno)
-        case (0); cn_adj=cn_residue      ! soil cover = 0 (bare soil)
-        case (1); cn_adj=cn              ! soil cover = 1 (growing phase) ! currently manually silenced by setting cn_input_pheno = 1
-        case (2)                         ! soil cover = 2 (peak)
-            cn_adj=2.0*cn - cn_residue
-        case default
-            cn_adj = cn
-    end select
+
+    if (cn_input_pheno == 0.0) then
+        cn_adj = cn_residue ! soil cover = 0 (bare soil)
+    else if (cn_input_pheno == 1.0) then
+        cn_adj = cn              ! soil cover = 1 (growing phase) ! currently manually silenced by setting cn_input_pheno = 1
+    else if (cn_input_pheno == 2.0) then ! soil cover = 2 (peak)
+        cn_adj = 2.0 * cn - cn_residue
+    else
+        cn_adj = 100.0 ! todo: this case should not happen, but since cn_pheno was changed from integer to real, it is needed for testing.
+                       !       eventually move to a system that uses real numbers, so that cn_pheno can be treated in cropcoeff as lai or similar, with a continuous range.
+    end if
 end function adjust_by_pheno
 
 ! Mirrors the IdrAgrav2 function. todo: find original source

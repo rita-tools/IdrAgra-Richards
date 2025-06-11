@@ -1,8 +1,9 @@
 module mod_weather
-use mod_utility, only: rk
+use mod_utility, only: rk, pi
+use mod_spacetime, only: date
 implicit none
 private
-public :: weather_time_series, read_weather_ts
+public :: weather_time_series, read_weather_ts, calc_et0
 
 type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
     real(rk), allocatable :: hum_max (:,:)
@@ -12,6 +13,8 @@ type weather_time_series  ! each variable is a 2d array (day of simulation, cell
     real(rk), allocatable :: rad (:,:)
     real(rk), allocatable :: wind (:,:)
     real(rk), allocatable :: h_rain (:,:)
+    real(rk), allocatable :: et0 (:,:)
+    ! todo: add c02 conc
 end type
 
 contains
@@ -37,8 +40,6 @@ subroutine read_weather_ts(sim_length, tot_cells, weather_ts)
     weather_ts%rad = import_time_series(sim_length, tot_cells, weather_folder, rad_file)
     weather_ts%wind = import_time_series(sim_length, tot_cells, weather_folder, wind_file)
     weather_ts%h_rain = import_time_series(sim_length, tot_cells, weather_folder, rain_file)
-
-    print *, 'Weather time series succesfully imported!'
 end subroutine read_weather_ts
 
 ! todo: this is generic in structure; consider moving to mod_utility. Could be used to import some crop_ts if flagged as to be read from file.
@@ -73,5 +74,87 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     close (unit)
 end function import_time_series
 
+subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, canopy_res, weather)
+    type (date), intent(in) :: start_date
+    integer, intent(in) :: tot_cells, sim_length
+    real(rk), intent(in) :: latitude(:), altitude(:), canopy_res
+    type (weather_time_series), intent(inout) :: weather
+
+    real(rk) :: temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt
+    integer :: c, d, doy
+    doy = start_date%doy
+
+    allocate(weather%et0(sim_length, tot_cells))
+
+    cell_by_cell: do c = 1, tot_cells
+        lat = latitude(c)
+        alt = altitude(c)
+
+        day_by_day: do d = 1, sim_length
+            temp_max = weather%temp_max(d, c)
+            temp_min = weather%temp_min(d, c)
+            hum_max = weather%hum_max(d, c)
+            hum_min = weather%hum_min(d, c)
+            wind = weather%wind(d, c)
+            rad = weather%rad(d, c)
+
+            weather%et0(d, c) = ET_reference_sc(temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt, canopy_res, doy)
+            doy = doy + 1
+        end do day_by_day
+    end do cell_by_cell
+end subroutine
+
+! from idragra_v2 (small changes)
+! calculates reference evapotranspiration according to FAO56; also considers elevation
+pure function ET_reference_sc(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws, canopy_res, doy) result(et0)
+    integer, intent(in) :: doy
+    real(rk), intent(in) :: T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws
+    real(rk), intent(in) :: canopy_res
+
+    real(rk) :: et0, T_ave, press_atm, gamma, delta_T, delta, alat, DR, DL, omegaS
+    real(rk) :: RA_T, RA, RSO, RNS, RNL_T1, RNL_T2, RNL, RN, W1, W2, W3
+    real(rk)::SVP_max, SVP_min, SVP_ave ! saturation vapour pressure at T_max, T_min and average
+    real(rk)::VP_act ! actual vapour pressure
+
+    real(rk),parameter::cost_sol = 0.0820 ! solar contant [MJ m-2 min-1]
+    real(rk),parameter::a_s = 0.25, b_s = 0.50    ! Other constants
+    real(rk),parameter::albedo = 0.23  ! albedo [-] = 0.23 for grass reference crop!
+    real(rk),parameter::sigma = 4.903E-9  ! Stefan-Boltzmann constant [MJ K-4 m-2 day-1]!
+
+    ! (a) Calculate atmospheric parameters
+    T_ave=(T_max+T_min)/2.!
+    press_atm=101.3*((293-0.0065*alt_ws)/293)**5.26 ! atmospheric pressure at alt_ws m a.s.l. [kPa] !
+    gamma=0.665E-3*press_atm ! psycometric const [kPa °C-1]!
+    SVP_max=0.6108*EXP(17.27*T_max/(T_max+237.3)) ! saturation vapour pressure at T_max [kPa]!
+    SVP_min=0.6108*EXP(17.27*T_min/(T_min+237.3)) ! saturation vapour pressure at T_min [kPa]!
+    SVP_ave=(SVP_max+SVP_min)/2. ! daily average saturation vapour pressure [kPa]!
+    delta_T = 4098*(0.6108*EXP(17.27*T_ave/(T_ave+237.3))) ! numerator of slope of saturation vapour pressure curve
+    delta = delta_T/(T_ave+237.3)**2 ! slope of saturation vapour pressure curve [kPa °C-1]!
+    VP_act=(SVP_min*(HUM_max/100)+SVP_max*(HUM_min/100))/2. ! actual vapour pression [kPa]!
+
+    ! (b) Calculate net solar radiation
+    alat=pi/180*lat_ws ! latitude in radians
+    DR=1.+0.033*COS(2*pi*doy/365) ! inverse distance between Earth and Sun
+    DL=0.409*SIN((2*pi*doy/365)-1.39) ! solar declination
+    omegaS=ACOS(-TAN(alat)*TAN(DL)) ! sunset hour angle
+    RA_T=24.0*60.0/pi*cost_sol*DR !
+    RA=RA_T*(omegaS*SIN(alat)*SIN(DL)+COS(alat)*COS(DL)*SIN(omegaS)) ! extraterrestrial radiation [MJ m-2 day-1]!
+    RSO=((a_s+b_s)+2E-5*alt_ws)*RA ! clear-sky solar radiation at lat_ws [MJ m-2 h-1]
+    RNS=(1-albedo)*Rad_sol ! net solar (shortwave) radiation [MJ m-2 day-1]!
+    RNL_T1=sigma*((T_max+273.16)**4+(T_min+273.16)**4)/2.!
+    RNL_T2=RNL_T1*(0.34-0.14*SQRT(VP_act))!
+    RNL=RNL_T2*(1.35*Rad_sol/RSO-0.35) ! net longwave radiation [MJ m-2 day-1]!
+    RN=RNS-RNL ! net radiation [MJ m-2 day-1]
+
+    ! (c) Calculate reference evapotranspiration
+    W1=0.408*delta*RN ! G is small at daily scale 
+    W2=gamma*900/(T_ave+273.)*Wind_vel*(SVP_ave-VP_act)
+    W3=(delta+gamma*(1.+canopy_res*Wind_vel/208))
+    et0=(W1+W2)/W3
+
+    ! corrects negative ET0_T values
+    if (et0 < 0.0) et0 = 0.0
+
+end function ET_reference_sc
+
 end module mod_weather
-! todo: implement et0 calculation here

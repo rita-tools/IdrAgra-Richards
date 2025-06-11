@@ -33,6 +33,7 @@ cl_CN		= 3 	# CN class
 Irrigation	= 1     # irrigation (1 = Yes, 0 = No)
 
 # Add here extra option(s)
+root_distrib = 0.0  # %PS% new parameter (v3) used to regulate transpiration from different layers. If > 0, upper layers transpirate more.
 
 
 # table of GDD [°C], Kcb [-], LAI [-], crop height [m], root depth [m]; missing values are entered as * 
