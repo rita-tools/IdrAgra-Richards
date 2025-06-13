@@ -32,6 +32,9 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
         date = get_date_string(year, doy, options%eu_date)
 
         cell_by_cell : do c = 1, options%tot_cells
+            if (d == 145 .and. c==2) then
+                print *, "hello! I'm debugging"
+            end if
             h_forecast = sum(weather%h_rain(d:min(d + options%fc_days, size(weather%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
                                                                                                      ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &

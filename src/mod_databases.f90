@@ -104,7 +104,7 @@ contains
 
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
 subroutine import_databases()
-    character(len=256), allocatable :: crop_file_names(:)
+    character(len=32), allocatable :: crop_file_names(:)
 
     ! Import soil database
     call import_soil_db(soil_db) ! todo: pass file name and path as arguments
@@ -126,7 +126,7 @@ end subroutine import_databases
 
 ! acts as a link between import_databases and read_crop_par (which is mostly unaltered from cropcoeff v4)
 subroutine import_crop_db(crop_file_names, db)
-    character(len=*), allocatable, intent(inout) :: crop_file_names(:)
+    character(len=32), allocatable, intent(inout) :: crop_file_names(:)
     type(crop_properties_database), allocatable, intent(out) :: db(:)
     character(len=256), parameter :: folder = 'Input/Crop/'
     character(len=64) :: filename
@@ -542,7 +542,7 @@ end subroutine import_irr_db
 
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
-    character(len=256), allocatable, intent(out) :: crop_file_names(:)
+    character(len=32), allocatable, intent(out) :: crop_file_names(:)
     character(len=256), parameter :: path = 'Input/Landuse/Landuse.txt'
     integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
     character(len=256) :: line, clean_line

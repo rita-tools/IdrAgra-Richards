@@ -57,7 +57,7 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     end do
     write (io_units%out_lyr_mm, *) &
     & soil(1)%lyr(1)%h_, soil(1)%lyr(2)%h_, soil(2)%lyr(1)%h_, soil(2)%lyr(2)%h_, &
-    & soil(3)%lyr(1)%h_, soil(3)%lyr(2)%h_, 0, 0
+    & soil(3)%lyr(1)%h_, soil(3)%lyr(2)%h_, date
 end subroutine write_daily_outputs
 
 end module mod_output

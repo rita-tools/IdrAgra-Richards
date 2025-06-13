@@ -9,8 +9,9 @@ contains
 
 subroutine write_cn_table()
 
+  !         (soil group, crop class, hydrologic condition)
     cn_table(:         , :         , :                   ) = 0
-  ! cn_table(soil group, crop class, hydrologic condition)
+
     ! todo: add bare soil and rice. Consider adding operations (e.g. residue management...)
     ! todo: some value differ from idragraV2
 

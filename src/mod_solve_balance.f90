@@ -43,7 +43,11 @@ subroutine solve_cell_balance(                                           &
     ! Calculates irrigation requirements for the day
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     p_raw = adjust_p(h_et0, kc_max, kcb, c_id) ! Note that p_raw is no longer influenced by few (I think fw should have no effect on this; but what about fe?)
-    h_irr = calculate_daily_irrigation(irr_method, lyr, date, s_id, p_raw)
+    if (crop_db(c_id)%is_irrig) then ! todo: add a check for irrigation season
+        h_irr = calculate_daily_irrigation(irr_method, lyr, date, s_id, p_raw)
+    else
+        h_irr = 0
+    end if
 
     ! Updates exposed and wetted fractions of soil surface
     fe = get_exposed_fraction(kc_max, kcb, height)

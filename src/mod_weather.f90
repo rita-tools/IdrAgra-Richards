@@ -1,6 +1,6 @@
 module mod_weather
 use mod_utility, only: rk, pi
-use mod_spacetime, only: date
+use mod_spacetime, only: date, update_doy
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0
@@ -74,6 +74,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     close (unit)
 end function import_time_series
 
+! todo: implement c02 concentration's effect on canopy_res
 subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, canopy_res, weather)
     type (date), intent(in) :: start_date
     integer, intent(in) :: tot_cells, sim_length
@@ -81,12 +82,13 @@ subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, canop
     type (weather_time_series), intent(inout) :: weather
 
     real(rk) :: temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt
-    integer :: c, d, doy
-    doy = start_date%doy
+    integer :: c, d, doy, year
 
     allocate(weather%et0(sim_length, tot_cells))
 
     cell_by_cell: do c = 1, tot_cells
+        doy = start_date%doy
+        year = start_date%year
         lat = latitude(c)
         alt = altitude(c)
 
@@ -98,15 +100,15 @@ subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, canop
             wind = weather%wind(d, c)
             rad = weather%rad(d, c)
 
-            weather%et0(d, c) = ET_reference_sc(temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt, canopy_res, doy)
-            doy = doy + 1
+            weather%et0(d, c) = ET_reference(temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt, canopy_res, doy)
+            call update_doy(doy, year)
         end do day_by_day
     end do cell_by_cell
 end subroutine
 
 ! from idragra_v2 (small changes)
 ! calculates reference evapotranspiration according to FAO56; also considers elevation
-pure function ET_reference_sc(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws, canopy_res, doy) result(et0)
+pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws, canopy_res, doy) result(et0)
     integer, intent(in) :: doy
     real(rk), intent(in) :: T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws
     real(rk), intent(in) :: canopy_res
@@ -134,8 +136,8 @@ pure function ET_reference_sc(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol,
 
     ! (b) Calculate net solar radiation
     alat=pi/180*lat_ws ! latitude in radians
-    DR=1.+0.033*COS(2*pi*doy/365) ! inverse distance between Earth and Sun
-    DL=0.409*SIN((2*pi*doy/365)-1.39) ! solar declination
+    DR=1.+0.033*COS(2*pi*doy/365) ! inverse distance between Earth and Sun ! todo, %PS%: use 366 for leap years (after v2 testing)
+    DL=0.409*SIN((2*pi*doy/365)-1.39) ! solar declination                  ! todo, %PS%: use 366 for leap years (after v2 testing)
     omegaS=ACOS(-TAN(alat)*TAN(DL)) ! sunset hour angle
     RA_T=24.0*60.0/pi*cost_sol*DR !
     RA=RA_T*(omegaS*SIN(alat)*SIN(DL)+COS(alat)*COS(DL)*SIN(omegaS)) ! extraterrestrial radiation [MJ m-2 day-1]!
@@ -155,6 +157,6 @@ pure function ET_reference_sc(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol,
     ! corrects negative ET0_T values
     if (et0 < 0.0) et0 = 0.0
 
-end function ET_reference_sc
+end function ET_reference
 
 end module mod_weather

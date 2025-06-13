@@ -92,7 +92,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! imports information about each cell (soil_id, coordinates, landuse, etc.)
     call import_cell_info(cell)
     options%tot_cells = size(cell)
-    print *, 'Read information for', itoa(options%tot_cells), 'simulation cells.'
+    print *, 'Found information about', itoa(options%tot_cells), 'simulation cells.'
 
     ! reads weather data from input files and calculates weather_ts%et0
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
@@ -102,10 +102,9 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
 
     ! builds crop time series (LAI, kcb...) for each cell
     call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
-                         & , options%tot_cells, options%sim_length, crop_ts)
+                         & , options%tot_cells, options%sim_length, options%param%kc_min, crop_ts)
     print *, 'Succesfully created crop time series (i.e., cropcoeff succesfully run).'
-    crop_ts%root_z = 1 ! todo! remove!
-    print *, crop_ts%id(:,1)
+    crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove after
 
     ! creates the global variable cn_table
     call write_cn_table() ! todo: eventually read from file, to allow user edits

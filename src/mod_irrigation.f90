@@ -54,10 +54,6 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
 
     if (h_mean >= h_threshold) h_irr_day = 0.0 ! Checks whether soil moisture is low enough to trigger the irrigation event
                                                ! if moisture IS NOT below the threshold, irrigation is not triggered --> h_irr_day is overwritten.
-
-    if (s_id == 2 .and. h_irr_day > 0.0) then
-        print *, date, h_mean, h_threshold, h_irr_day
-    end if
 end function
 
 end module mod_irrigation

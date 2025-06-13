@@ -1,4 +1,4 @@
-!todo: eventually rename (mod_build_crop_ts?)
+!todo: eventually rename (mod_crop_ts?)
 module mod_cropcoeff
 use mod_databases, only: crop_properties_database, land_db, crop_db
 use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean
@@ -8,7 +8,7 @@ implicit none
 private
 public :: launch_cropcoeff, crop_time_series
 
-type crop_time_series     ! each variable is a 2d array (day of simulation, cell)
+type crop_time_series ! (day of simulation, cell)
     integer, allocatable :: id (:,:)
     real(rk), allocatable :: root_z (:,:)
     real(rk), allocatable :: kcb (:,:)
@@ -19,85 +19,95 @@ end type
 
 contains
 
-subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells, sim_length, crop_ts)
+subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells, sim_length, kc_min, crop_ts)
     integer, intent(in) :: land_ids(:)
-    real(rk), intent(in) :: latitude(:)
+    real(rk), intent(in) :: latitude(:), kc_min
     type(date), intent(in) :: start_date
     integer, intent(in) :: tot_cells, sim_length
     type(weather_time_series), intent(in) :: weather ! structure: weather%variable(dos, cell)
     type(crop_time_series), intent(out) :: crop_ts
 
     real(rk), allocatable :: temp_max(:), temp_min(:), hum_min(:), wind(:)
-    real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), adjKcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
+    real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
     integer, allocatable :: id(:)
     logical, allocatable :: is_growing(:)
     integer :: pad = 365, mov_mean_width = 5, i, ordinal, db_id, crops_n ! todo: actually read window and mov_mean_width from somewhere
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
 
-    st_dt = add_days(start_date, - pad)
     allocate (temp_max(sim_length + 2*pad), temp_min(sim_length + 2*pad), hum_min(sim_length + 2*pad), wind(sim_length + 2*pad))
     allocate (crop_ts%root_z(sim_length, tot_cells), crop_ts%kcb(sim_length, tot_cells), crop_ts%id(sim_length, tot_cells),     &
             & crop_ts%height(sim_length, tot_cells), crop_ts%lai(sim_length, tot_cells), crop_ts%cn_pheno(sim_length, tot_cells))
 
     do i=1, tot_cells
 
-        ! extends weather time series (needed for: 1-sowing before sim start and 2-moving means)
+        ! Extends weather time series (at both ends) and start date (start only). Allows to:
+        ! 1. sow a crop before the start of the simulation
+        ! 2. have valid temperature moving means for start/end days
+        st_dt = add_days(start_date, - pad)
         temp_max(:) = add_padding(weather%temp_max(:,i), pad)
         temp_min(:) = add_padding(weather%temp_min(:,i), pad)
         hum_min(:)  = add_padding(weather%hum_min(:,i),  pad)
         wind(:)     = add_padding(weather%wind(:,i),     pad)
 
+        ! Allows crop parameters to be called using the crop's position in the yearly rotation of this cell
         ! This way of passing crop parameters is not consistent with the rest of the code,
-        ! but allowed to keep computeCropSeq_v4 (almost) unchanged from the original CropCoeff v4 code.
+        ! , but allowed to keep computeCropSeq_v4 (almost) unchanged from the original CropCoeff v4 code.
         crops_n = size(land_db(land_ids(i))%crop_ids) ! number of crops for the year in the cell (i.e. usually 1 or 2)
         allocate (crop_par(crops_n))
         do ordinal = 1, crops_n
             db_id = land_db(land_ids(i))%crop_ids(ordinal)
-            crop_par(ordinal) = crop_db(db_id) ! now, crop parameters can be called using the crop's position in the yearly rotation of this cell
+            crop_par(ordinal) = crop_db(db_id)
         end do
 
         call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
-                              & , id, gdd, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress          )!<-- output
+                              & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress                  )!<-- output
 
-        ! filling missing values - todo: isn't this already done in computeCropSeq_v4?
+        ! todo: original function here fills missing values - but isn't this already done in computeCropSeq_v4? verify
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
         gdd = gdd *       merge(1.0, 0.0, is_growing)
         lai = lai *       merge(1.0, 0.0, is_growing)
         hc = hc *         merge(1.0, 0.0, is_growing)
         kcb = kcb *       merge(1.0, 0.0, is_growing)
-        adjKcb = adjKcb * merge(1.0, 0.0, is_growing)
         sr = sr *         merge(1.0, 0.0, is_growing)
         ky = ky *         merge(1.0, 0.0, is_growing)
         cn = cn *         merge(1.0, 0.0, is_growing)
         fc = fc *         merge(1.0, 0.0, is_growing)
         r_stress=r_stress*merge(1.0, 0.0, is_growing)
 
-        ! These are currently used in the code
-        crop_ts%id(:,i) = id(1+pad:sim_length+pad)
-        crop_ts%lai(:,i) = lai(1+pad:sim_length+pad)
-        crop_ts%kcb(:,i) = kcb(1+pad:sim_length+pad)
-        crop_ts%root_z(:,i) = sr(1+pad:sim_length+pad)
-        crop_ts%cn_pheno(:,i) = cn(1+pad:sim_length+pad)
-        crop_ts%height(:,i) = hc(1+pad:sim_length+pad)
+        where (kcb < kc_min) kcb = kc_min ! %PS% added to avoid some problems in exposed fraction calculation. Consider changing logic elsewhere
 
-        ! these are not used in the code (yet)
+        ! Removes the padding period
+            ! These are currently used in the code
+        crop_ts%id(:,i)       = id (1+pad:sim_length+pad)
+        crop_ts%lai(:,i)      = lai(1+pad:sim_length+pad)
+        crop_ts%kcb(:,i)      = kcb(1+pad:sim_length+pad)
+        crop_ts%root_z(:,i)   = sr (1+pad:sim_length+pad)
+        crop_ts%cn_pheno(:,i) = cn (1+pad:sim_length+pad)
+        crop_ts%height(:,i)   = hc (1+pad:sim_length+pad)
+
+            ! These are not used in the code (yet)
         !crop_ts%ky(:,i) = ky(1+window:sim_length+window)
         !crop_ts%fc(:,i) = fc(1+window:sim_length+window)
         !crop_ts%r_stress(:,i) = r_stress(1+window:sim_length+window)
         !crop_ts%is_growing(:,i) = is_growing(1+window:sim_length+window)
         !crop_ts%gdd(:,i) = gdd(1+window:sim_length+window)
-        deallocate(crop_par)
+
+        ! todo: eventually move to a flags-based system so that only the user-selected series are computed;
+        ! the remaining ones are to be read in input. E.g. if lai/fc/height is inferred from satellite data...
+
+        deallocate(crop_par) ! its size (n of crops for the year in this cell) changes each loop, so it makes sense to deallocate manually.
+                             ! on the other hand, time series keep the same size so they are deallocated automatically at the end of the subroutine.
     end do
 end subroutine ! --> back to mod_initialization!
 
-! Taken from CropCoeff v4 with minor edits. This subroutine:
-!   1- Uses weather to determine crop sowing+harvest dates throughout the years
+! Taken from CropCoeff v4 with minor edits.
+!   1- Uses weather+crop_par to determine crop sowing+harvest dates throughout the years
 !   2- Calculates GDD accumulation
 !   3- Uses GDD to write crop time series (populates crop_ts%kcb, crop_ts%lai, ...)
-subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par,    &!<-- input
-                            & cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, adjKcb, sr, ky, cn, fc, r_stress)!<-- output
+subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
+                           & , cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress   )!<-- output
     real(rk), intent(in) :: latitude
     type(date), intent(in) :: start_date
     real(rk), intent(in), dimension(:) :: temp_max, temp_min, hum_min, wind
@@ -105,31 +115,29 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     type(crop_properties_database), intent(in), dimension(:) :: crop_par
     integer, intent(out), dimension(:), allocatable :: cropsOverYear
     logical, intent(out), dimension(:), allocatable:: is_growing
-    real(rk), intent(out), dimension(:), allocatable :: T_GDD_corr, lai, hc,kcb,adjKcb, sr, ky, cn, fc, r_stress
+    real(rk), intent(out), dimension(:), allocatable :: T_GDD_corr, lai, hc,kcb, sr, ky, cn, fc, r_stress
 
     integer :: nOfDays, i, c, s, e, timeSpan, harvestGDDIdx
     integer, dimension(:), allocatable :: sow_dates, harvest_dates, DoY, rows
     real(rk) :: maxGDD
-    real(rk), dimension(:), allocatable :: Tave, dlh,Tmax_sub,Tmin_sub,Tave_sub,DLH_sub
-    real(rk), dimension(:), allocatable :: T_GDD_sub,GDD_cum_sub, T_GDD_corr_sub, VF_sub, PF_sub
+    real(rk), dimension(:), allocatable :: Tave, dlh, Tmax_sub, Tmin_sub, Tave_sub, DLH_sub
+    real(rk), dimension(:), allocatable :: T_GDD_sub, GDD_cum_sub, T_GDD_corr_sub, VF_sub, PF_sub
     real(rk), dimension(:), allocatable :: parGDD, parKcb, parLAI, parHc, parSr, parKy, parCNvalue, parFc, par_r_stress
 
     nOfDays = size(temp_max)
-    call calculateDoY(start_date,nOfDays,DoY) ! todo: isn't doy already part of the "date" type? In that case, I already calculated it during initialization. consider passing it as an argument
+    call calculateDoY(start_date, nOfDays, DoY)
 
     ! make a list of crops in field
-    allocate(cropsOverYear(nOfDays),T_GDD_corr(nOfDays), is_growing(nOfDays))
-    allocate(lai(nOfDays), hc(nOfDays),kcb(nOfDays),adjKcb(nOfDays), sr(nOfDays), ky(nOfDays), cn(nOfDays), fc(nOfDays))
-    allocate(r_stress(nOfDays))
+    allocate(cropsOverYear(nOfDays), T_GDD_corr(nOfDays), is_growing(nOfDays))
+    allocate(lai(nOfDays), hc(nOfDays), kcb(nOfDays), sr(nOfDays), ky(nOfDays), cn(nOfDays), fc(nOfDays), r_stress(nOfDays))
     is_growing = .false.
-    cropsOverYear = 0 ! crops always has id from 1
+    cropsOverYear = 0
     T_GDD_corr = 0.
-    lai = no_value; hc = no_value; kcb = no_value; adjKcb = no_value; sr = no_value
+    lai = no_value; hc = no_value; kcb = no_value; sr = no_value
     ky = no_value; cn = no_value; fc = no_value; r_stress = no_value
 
-    Tave = 0.5*(temp_max+temp_min)
-
-    ! make movable mean
+    ! calculates temperature moving mean
+    Tave = 0.5 * (temp_max + temp_min)
     Tave = get_moving_mean(Tave, mov_mean_width)
 
     ! calculate daylength
@@ -138,15 +146,15 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     ! for each crop in cropsequence
     do c=1, size(crop_par)
         ! make the params with multiple harvest
-        parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%harv_n_max, .true.)
+        parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%harv_n_max, .true.) !<-- behaves differently because it's a cumulated time series
         parKcb      = repeat_par(crop_par(c)%kcb_prog,    crop_par(c)%harv_n_max, .false.)
         parLAI      = repeat_par(crop_par(c)%lai_prog,    crop_par(c)%harv_n_max, .false.)
         parHc       = repeat_par(crop_par(c)%height_prog, crop_par(c)%harv_n_max, .false.)
         parSr       = repeat_par(crop_par(c)%root_z_prog, crop_par(c)%harv_n_max, .false.)
-        parKy       = repeat_par(crop_par(c)%ky_prog,       crop_par(c)%harv_n_max, .false.)
-        parCNvalue  = repeat_par(crop_par(c)%cn_prog,  crop_par(c)%harv_n_max, .false.)
-        parFc       = repeat_par(crop_par(c)%fc_prog,       crop_par(c)%harv_n_max, .false.)
-        par_r_stress= repeat_par(crop_par(c)%r_stress, crop_par(c)%harv_n_max, .false.)
+        parKy       = repeat_par(crop_par(c)%ky_prog,     crop_par(c)%harv_n_max, .false.)
+        parCNvalue  = repeat_par(crop_par(c)%cn_prog,     crop_par(c)%harv_n_max, .false.)
+        parFc       = repeat_par(crop_par(c)%fc_prog,     crop_par(c)%harv_n_max, .false.)
+        par_r_stress= repeat_par(crop_par(c)%r_stress,    crop_par(c)%harv_n_max, .false.)
 
         maxGDD = maxval(parGDD)
 
@@ -244,11 +252,10 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             lai(s:e) = fillMissingL(lai(s:e))
             if ((s-1)>0) lai(s-1) = minval(parLAI)
             if ((e+1)<nOfDays) lai(e+1) = minval(parLAI)
-            !print*, 'min lai after compute: ', minval(lai)
 
             ! print *, '*** Assign Hc ***'
             hc(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parHc)
-
+            hc(s:e) = fillMissingL(hc(s:e))
             if ((s-1)>0) hc(s-1) = minval(parHc)
             if ((e+1)<nOfDays) hc(e+1) = minval(parHc)
 
@@ -344,11 +351,11 @@ function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList) result(parValue
         !print*,'Max GDD value: ',maxGDD
         !print*,'Max GDD value recalc: ',maxval(T_GDD_corr)
     end if
-    
+
     maxGDDIdx = idx(1)
     ! print *, 'Max GDD index: '//trim(intToStr(maxGDDIdx)))
     ! print *, 'Value at max GDD: '//trim(ftoa(parValues(maxGDDIdx))))
-    
+
     ! assign interpolated value to the last -1
     if (parValues(maxGDDIdx)==no_value) then
         parValues(maxGDDIdx) =getValue(GDDList,pValueList,maxGDD)
@@ -372,10 +379,10 @@ pure function getValue(x,y,xTarget)result(yTarget)
     real(rk), intent(in) :: x(:), y(:)
     real(rk), intent(in) :: xTarget
     real(rk) :: yTarget
-    
+
     real(rk) :: m,q
     integer :: i, eIdx, sIdx
-    
+
     yTarget = no_value
     do i=1,size(x)-1
         sIdx = i
@@ -386,7 +393,6 @@ pure function getValue(x,y,xTarget)result(yTarget)
             yTarget = m*xTarget+q
         end if
     end do
-    
 end function
 
 ! From cropCoeff v4. Used to calculate the day of year (DoY) for each day of the simulation, starting from a given date.
@@ -435,8 +441,6 @@ function dayRank(aDate, fromEnd) RESULT(numOfDay)
     end if
 end function dayRank
 
-
-
 ! From cropCoeff v4.
 function find_sow_dates(Tave,DoY,minSowingDate,sowingDelay,T_sowing,isWinterCrop) result(sowingDateIdx)
     REAL(rk), dimension(:), intent(in) :: Tave
@@ -462,7 +466,7 @@ function find_sow_dates(Tave,DoY,minSowingDate,sowingDelay,T_sowing,isWinterCrop
 
         ! check temperature
         testTemp = pack([(i,i=1,sowingDelay)], Tave(s:e)>=T_sowing,[(0,i=1,sowingDelay)])
-        
+
         ! add negative control to prevent unrealistic results
         if (sum(testTemp)<=0) then
             ! no temperature condition to sow, assign default
@@ -490,11 +494,11 @@ function find_harvest_dates(DoY, maxHarvestDate, sowIndex) result(maxHarvestInde
     integer :: i, j, n
     ! select all potential harvest days (the number is the same that respects the condition)
     rows = pack([(i,i=1,size(DoY))], DoY==maxHarvestDate,[(0,i=1,size(DoY))])
-    
+
     n = size(rows)
     allocate(maxHarvestIndex(size(sowIndex)))
     maxHarvestIndex = size(DoY)
-    
+
     i = 1
     do j=1, n
         ! check index
@@ -583,7 +587,7 @@ subroutine vernalization(Tave, Tv_min, Tv_max, Vslope, Vstart, Vend, VFmin,VF) !
     real(rk), dimension(size(Tave,dim=1)), Intent(OUT) :: VF
     real(rk), dimension(size(Tave,dim=1)) :: Veff
 
-    Veff = 0.  ! vernalization contribution of the day
+    Veff = 0. ! vernalization contribution of the day
     ! Calculate vernalization contribution of the day
     ! PhD Thesis Anna Borghi: eq i-81 page 172
     where ((Tave >= (Tv_min - Vslope)).and.(Tave < Tv_min))
