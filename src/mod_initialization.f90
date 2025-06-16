@@ -2,12 +2,12 @@
 ! It also contains most derived types and global variables that are used in other modules.
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: options, read_user_options
+use mod_settings, only: options, params, paths, read_user_options
 implicit none
 private
 public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, irr_schedule
@@ -60,6 +60,8 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(soil_status), allocatable, intent(out) :: soil(:)
     type(cell_info), allocatable, intent(out) :: cell(:)
 
+    call get_os_information()
+
     ! reads simulation options as well as user-defined parameters
     call read_user_options("idragra_parameters.txt")
     options%sim_length = get_sim_length(options%start_date, options%end_date)
@@ -78,12 +80,12 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! reads weather data from input files and calculates weather_ts%et0
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
     call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
-                 & cell(:)%latitude, cell(:)%altitude, options%params%canopy_res, weather_ts)
+                 & cell(:)%latitude, cell(:)%altitude, params%canopy_res, weather_ts)
     print *, 'Succesfully imported Weather time series.'
 
     ! builds crop time series (LAI, kcb...) for each cell
     call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
-                         & , options%tot_cells, options%sim_length, options%params%kc_min, crop_ts)
+                         & , options%tot_cells, options%sim_length, params%kc_min, crop_ts)
     print *, 'Succesfully created crop time series (i.e., cropcoeff succesfully run).'
     crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove after
 

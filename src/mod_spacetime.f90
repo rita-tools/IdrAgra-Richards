@@ -6,7 +6,7 @@ use mod_utility, only: rk, pi
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
-        & get_daylight_hrs
+        & get_daylight_hrs, parse_date
 
 type date
     integer::day
@@ -18,6 +18,23 @@ end type date
 
 ! todo: consider adding "days_in_month" as a module-level variable
 contains
+
+! Converts an input string (dd/mm/yyyy or mm/dd/yyyy) to a type(date) variable
+subroutine parse_date(str, dt, eu_date)
+    character(len=*), intent(in) :: str
+    type(date), intent(out) :: dt
+    logical, intent(in) :: eu_date
+    integer :: d, m, y, ios
+    if (eu_date) then
+        read(str, '(I2,1X,I2,1X,I4)', iostat=ios) d, m, y
+    else
+        read(str, '(I2,1X,I2,1X,I4)', iostat=ios) m, d, y
+    end if
+    dt%day = d
+    dt%month = m
+    dt%year = y
+    call fill_date(dt)
+end subroutine parse_date
 
 ! calculates doy and weekday from day, month and year
 pure subroutine fill_date(dt)

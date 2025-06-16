@@ -1,5 +1,5 @@
 module mod_percolation
-use mod_settings, only: options
+use mod_settings, only: params
 use mod_databases, only: soil_db
 use mod_utility, only: rk
 implicit none
@@ -26,7 +26,7 @@ pure function percolate(h_, id, ly) result(h_perc)
     else if (t_ >= t_sat) then
         h_perc = k_sat
     else
-        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**options%params%brooks_fit
+        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**params%brooks_fit
     end if
 end function percolate
 

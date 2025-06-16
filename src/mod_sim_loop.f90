@@ -1,6 +1,6 @@
 module mod_sim_loop
 use mod_initialization, only: soil_status, io_units, cell_info
-use mod_settings, only: options
+use mod_settings, only: options, params
 use mod_cropcoeff, only: crop_time_series
 use mod_weather, only: weather_time_series
 use mod_spacetime, only: is_leap, get_date_string, update_doy
@@ -36,7 +36,7 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
             if (d == 145 .and. c==2) then
                 print *, "hello! I'm debugging"
             end if
-            h_forecast = sum(weather%h_rain(d:min(d + options%fc_days, size(weather%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
+            h_forecast = sum(weather%h_rain(d:min(d + params%fc_days, size(weather%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
                                                                                                      ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
             &    weather%h_rain(d,c), weather%hum_min(d,c), weather%wind(d,c), h_forecast, weather%et0(d,c),         &!<-- weather

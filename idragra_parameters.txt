@@ -1,0 +1,83 @@
+################ Input file for IdrAgra ################
+#						       #
+#      Note: lines starting with <#> are comments      #
+#             Note: use "\\" as delimiter              #
+#          (e.g. desktop\\folder\\file.txt)            #
+# 						       #
+########################################################
+
+########## Settings ##########
+
+# EU_date: governs the date format. Needs to precede all dates in this file. [T F] (T=true, F= false)
+	# EU_date = T --> all dates are in dd/mm/yyyy format
+	# EU_date = F --> all dates are in mm/dd/yyyy format
+EU_date = F   # When modifying, remember changing input dates to the correct format
+
+# StartDate: simulation start day. Format according to EU_date flag. [xx/xx/xxxx]
+01/01/2020
+#EndDate: simulation end date. Format according to EU_date flag. [xx/xx/xxxx]
+31/12/2020
+
+# Mode: type of simulation [0...4]
+	# Mode = 0 --> simulation without irrigation
+	# Mode = 1 --> simulation with irrigation, mode consumptions
+	# Mode = 2 --> simulation with irrigation, field capacity needs satisfaction
+	# Mode = 3 --> simulation with irrigation, fixed volumes
+	# Mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
+Mode = 2
+
+# StartIrrSeason: date in which irrigation season starts. Format according to EU_date flag. [xx/xx/xxxx]
+StartIrrSeason = 01/01/2020
+# EndIrrSeason: date in which irrigation season ends. Format according to EU_date flag. [xx/xx/xxxx]
+EndIrrSeason = 31/12/2020
+
+# CapillaryFlag: switch, simulation of capillary rise [T F] (T=true, F= false)
+	# CapillaryFlag = T --> capillary rise simulated
+	# CapillaryFlag = F --> capillary rise not simulated
+CapillaryFlag = F
+
+# RandSowDaysWind: number of days of window for sowing date randomization
+RandSowDaysWind = 0
+
+########## Parameters ##########
+
+MaxIterations     = 20
+IterationsConverg = 0.0001
+ForecastDays	  = 4
+BrooksPercolFit   = 10.0
+kc_min		  = 0.15
+significantRain   = 3
+CanopyResistance  = 70.039
+
+########## Input files ##########
+
+# Input folders' paths [WeatherPath, SoilPath, LandusePath, IrrigationPath, UnitsPath, CropsPath]
+WeatherPath    = Weather\\
+SoilPath       = Soil\\
+LandusePath    = Landuse\\
+IrrigationPath = Irrigation\\
+UnitsPath      = Irrigation\\Units\\
+CropsPath      = Crop\\
+
+SoilDB         = soil_db.txt
+LandDB         = landuse_db.txt
+
+# Weather variables files
+MaxHumidity    = hum_max.txt
+MinHumidity    = hum_min.txt
+MaxTemperature = temp_max.txt
+MinTemperature = temp_min.txt
+Rain           = rain.txt
+Radiation      = rad.txt
+WindSpeed      = wind.txt
+
+# IrrMethFileName: file, located in irrigation folder, in which irrigation methods filenames are stored (default: irrmethods.txt)
+IrrMethFileName = irrmethods.txt 
+
+# NoCrop: file, located in crop folder, that stores the parameters for crop null (must always be read)
+NoCrop = 0_empty_crop.tab
+
+########## Output files ##########
+
+# Output folder's path [OutputPath]
+OutputPath = Output\\

@@ -7,6 +7,7 @@ module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, split_string, lower_case
 use mod_spacetime, only: date
+use mod_settings, only: paths
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_par, crop_properties_database, import_databases
@@ -455,11 +456,14 @@ subroutine import_soil_db(db)
     integer, allocatable :: id_list(:), n_layers(:)
     integer :: soil_id, layer, soil
     real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
-    character(len=64) :: path = 'Input/Soil/'
-    character(len=64) :: file_name = 'profiles_db.txt'
-    character(len=128) :: full_path
+    character(len=256) :: path
+    character(len=32) :: file_name
+    character(len=288) :: full_path
 
+    path = paths%soil_fold
+    file_name = paths%soil_db
     full_path = trim(path)//trim(file_name)
+
     open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
         print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."

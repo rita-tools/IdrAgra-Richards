@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_initialization, only: soil_layer_status, io_units
-use mod_settings, only: options
+use mod_settings, only: params
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
                 & , get_exposed_fraction, adjust_p
@@ -142,7 +142,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
                     ! Balance components (e, t, perc, inf_pond) are calculated using this value,
                     ! , which represents the average moisture throughout the hour.
                     ! todo: try h_ = (lyr%h_ + h_before_it)/2
-    do i = 1, max(1, options%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
+    do i = 1, max(1, params%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
                 !print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", ftoa(h_pond), "mm" ! for testing
@@ -171,7 +171,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
         end if
 
         ! checks whether stable-state has been reached
-        if (abs(h_new - h_old) > options%h_converg) then
+        if (abs(h_new - h_old) > params%h_converg) then
             ! steady state not reached. Updating h_ to be used in the next iteration
             lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
 
@@ -179,12 +179,12 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 !            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') & ! todo: add flag and subroutine in mod_output
 !            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
 
-            if (i == options%n_iterations) print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell" &
+            if (i == params%n_iterations) print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell" &
                                            & , itoa(cell), "did not reach stable state after", itoa(i), "iterations. &
                                            & Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. &
-                                           & Acceptable difference:", ftoa(options%h_converg), "mm."
+                                           & Acceptable difference:", ftoa(params%h_converg), "mm."
             h_old = h_new
-            ! --> new iteration! (unless i > options%n_iterations)
+            ! --> new iteration! (unless i > params%n_iterations)
         else
             exit ! leaves the iteration loop --> goes to final part
         end if

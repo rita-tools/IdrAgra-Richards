@@ -63,7 +63,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
                               & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress                  )!<-- output
 
-        ! todo: original function here fills missing values - but isn't this already done in computeCropSeq_v4? verify
+        ! todo: verify if there are any missing values (here v4 fills again)
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
         gdd = gdd *       merge(1.0, 0.0, is_growing)

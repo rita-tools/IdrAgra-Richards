@@ -1,9 +1,9 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str, delimiter
-use mod_spacetime, only: date, fill_date
+use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case
+use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, options
+public :: read_user_options, options, params, paths
 
 type parameters
     real(rk) :: brooks_fit  ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
@@ -19,6 +19,7 @@ type(parameters) :: params           !GLOBAL VARIABLE!
 
 type file_paths
     character(len=128) :: out_fold
+    character(len=128) :: soil_fold
     character(len=128) :: crop_fold
     character(len=128) :: irr_fold
     character(len=128) :: land_fold
@@ -32,15 +33,20 @@ type file_paths
     character(len=32) :: temp_min
     character(len=32) :: wind
 
+    character(len=32) :: soil_db
+    character(len=32) :: land_db
+
     character(len=32) :: no_crop
+    character(len=32) :: irr_methods_list 
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
 type simulation_options
-    integer :: sim_mode        ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: hourly_data        ! if .true., input data is in hourly format. Not implemented; possible feature
-    logical :: eu_date            ! if .true., dates are written in output in dd/mm/yyyy format (instead of mm/dd/yyyy)
-    type(date) :: start_date, end_date
+    integer :: sim_mode     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
+    logical :: eu_date      ! if .true., dates are written in output in dd/mm/yyyy format (instead of mm/dd/yyyy)
+    type(date) :: start_date, end_date   ! simulation start and end dates
+    type(date) :: irr_s_start, irr_s_end ! irrigation season start and end dates
+
     integer :: sim_length
     integer :: tot_cells
 end type
@@ -54,19 +60,15 @@ subroutine read_user_options(filename)
 
     call read_settings_file(filename, options, params, paths)
 
-    inquire(file = trim(options%pth%out_fold), exist = already_run)
+    inquire(file = trim(paths%out_fold), exist = already_run)
     if (already_run) then
-        print *, 'The directory ', trim(options%pth%out_fold), ' already exists and will be overwritten.'
+        print *, 'The directory ', trim(paths%out_fold), ' already exists and will be overwritten.'
         print *, 'Press any key if you whish to continue.'
         read *
     else
-        call execute_command_line('mkdir ' //options%pth%out_fold) ! todo: implement mod_system, as this only works on windows
+        call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on unix?
     end if
 
-    ! uses day, month and year to get doy and weekday
-    call fill_date(options%start_date)
-    call fill_date(options%end_date)
-    options%eu_date = .false.
 end subroutine read_user_options
 
 ! Adapted from IdrAgra v2 (subroutine read_sim_parameters).
@@ -76,285 +78,142 @@ subroutine read_settings_file(filename, opt, par, pth)
     type(parameters), intent(out) :: par
     type(file_paths), intent(out) :: pth
 
-    character(len=516) :: line, comment
+    character(len=516) :: line
     character(len=32) :: val, label
+    integer :: split, ios, line_n = 0, unit
+    logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
 
-    integer :: split, ios, line_n = 0, i, j, k, actcroplen = 0, unit
-    logical :: dir_exists
-    integer, dimension(:), allocatable :: dummy
+    ! Set defaults
+     opt%eu_date = .false.
 
-    allocate(opt%sim%clock(3))
-
-    open(newunit=unit, file=trim(filename), status="old", action="read", IOSTAT = ios)
-
+    open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         print *, 'Cannot open file ', trim(filename), '. The specified file does not exist.'
         stop
     end if
 
     do while (ios == 0)
-        read(unit, '(A)', iostat=ios) line ! Assuming that each line is structured as "label = val # comment"
-                                           ! (lines without comments or with comments-only are allowed)
-        if (ios == 0) then
-            line_n = line_n + 1
-            ! remove white spaces before and after string sequences
-            line = trim(line)
-            ! check if there are comment and get only left side of the row
-            split = scan(line, '#')
-            if (split /= 0) then
-                comment = line(split+1:)
-                line = line(1:split-1)
-            end if
-            ! if non-comment part is present, parse it
-            if (line /= '') then
-                call lower_case(line)
-                split = scan(line, '=')
-                label = line(1:split-1)
-                val = line(split+1:)
+        read(unit, '(A)', iostat=ios) line ! Each line is structured as "label = value # comment"
+        if (ios /= 0) exit
+        line_n = line_n + 1
+        line = trim(line)
+        if (line == '' .or. line(1:1) == '#') cycle
 
-                select case (trim(label))
+        ! Discards comments
+        split = scan(line, '#')
+        if (split /= 0) line = line(1:split-1) ! comment = line(split+1:)
+        line = trim(line)
+        if (line == '') cycle
 
-                    ! ###### PATHS ######
-                    case ('outputpath')
-                        read(val, *, iostat=ios) opt%pth%out_fold
-                        opt%pth%out_fold = replace_str(opt%pth%out_fold, "\\", delimiter)
-                    case ('meteopath') ! path to meteo files
-                        read(val, *, iostat=ios) opt%sim%meteo_path
-                        opt%sim%meteo_path = replace_str(opt%sim%meteo_path, "\\", delimiter)
-                    case ('irrmethpath') ! path to irrigation method files
-                        read(val, *, iostat=ios) opt%sim%irr_met_path
-                        opt%sim%irr_met_path = replace_str(opt%sim%irr_met_path, "\\", delimiter)
-
-                    ! ###### SETTINGS ######
-                    case ('mode') ! running mode: 0 - no irrigation; 1 - consumption; 2 - water needs to field capacity; 3 - water needs with fixed volume
-                        read(val, *, iostat=ios) opt%sim%mode
-                    case ('initialthetaflag') ! T: read init moisture from external file
-                        read(val, *, iostat=ios) opt%sim%f_init_wc
-                    case ('finalthetaflag') ! T: if final soil moisture condition is written on files, F if not
-                        read(val, *, iostat=ios) opt%sim%f_theta_out
-                    case ('startsimulation')    ! date of start simulation
-                        read (val, *, iostat=ios)
-                        call split_date(val, opt%sim%start_simulation)
-                        opt%sim%start_simulation%doy = calc_doy(opt%sim%start_simulation%day, opt%sim%start_simulation%month, &
-                            & opt%sim%start_simulation%year)
-                    case ('endsimulation')    ! date of end simulation
-                        read (val, *, iostat=ios)
-                        call split_date(val, opt%sim%end_simulation)
-                        opt%sim%end_simulation%doy = calc_doy(opt%sim%end_simulation%day, opt%sim%end_simulation%month, &
-                            & opt%sim%end_simulation%year)
-                    case ('initialconditionpath') ! path to initial condition input files !
-                        read(val, *, iostat=ios) opt%sim%initial_condition
-                        opt%sim%initial_condition = replace_str(opt%sim%initial_condition, "\\", delimiter)
-                        inquire(FILE=trim(opt%sim%initial_condition), EXIST=dir_exists)   ! dir_exists will be TRUE if the directory exists
-                        if (dir_exists .eqv. .false.) then
-                            print *,'The directory ', trim(opt%sim%initial_condition),&
-                            ' does not exist. No initial condition can be uploaded.'
-                            print *, 'Execution will be aborted...'
-                            stop
-                        end if
-                    case ('initialcondition') ! initial condition input filenames (root)
-                        read(val, *, iostat=ios) opt%sim%thetaI_0_fn
-                        opt%sim%thetaI_0_fn = trim(opt%sim%thetaI_0_fn)//'I'
-                        read(val, *, iostat=ios) opt%sim%thetaII_0_fn
-                        opt%sim%thetaII_0_fn = trim(opt%sim%thetaII_0_fn)//'II'
-                    case ('finalconditionpath') ! path to final condition input files !
-                        read(val, *, iostat=ios) opt%sim%final_condition
-                        opt%sim%final_condition = replace_str(opt%sim%final_condition, "\\", delimiter)
-                        inquire(FILE=trim(opt%sim%final_condition), EXIST=dir_exists)   ! dir_exists will be TRUE if the directory exists
-                        if (dir_exists .eqv. .true.) then
-                            print *,'The directory ', trim(opt%sim%final_condition), ' already exists and will be updated'
-                        else
-                            call make_dir(opt%sim%final_condition)
-                        end if
-                    case ('finalcondition') ! final condition input filenames (root)
-                        read(val, *, iostat=ios) opt%sim%thetaI_end_fn
-                        opt%sim%thetaI_end_fn = trim(opt%sim%thetaI_end_fn)//'I'
-                        read(val, *, iostat=ios) opt%sim%thetaII_end_fn
-                        opt%sim%thetaII_end_fn = trim(opt%sim%thetaII_end_fn)//'II'
-                    case ('capillaryflag') ! T: calculate capillary rise
-                        read(val, *, iostat=ios) opt%sim%f_cap_rise
-                    case('soilusevarflag') ! T: land use update yearly
-                        read(val, *, iostat=ios) opt%sim%f_soiluse
-                    case ('meteostatweightnum') ! number of weather stations
-                        read(val, *, iostat=ios)opt%sim%n_ws
-                    case ('meteostattotnum') ! number of areas of weather stations TODO: check
-                        read(val, *, iostat=ios)opt%sim%n_voronoi
-                    case ('monthlyflag') ! monthly outputs flag !
-                        select case (trim(adjustl(val)))
-                            case ('monthly', 'month', 'm', 't')
-                                opt%sim%step_out = 0
-                            case ('weekly', 'week', 'w')
-                                opt%sim%step_out = 1
-                            case ('periodic', 'f')
-                                opt%sim%step_out = 2
-                            case default
-                                opt%sim%step_out = 0
-                                print *, "Monthly output is printed"
-                                read *
-                        end select
-                    case ('weekday')
-                        select case (trim(adjustl(val)))
-                            case ('monday', 'mon', '1')
-                                opt%sim%weekday = 1
-                            case ('tuesday', 'tue', '2')
-                                opt%sim%weekday = 2
-                            case ('wednesday', 'wed', '3')
-                                opt%sim%weekday = 3
-                            case ('thursday', 'thu', '4')
-                                opt%sim%weekday = 4
-                            case ('friday', 'fri', '5')
-                                opt%sim%weekday = 5
-                            case ('saturday', 'sat', '6')
-                                opt%sim%weekday = 6
-                            case ('sunday', 'sun', '7')
-                                opt%sim%weekday = 7                                                                       
-                            case default
-                                opt%sim%weekday = 1
-                                print *, "Weekly output is printed each Monday"
-                                read *
-                        end select
-                    case ('startdate')
-                        read(val, *, iostat=ios)opt%sim%clock(1)
-                    case ('enddate')
-                        read(val, *, iostat=ios)opt%sim%clock(2)
-                    case ('deltadate')
-                        read(val, *, iostat=ios)opt%sim%clock(3)
-                    case ('soilusesnum') ! number of land uses to be processed
-                        read(val, *, iostat=ios)opt%sim%n_lus
-                    !!!! %AB% TODO: to be checked !!!!!!!!!!!!!!!!
-                    case ('simulatedsoiluses') ! list of simulated soil uses
-                        read (val, *, iostat=ios)
-                        allocate(dummy(opt%sim%n_lus))
-                        dummy = no_value
-                        dummy = string_to_integers(val(2:len_trim(val)), " ")
-                    ! case ('randsowdaysseed')
-                    !           read(buffer, *, iostat=ios) xml%sim%rand_seed
-                    case ('randsowdayssym')
-                        select case (trim(adjustl(val)))
-                            case ('symmetric', 's', '1', 't', 'true')
-                                opt%sim%rand_symmetry = .true.
-                            case ('asymmetric', 'as', '0', 'f', 'false')
-                                opt%sim%rand_symmetry = .false.
-                            case default
-                                opt%sim%rand_symmetry = .true.
-                                print *, "Emergence date is distributed symmetrically"
-                                read *
-                        end select
-                    case ('randsowdayswind') ! range of sowinf!
-                        read(val, *, iostat=ios) opt%sim%sowing_range
-                    case ('forecast_day') ! Number days to consider for cumulative precipitation
-                        read(val, *, iostat=ios)opt%sim%forecast_day
-                    ! parameter for percolation booster
-                    case ('01q_eva')  ! 10° percentile of the first layer
-                        read(val, *, iostat=ios)opt%sim%quantiles(1,1)
-                    case ('09q_eva')  ! 90° percentile of the first layer
-                        read(val, *, iostat=ios)opt%sim%quantiles(1,2)
-                    case ('01q_trasp')  ! 10° percentile of the second layer
-                        read(val, *, iostat=ios)opt%sim%quantiles(2,1)
-                    case ('09q_trasp')  ! 90° percentile of the second layer
-                        read(val, *, iostat=ios)opt%sim%quantiles(2,2)
-                    case ('startirrseason') ! start doy of irrigation season
-                        read(val, *, iostat=ios)opt%sim%start_irr_season
-                        if (opt%sim%mode == 0) opt%sim%start_irr_season = -1
-                    case ('endirrseason') ! end doy of irrigation season
-                        read(val, *, iostat=ios)opt%sim%end_irr_season
-                        if (opt%sim%mode == 0) opt%sim%end_irr_season = -1
-                    CASE ('lim_prec') ! Minimum meaningfull precipitation
-                        READ(val, *, IOSTAT=ios)opt%sim%h_prec_lim
-                    case ('zevap') ! Ze_fix: thickness of the first layer
-                        read(val, *, iostat=ios)opt%depth%ze_fix
-                    case ('zroot') ! Zr_fix: default thickness of the second layer
-                        read(val, *, iostat=ios)opt%depth%zr_fix
-                    case ('lambdacn') ! lambda_CN: coefficient for calculate the initial abstraction
-                        read(val, *, iostat=ios)opt%sim%lambda_cn                       
-                    case ('dtxmode') ! DTx mode calculation
-
-                    
-                    ! add new case to edit input files for irrigation
-                    case ('watsources_fn') ! list of water sources for each irrigation units
-                        read(val, *, iostat=ios) opt%sim%watsources_fn
-                    case ('mon_sources_i_div_fn') ! dicharges series from superficial diversion
-                        read(val, *, iostat=ios) opt%sim%mon_sources_i_div_fn
-                    case ('mon_sources_ii_div_fn') ! dicharges series from superficial sources
-                        read(val, *, iostat=ios) opt%sim%mon_sources_ii_div_fn
-                    case ('int_reuse_div_fn') ! dicharges series from internal reuse
-                        read(val, *, iostat=ios) opt%sim%int_reuse_div_fn
-                    case ('cr_sources_list_fn') ! dicharges series from collective runtime sources
-                        read(val, *, iostat=ios) opt%sim%cr_sources_list_fn
-                    case ('irrdistr_list_fn') ! discharges distribution in irrigation units
-                        read(val, *, iostat=ios) opt%sim%irrdistr_list_fn
-                    case ('sched_irr_fn') ! distribution rules for scheduled irrigation
-                        read(val, *, iostat=ios) opt%sim%sched_irr_fn
-
-                    case default ! all other cases ... !
-                        print *, 'Skipping invalid or obsolete label <',trim(label),'> at line', line_n, &
-                            & ' of file: ', trim(filename)
-                end select
-            end if
+        ! Identifies variable's label and value
+        split = scan(line, '=')
+        if (split /= 0) then
+            label = adjustl(line(1:split-1))
+            val = adjustl(line(split+1:))
+        else
+            cycle
         end if
-    end do
 
-    if (opt%sim%step_out == 1) then
-        ! take into account the last week of the previos year and the first of the following year
-        allocate(opt%sim%intervals(54))
-    else if (opt%sim%step_out == 2) then
-        allocate(opt%sim%intervals(int(((opt%sim%clock(2)-opt%sim%clock(1))/opt%sim%clock(3)))))
-        opt%sim%intervals=opt%sim%clock(3)       
-    end if
+        select case (lower_case(trim(label)))
 
-    if (opt%sim%initial_condition == dir_ic .and. opt%sim%input_path /= dir_ic) then
-        opt%sim%initial_condition = opt%sim%input_path
-    end if
-    if (opt%sim%final_condition == dir_fc .and. opt%sim%path /= dir_fc) then
-        opt%sim%final_condition = opt%sim%path
-    end if
-
-    close(unit)!
-
-    if (allocated(dummy)) then
-        actcroplen = size(dummy)
-    else
-        actcroplen = opt%sim%n_lus
-        allocate(dummy(opt%sim%n_lus))
-        dummy(1:opt%sim%n_lus) = (/(i, i=1, opt%sim%n_lus, 1)/)
-    end if
-
-    allocate(opt%sim%lu_list(actcroplen))
-    k = 1
-    do j = 1, actcroplen
-        do i = k, opt%sim%n_lus
-            if (dummy(i) /= no_value) then
-                opt%sim%lu_list(j) = dummy(i)
-                k = i + 1
-                exit
+        ! ########## Settings ##########
+        case ('eu_date')
+            if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                opt%eu_date = .true.
+            else
+                opt%eu_date = .false.
             end if
-        end do
-    end do
-    deallocate(dummy)
-
-    allocate(dummy(opt%sim%n_lus))
-    dummy(1:opt%sim%n_lus) = (/(i, i=1, opt%sim%n_lus, 1)/)
-    do i = 1, actcroplen
-        where (dummy == opt%sim%lu_list(i)) dummy = no_value
-    end do
-
-    allocate(opt%sim%no_lu_list(opt%sim%n_lus - actcroplen))
-    k = 1
-    
-    do j = 1, size(opt%sim%no_lu_list)
-        do i = k, opt%sim%n_lus
-            if (dummy(i) /= no_value) then
-                opt%sim%no_lu_list(j) = dummy(i)
-                k = i + 1
-                exit
+            eu_flag_set = .true.
+        case ('mode')
+            read(val, *, iostat=ios) opt%sim_mode
+        case ('startdate')
+            if (.not. eu_flag_set) then
+                print *, "Date format must be set before reading any date!"
+                stop
             end if
-        end do
-    end do
+            call parse_date(val, opt%start_date, opt%eu_date)
+        case ('enddate')
+            if (.not. eu_flag_set) then
+                print *, "Date format must be set before reading any date!"
+                stop
+            end if
+            call parse_date(val, opt%end_date, opt%eu_date)
+        case ('startirrseason')
+            if (.not. eu_flag_set) then
+                print *, "Date format must be set before reading any date!"
+                stop
+            end if
+            call parse_date(val, opt%irr_s_start, opt%eu_date)
+        case ('endirrseason')
+            if (.not. eu_flag_set) then
+                print *, "Date format must be set before reading any date!"
+                stop
+            end if
+            call parse_date(val, opt%irr_s_end, opt%eu_date)
 
-    if (debug .eqv. .true.) then
-        print *, "Simulated crop IDs:", opt%sim%lu_list
-        print *, "Not simulated crop IDs:", opt%sim%no_lu_list
-    end if
+        ! ########## Parameters ##########
+        case ('maxiterations')
+            read(val, *, iostat=ios) par%n_iterations
+        case ('iterationsconverg')
+            read(val, *, iostat=ios) par%h_converg
+        case ('forecastdays')
+            read(val, *, iostat=ios) par%fc_days
+        case ('brookspercolfit')
+            read(val, *, iostat=ios) par%brooks_fit
+        case ('kc_min')
+            read(val, *, iostat=ios) par%kc_min
+        case ('significantrain')
+            read(val, *, iostat=ios) par%signif_rain
+        case ('canopyresistance')
+            read(val, *, iostat=ios) par%canopy_res
+        case ('randsowdayswind')
+            read(val, *, iostat=ios) par%rand_sow_days
+
+        ! ########## Paths ##########
+        case ('outputpath')
+            read(val, *, iostat=ios) pth%out_fold
+            pth%out_fold = replace_str(pth%out_fold, "\\", delimiter)
+        case ('soilpath')
+            read(val, *, iostat=ios) pth%soil_fold
+            pth%soil_fold = replace_str(pth%soil_fold, "\\", delimiter)
+        case ('croppath','cropspath')
+            read(val, *, iostat=ios) pth%crop_fold
+            pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
+        case ('irrigationpath')
+            read(val, *, iostat=ios) pth%irr_fold
+            pth%irr_fold = replace_str(pth%irr_fold, "\\", delimiter)
+        case ('landusepath')
+            read(val, *, iostat=ios) pth%land_fold
+            pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)
+        case ('weatherpath')
+            read(val, *, iostat=ios) pth%weath_fold
+            pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
+        case ('soildb')
+            read(val, *, iostat=ios) pth%soil_db
+        case ('landdb')
+            read(val, *, iostat=ios) pth%land_db
+        case ('maxhumidity')
+            read(val, *, iostat=ios) pth%hum_max
+        case ('minhumidity')
+            read(val, *, iostat=ios) pth%hum_min
+        case ('radiation')
+            read(val, *, iostat=ios) pth%rad
+        case ('rain')
+            read(val, *, iostat=ios) pth%rain
+        case ('maxtemperature')
+            read(val, *, iostat=ios) pth%temp_max
+        case ('mintemperature')
+            read(val, *, iostat=ios) pth%temp_min
+        case ('windspeed')
+            read(val, *, iostat=ios) pth%wind
+        case ('irrmethfilename')
+            read(val, *, iostat=ios) pth%irr_methods_list
+        case ('NoCrop')
+            read(val, *, iostat=ios) pth%no_crop
+        case default
+        end select
+    end do
+    close(unit)
 end subroutine read_settings_file
 
 end module mod_settings
