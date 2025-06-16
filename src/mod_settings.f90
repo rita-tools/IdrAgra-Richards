@@ -1,16 +1,22 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str
+use mod_utility, only: rk, no_value, replace_str, delimiter
 use mod_spacetime, only: date, fill_date
 implicit none
 private
 public :: read_user_options, options
 
 type parameters
-    real(rk) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
-    real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
-    real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
-    real(rk) :: canopy_res = 70.039 ! todo: replace with co2 concentration
+    real(rk) :: brooks_fit  ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
+    real(rk) :: kc_min      ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
+    real(rk) :: signif_rain ! FAO56 recommends 3-4 mm
+    real(rk) :: canopy_res  ! todo: replace with co2 concentration
+    integer :: n_iterations ! max number of soil balance iterations for each layer
+    real(rk):: h_converg    ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
+    integer :: fc_days      ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should it include current day?
+    integer :: rand_sow_days! number of days of window for sowing date randomization
 end type
+type(parameters) :: params           !GLOBAL VARIABLE!
+
 type file_paths
     character(len=128) :: out_fold
     character(len=128) :: crop_fold
@@ -28,20 +34,15 @@ type file_paths
 
     character(len=32) :: no_crop
 end type
+type(file_paths) :: paths           !GLOBAL VARIABLE!
+
 type simulation_options
-    integer :: sim_mode = 2       ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
+    integer :: sim_mode        ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     logical :: hourly_data        ! if .true., input data is in hourly format. Not implemented; possible feature
     logical :: eu_date            ! if .true., dates are written in output in dd/mm/yyyy format (instead of mm/dd/yyyy)
     type(date) :: start_date, end_date
     integer :: sim_length
     integer :: tot_cells
-    integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
-    real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
-    integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should include current day?
-    type(parameters) :: param     ! todo: consider moving outside of options (although it would mean having two global variables instead of one)
-
-    type(file_paths) :: pth
-
 end type
 type(simulation_options) :: options !GLOBAL VARIABLE!
 
@@ -49,11 +50,19 @@ contains
 
 subroutine read_user_options(filename)
     character(len=*), intent(in) :: filename
+    logical :: already_run
 
-    call read_settings_file(filename, options)
+    call read_settings_file(filename, options, params, paths)
 
-    options%start_date%day = 1; options%start_date%month = 1; options%start_date%year = 2020
-    options%end_date%day = 31;  options%end_date%month = 12;  options%end_date%year = 2020
+    inquire(file = trim(options%pth%out_fold), exist = already_run)
+    if (already_run) then
+        print *, 'The directory ', trim(options%pth%out_fold), ' already exists and will be overwritten.'
+        print *, 'Press any key if you whish to continue.'
+        read *
+    else
+        call execute_command_line('mkdir ' //options%pth%out_fold) ! todo: implement mod_system, as this only works on windows
+    end if
+
     ! uses day, month and year to get doy and weekday
     call fill_date(options%start_date)
     call fill_date(options%end_date)
@@ -61,21 +70,19 @@ subroutine read_user_options(filename)
 end subroutine read_user_options
 
 ! Adapted from IdrAgra v2 (subroutine read_sim_parameters).
-subroutine read_settings_file(filename, opt, par)
+subroutine read_settings_file(filename, opt, par, pth)
     character(len=*), intent(in) :: filename
-    type(parameters), intent(out) :: par
     type(simulation_options), intent(out) :: opt
+    type(parameters), intent(out) :: par
+    type(file_paths), intent(out) :: pth
 
-    character(len=516) :: line
-    character(len=32) :: val
-    character(len=300) :: comment, label
+    character(len=516) :: line, comment
+    character(len=32) :: val, label
+
     integer :: split, ios, line_n = 0, i, j, k, actcroplen = 0, unit
     logical :: dir_exists
     integer, dimension(:), allocatable :: dummy
-    character(len=300) :: dir_ic, dir_fc
 
-    dir_ic = opt%sim%initial_condition
-    dir_fc = opt%sim%final_condition
     allocate(opt%sim%clock(3))
 
     open(newunit=unit, file=trim(filename), status="old", action="read", IOSTAT = ios)
@@ -86,7 +93,8 @@ subroutine read_settings_file(filename, opt, par)
     end if
 
     do while (ios == 0)
-        read(unit, '(A)', iostat=ios) line
+        read(unit, '(A)', iostat=ios) line ! Assuming that each line is structured as "label = val # comment"
+                                           ! (lines without comments or with comments-only are allowed)
         if (ios == 0) then
             line_n = line_n + 1
             ! remove white spaces before and after string sequences
@@ -97,52 +105,29 @@ subroutine read_settings_file(filename, opt, par)
                 comment = line(split+1:)
                 line = line(1:split-1)
             end if
-            ! if buffer is different from blank string, parse it
+            ! if non-comment part is present, parse it
             if (line /= '') then
                 call lower_case(line)
                 split = scan(line, '=')
                 label = line(1:split-1)
                 val = line(split+1:)
-                select case (label)
+
+                select case (trim(label))
+
+                    ! ###### PATHS ######
                     case ('outputpath')
                         read(val, *, iostat=ios) opt%pth%out_fold
                         opt%pth%out_fold = replace_str(opt%pth%out_fold, "\\", delimiter)
-                        inquire(file=trim(opt%sim%path), exist=dir_exists)   ! dir_exists will be TRUE if the directory exists
-                        if (dir_exists .eqv. .true.) then
-                            print *,'The directory ', trim(opt%sim%path), ' already exists and will be updated'
-                            print *, " <enter> to continue "
-                            read *
-                        else
-                            call make_dir(opt%sim%path)
-                        end if
-                    case ('inputpath') ! path to spazialized input files !
-                        read(val, *, iostat=ios) opt%sim%input_path
-                        opt%sim%input_path = replace_str(opt%sim%input_path, "\\", = delimiter)
-                    case ('meteopath') ! path to meteo files !
+                    case ('meteopath') ! path to meteo files
                         read(val, *, iostat=ios) opt%sim%meteo_path
-                        opt%sim%meteo_path = replace_str(opt%sim%meteo_path, "\\", = delimiter)
-                    case ('meteofilename') ! name of the file with the list of weather station !
-                        read(val, *, iostat=ios) opt%sim%ws_list_fn
-                    case ('phenopath') ! path to the phenophase files !
-                        read(val, *, iostat=ios) opt%sim%pheno_path
-                        opt%sim%pheno_path = replace_str(opt%sim%pheno_path, "\\", = delimiter)
-                    case ('phenofileroot') ! the sub string to use as root of phenophase subfolder !
-                        read(val, *, iostat=ios) opt%sim%pheno_root
-                    case ('irrmethpath') ! path to meteo files !
+                        opt%sim%meteo_path = replace_str(opt%sim%meteo_path, "\\", delimiter)
+                    case ('irrmethpath') ! path to irrigation method files
                         read(val, *, iostat=ios) opt%sim%irr_met_path
-                        opt%sim%irr_met_path = replace_str(opt%sim%irr_met_path, "\\", = delimiter)
-                    case ('irrmethfilename') ! name of the file with the list of weather station !
-                        read(val, *, iostat=ios) opt%sim%irr_met_list_fn
-                    case ('watsourpath') ! path to water sources subfolder
-                        read(val, *, iostat=ios) opt%sim%watsour_path
-                        opt%sim%watsour_path = replace_str(opt%sim%watsour_path, "\\", = delimiter)
+                        opt%sim%irr_met_path = replace_str(opt%sim%irr_met_path, "\\", delimiter)
+
+                    ! ###### SETTINGS ######
                     case ('mode') ! running mode: 0 - no irrigation; 1 - consumption; 2 - water needs to field capacity; 3 - water needs with fixed volume
                         read(val, *, iostat=ios) opt%sim%mode
-                        ! if no irrigation set startIrrSeason and endIrrSeason to -1
-                        if (opt%sim%mode == 0) then
-                            opt%sim%start_irr_season = -1
-                            opt%sim%end_irr_season = -1
-                        end if
                     case ('initialthetaflag') ! T: read init moisture from external file
                         read(val, *, iostat=ios) opt%sim%f_init_wc
                     case ('finalthetaflag') ! T: if final soil moisture condition is written on files, F if not
@@ -159,7 +144,7 @@ subroutine read_settings_file(filename, opt, par)
                             & opt%sim%end_simulation%year)
                     case ('initialconditionpath') ! path to initial condition input files !
                         read(val, *, iostat=ios) opt%sim%initial_condition
-                        opt%sim%initial_condition = replace_str(opt%sim%initial_condition, "\\", = delimiter)
+                        opt%sim%initial_condition = replace_str(opt%sim%initial_condition, "\\", delimiter)
                         inquire(FILE=trim(opt%sim%initial_condition), EXIST=dir_exists)   ! dir_exists will be TRUE if the directory exists
                         if (dir_exists .eqv. .false.) then
                             print *,'The directory ', trim(opt%sim%initial_condition),&
@@ -174,17 +159,11 @@ subroutine read_settings_file(filename, opt, par)
                         opt%sim%thetaII_0_fn = trim(opt%sim%thetaII_0_fn)//'II'
                     case ('finalconditionpath') ! path to final condition input files !
                         read(val, *, iostat=ios) opt%sim%final_condition
-                        opt%sim%final_condition = replace_str(opt%sim%final_condition &
-                                            , "\\" &
-                                            , = delimiter &
-                                            )
+                        opt%sim%final_condition = replace_str(opt%sim%final_condition, "\\", delimiter)
                         inquire(FILE=trim(opt%sim%final_condition), EXIST=dir_exists)   ! dir_exists will be TRUE if the directory exists
                         if (dir_exists .eqv. .true.) then
                             print *,'The directory ', trim(opt%sim%final_condition), ' already exists and will be updated'
                         else
-                            ! TODO: intrinsic 'system' non inclusa nello standard std2008
-                            !call get_environment_variable('DELIMITER',delimiter)
-                            !call system('mkdir '//delimiter//trim(xml%sim%final_condition))
                             call make_dir(opt%sim%final_condition)
                         end if
                     case ('finalcondition') ! final condition input filenames (root)

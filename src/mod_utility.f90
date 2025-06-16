@@ -3,7 +3,7 @@ use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
 public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, delimiter
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
@@ -13,6 +13,21 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 
 real(rk), parameter :: no_value = -9999.0 ! useful in merge() statements when arguments "must be the same type and kind"
 real(rk), parameter :: pi = 3.1415926535897932384626433832795
+
+character :: delimiter
+call get_environment_variable("DELIMITER", delimiter)
+!character(len=32) :: os
+!call get_environment_variable("OS", os)
+!if (index(os, "Windows") > 0) then
+!    delimiter = '\\'
+!else
+!    delimiter = '/'
+!end if
+!#ifdef _WIN32
+!    character :: delimiter = '\\'
+!#else
+!    character :: delimiter = '/'
+!#endif
 
 contains
 

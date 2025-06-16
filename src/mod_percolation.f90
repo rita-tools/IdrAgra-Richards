@@ -26,7 +26,7 @@ pure function percolate(h_, id, ly) result(h_perc)
     else if (t_ >= t_sat) then
         h_perc = k_sat
     else
-        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**options%param%brooks_fit
+        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**options%params%brooks_fit
     end if
 end function percolate
 

@@ -34,12 +34,12 @@ pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result
     ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
     if (h_pond > 0) then
         fw_new = 1.0
-    else if (h_rain > options%param%signif_rain .and. h_irr > 0) then
+    else if (h_rain > options%params%signif_rain .and. h_irr > 0) then
         ! weighted average, as suggested by FAO56
-        fw_new = ((h_rain - options%param%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2.0 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
-    else if (h_rain > options%param%signif_rain .and. h_irr == 0) then
+        fw_new = ((h_rain - options%params%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2.0 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+    else if (h_rain > options%params%signif_rain .and. h_irr == 0) then
         fw_new = 1.0
-    else if (h_rain < options%param%signif_rain .and. h_irr > 0) then
+    else if (h_rain < options%params%signif_rain .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing.
     else ! No rain or irrigation, and no ponding
@@ -60,7 +60,7 @@ end function fao56_eq72
 pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     real(rk), intent(in) :: kc_max, kcb, h
     real(rk) :: f_exposed, kc_min, f_covered
-    kc_min = options%param%kc_min
+    kc_min = options%params%kc_min
 
     f_covered = max(0.0, min(1.0, ((kcb - kc_min)/(kc_max - kc_min))**(1.0 + 0.5*h))) ! FAO 56 eq. 76
                                                                                       ! Sometimes results are unrealistic (too low).

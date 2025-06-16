@@ -78,12 +78,12 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! reads weather data from input files and calculates weather_ts%et0
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
     call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
-                 & cell(:)%latitude, cell(:)%altitude, options%param%canopy_res, weather_ts)
+                 & cell(:)%latitude, cell(:)%altitude, options%params%canopy_res, weather_ts)
     print *, 'Succesfully imported Weather time series.'
 
     ! builds crop time series (LAI, kcb...) for each cell
     call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
-                         & , options%tot_cells, options%sim_length, options%param%kc_min, crop_ts)
+                         & , options%tot_cells, options%sim_length, options%params%kc_min, crop_ts)
     print *, 'Succesfully created crop time series (i.e., cropcoeff succesfully run).'
     crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove after
 
