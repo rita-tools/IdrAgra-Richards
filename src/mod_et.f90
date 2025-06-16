@@ -1,5 +1,6 @@
 module mod_et
-use mod_initialization, only: soil_layer_status, options
+use mod_initialization, only: soil_layer_status
+use mod_settings, only: options
 use mod_utility, only: rk, itoa, ftoa
 use mod_databases, only: soil_db, crop_db, irr_db
 implicit none

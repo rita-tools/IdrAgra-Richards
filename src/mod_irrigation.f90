@@ -1,7 +1,8 @@
 module mod_irrigation
 use mod_utility, only: rk, itoa
-use mod_initialization, only: soil_layer_status, options, irr_schedule
+use mod_initialization, only: soil_layer_status, irr_schedule
 use mod_databases, only: irr_db, soil_db
+use mod_settings, only: options
 implicit none
 private
 public :: calculate_daily_irrigation
@@ -29,7 +30,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
     select case (options%sim_mode)
         case (0) ! "No-irrigation" mode
             h_threshold = 0.0
-        case (1) ! "Need" mode: restores field capacity when a certain fraction of RAW is depleted
+        case (2) ! "Need" mode: restores field capacity when a certain fraction of RAW is depleted
             do i = 1, size(lyr)
                 h_fc_lyr = soil_db(s_id)%t_fc(i) * soil_db(s_id)%thickness(i)
                 h_wp_lyr = soil_db(s_id)%t_wp(i) * soil_db(s_id)%thickness(i)
@@ -48,7 +49,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
             end if
         case default !todo: implement more simulation modes
             print *, date, " - Warning: Invalid simulation mode (",trim(adjustl(itoa(options%sim_mode))),"). &
-                   & Irrigation will not be triggered. Please change your simulation mode to either 1 (need) or 4 (scheduled)."
+                   & Irrigation will not be triggered. Please change your simulation mode to either 2 (need) or 4 (scheduled)."
             h_threshold = 0.0
     end select
 

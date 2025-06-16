@@ -133,7 +133,7 @@ subroutine import_crop_db(crop_file_names, db)
     character(len=512) :: filepath
     integer :: i, id, ios, errorFlag, max_id, p
     logical :: found
-    character(len=256), allocatable :: temp(:)
+    character(len=32), allocatable :: temp(:)
 
     ! --- Ensure 0_empty_crop.tab is present ---
     found = .false.
@@ -210,7 +210,7 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
 
     integer :: i, unit, ios, ie ! To iter and check for errors
     character(len=512) :: line_content
-    character(len=256) :: rubbish, buffer, value, label
+    character(len=256) :: rubbish, buffer, val, label
     integer :: ncols, line, p, dummy_size
 
     ncols = -1
@@ -245,10 +245,10 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
             call replace_char(line_content, achar(9),' ')
             line_content = remove_rep_char(line_content,' ')
             CALL split_string(line_content, '#', buffer, rubbish)
-            CALL split_string(buffer, '=', label, value)
+            CALL split_string(buffer, '=', label, val)
             label = lower_case(label)
             label = trim(label) ! clear whitespaces
-            value = trim(value) ! clear whitespaces
+            val = trim(val) ! clear whitespaces
             ! check end of table
             if  (label =='endtable') then
                 ! stop reading table
@@ -258,74 +258,74 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
             if (ncols==-1) then ! todo: verify that all atoi, atol and atof are used according to the type of the variable
                 select case (label)
                     case('sowingdate_min')
-                        crop%sow_date_min = atoi(value)
+                        crop%sow_date_min = atoi(val)
                     case('sowingdelay_max')
-                        crop%sow_delay_max = atoi(value)
+                        crop%sow_delay_max = atoi(val)
                     case('harvestdate_max')
-                        crop%harv_date_max = atoi(value)
+                        crop%harv_date_max = atoi(val)
                     case('harvnum_max')
-                        crop%harv_n_max = atoi(value)
+                        crop%harv_n_max = atoi(val)
                     case('cropsoverlap')
-                        crop%crops_overlap = atoi(value)
+                        crop%crops_overlap = atoi(val)
                     case('tsowing')
-                        crop%sow_temp = atof(value)
+                        crop%sow_temp = atof(val)
                     case('tdaybase')
-                        crop%temp_base = atof(value)
+                        crop%temp_base = atof(val)
                     case('tcutoff')
-                        crop%temp_cutoff = atof(value)
+                        crop%temp_cutoff = atof(val)
                     case('vern')
-                        crop%does_vern = atol(value)
+                        crop%does_vern = atol(val)
                     case('tv_min')
-                        crop%vern_min_temp = atof(value)
+                        crop%vern_min_temp = atof(val)
                     case('tv_max')
-                        crop%vern_max_temp = atof(value)
+                        crop%vern_max_temp = atof(val)
                     case('vfmin')
-                        crop%vern_fact_start = atof(value)
+                        crop%vern_fact_start = atof(val)
                     case('vstart')
-                        crop%vern_start_days = atoi(value)
+                        crop%vern_start_days = atoi(val)
                     case('vend')
-                        crop%vern_end_days = atoi(value)
+                        crop%vern_end_days = atoi(val)
                     case('vslope')
-                        crop%vern_slope = atof(value)
+                        crop%vern_slope = atof(val)
                     case('ph_r')
-                        crop%photo_class = atoi(value)
+                        crop%photo_class = atoi(val)
                     case('daylength_if')
-                        crop%photo_min_hrs = atof(value)
+                        crop%photo_min_hrs = atof(val)
                     case('daylength_ins')
-                        crop%photo_max_hrs = atof(value)
+                        crop%photo_max_hrs = atof(val)
                     case('wp')
-                        crop%wat_prod = atof(value)
+                        crop%wat_prod = atof(val)
                     case('fsink')
-                        crop%k_sink = atof(value)
+                        crop%k_sink = atof(val)
                     case('tcrit_hs')
-                        crop%temp_crit = atof(value)
+                        crop%temp_crit = atof(val)
                     case('tlim_hs')
-                        crop%temp_lim = atof(value)
+                        crop%temp_lim = atof(val)
                     case('hi')
-                        crop%hi = atof(value)
+                        crop%hi = atof(val)
                     case('kyt')
-                        crop%kyT = atof(value)
+                        crop%kyT = atof(val)
                     case('ky1')
-                        crop%ky1 = atof(value)
+                        crop%ky1 = atof(val)
                     case('ky2')
-                        crop%ky2 = atof(value)
+                        crop%ky2 = atof(val)
                     case('ky3')
-                        crop%ky3 = atof(value)
+                        crop%ky3 = atof(val)
                     case('ky4')
-                        crop%ky4 = atof(value)
+                        crop%ky4 = atof(val)
                     case('praw')
-                        value = trim(replace_str(value,'*',trim(ftoa(no_value))))
-                        read(value,*,iostat=ie) crop%p_raw
+                        val = trim(replace_str(val,'*',trim(ftoa(no_value))))
+                        read(val,*,iostat=ie) crop%p_raw
                     case('ainterception')
-                        crop%a_intercept = atof(value)
+                        crop%a_intercept = atof(val)
                     case('cl_cn')
-                        crop%cn_class = atoi(value)
+                        crop%cn_class = atoi(val)
                     case('irrigation')
-                        crop%is_irrig = atol(value)
+                        crop%is_irrig = atol(val)
                     case('adj_flag')
-                        crop%kcb_needs_adj = atol(value)
+                        crop%kcb_needs_adj = atol(val)
                     case('root_distrib') ! <------------- v3 addition!
-                        crop%root_distrib = atof(value)
+                        crop%root_distrib = atof(val)
                     case('gdd kcb lai hc sr')
                         ! start reading 5xcols table
                         !print *,'init table 5'
@@ -354,14 +354,14 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                         i=i-1 ! update row counter
                         ncols = -1
                     CASE('')
-                        write (value, "(I2)") line
+                        write (val, "(I2)") line
                     CASE DEFAULT
                         CALL print_message(2,"mod_io_file","read_crop_par","Unrecognized variable:",label)
                 end select
             elseif (ncols == 5) then
                 !print *,'read row 5',trim(label)
-                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(value,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
+                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(val,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0D0
@@ -369,23 +369,23 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 i=i+1
             ELSEif (ncols == 6) then
                 !print *,'read row 6'
-                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
+                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0D0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 7) then
                 !print *,'read row 7'
-                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
+                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0D0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 8) then
                 !print *,'read row 8'
-                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
+                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
                                 crop%cn_prog(i),&
                                 crop%fc_prog(i),&
                                 crop%r_stress(i)
@@ -393,8 +393,8 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 i=i+1
             ELSEif (ncols == 9) then
                 !print *,'read row 9'
-                value = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(value,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
+                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
                                         crop%cn_prog(i),&
                                         crop%fc_prog(i),&
                                         crop%r_stress(i),&

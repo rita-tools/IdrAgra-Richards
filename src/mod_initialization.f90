@@ -7,6 +7,7 @@ use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
+use mod_settings, only: options, read_user_options
 implicit none
 private
 public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, irr_schedule
@@ -37,26 +38,6 @@ type soil_status
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
-type parameters
-    real(rk) :: brooks_fit = 10.0 ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
-    real(rk) :: kc_min = 0.15     ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
-    real(rk) :: signif_rain = 3   ! FAO56 recommends 3-4 mm
-    real(rk) :: canopy_res = 70.039
-end type
-type simulation_options
-    integer :: sim_mode = 1       ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: hourly_data        ! if .true., input data is in hourly format. Not implemented; possible feature
-    logical :: eu_date            ! if .true., dates are written in output in dd/mm/yyyy format (instead of mm/dd/yyyy)
-    type(date) :: start_date, end_date
-    integer :: sim_length
-    integer :: tot_cells
-    integer :: n_iterations = 20  ! max number of soil balance iterations for each layer
-    real(rk):: h_converg = 0.0001 ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
-    integer :: fc_days = 4        ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    type(parameters) :: param ! todo: consider moving outside of options (although it would mean having two global variables instead of one)
-end type
-type(simulation_options) :: options                    !GLOBAL VARIABLE!
-
 ! used in simulation mode 4
 type irrigation_schedule
     character(len=10), allocatable :: dates(:)
@@ -80,7 +61,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(cell_info), allocatable, intent(out) :: cell(:)
 
     ! reads simulation options as well as user-defined parameters
-    call read_user_options()
+    call read_user_options("idragra_parameters.txt")
     options%sim_length = get_sim_length(options%start_date, options%end_date)
     print *, 'User options succesfully imported! Simulation length is', itoa(options%sim_length), 'days.'
 
@@ -117,16 +98,6 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
 
     print *, "Simulation initialization complete."
 end subroutine initialize_sim ! --> goes back to main.f90
-
-subroutine read_user_options()
-    options%start_date%day = 1; options%start_date%month = 1; options%start_date%year = 2020
-    options%end_date%day = 31;  options%end_date%month = 12;  options%end_date%year = 2020
-    ! uses day, month and year to get doy and weekday
-    call fill_date(options%start_date)
-    call fill_date(options%end_date)
-    options%hourly_data = .false.
-    options%eu_date = .false.
-end subroutine read_user_options
 
 subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Its not really needed, but it's probably better to do it
     type(soil_status), allocatable, intent(out) :: soil_stat(:)

@@ -34,6 +34,4 @@ implicit none
     print *, "Program execution completed! It took", ftoa(time), "seconds."
     if (time < 1) print *, "Woah! That was fast."
 
-    call execute_command_line("pause")  ! eventually remove
-
 end program main

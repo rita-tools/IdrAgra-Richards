@@ -1,5 +1,5 @@
 module mod_percolation
-use mod_initialization, only: options
+use mod_settings, only: options
 use mod_databases, only: soil_db
 use mod_utility, only: rk
 implicit none

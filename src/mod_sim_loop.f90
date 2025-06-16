@@ -1,5 +1,6 @@
 module mod_sim_loop
-use mod_initialization, only: options, soil_status, io_units, cell_info
+use mod_initialization, only: soil_status, io_units, cell_info
+use mod_settings, only: options
 use mod_cropcoeff, only: crop_time_series
 use mod_weather, only: weather_time_series
 use mod_spacetime, only: is_leap, get_date_string, update_doy
