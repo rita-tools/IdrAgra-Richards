@@ -20,9 +20,9 @@ end type date
 contains
 
 ! Converts an input string (dd/mm/yyyy or mm/dd/yyyy) to a type(date) variable
-subroutine parse_date(str, dt, eu_date)
+function parse_date(str, eu_date) result(dt)
     character(len=*), intent(in) :: str
-    type(date), intent(out) :: dt
+    type(date) :: dt
     logical, intent(in) :: eu_date
     integer :: d, m, y, ios
     if (eu_date) then
@@ -30,16 +30,20 @@ subroutine parse_date(str, dt, eu_date)
     else
         read(str, '(I2,1X,I2,1X,I4)', iostat=ios) m, d, y
     end if
+
+    if (d > 31 .or. m > 12) then
+        print *, "Date ", str, " is incompatible with the chosen date format. Terminating..."
+        stop
+    end if
+
     dt%day = d
     dt%month = m
     dt%year = y
     call fill_date(dt)
-end subroutine parse_date
+end function parse_date
 
 ! calculates doy and weekday from day, month and year
 pure subroutine fill_date(dt)
-    use mod_utility, only: rk
-    implicit none
     type(date), intent(inout) :: dt
     integer, dimension(12) :: days_in_month
     integer :: y, m, d, i

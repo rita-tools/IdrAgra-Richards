@@ -14,9 +14,9 @@
 EU_date = F   # When modifying, remember changing input dates to the correct format
 
 # StartDate: simulation start day. Format according to EU_date flag. [xx/xx/xxxx]
-01/01/2020
+StartDate = 01/01/2020
 #EndDate: simulation end date. Format according to EU_date flag. [xx/xx/xxxx]
-31/12/2020
+EndDate   = 12/31/2020
 
 # Mode: type of simulation [0...4]
 	# Mode = 0 --> simulation without irrigation
@@ -29,7 +29,7 @@ Mode = 2
 # StartIrrSeason: date in which irrigation season starts. Format according to EU_date flag. [xx/xx/xxxx]
 StartIrrSeason = 01/01/2020
 # EndIrrSeason: date in which irrigation season ends. Format according to EU_date flag. [xx/xx/xxxx]
-EndIrrSeason = 31/12/2020
+EndIrrSeason   = 12/31/2020
 
 # CapillaryFlag: switch, simulation of capillary rise [T F] (T=true, F= false)
 	# CapillaryFlag = T --> capillary rise simulated
@@ -61,6 +61,7 @@ CropsPath      = Crop\\
 
 SoilDB         = soil_db.txt
 LandDB         = landuse_db.txt
+CellInfo       = cell_info.txt
 
 # Weather variables files
 MaxHumidity    = hum_max.txt

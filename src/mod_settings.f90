@@ -35,9 +35,10 @@ type file_paths
 
     character(len=32) :: soil_db
     character(len=32) :: land_db
+    character(len=32) :: cell_info
 
     character(len=32) :: no_crop
-    character(len=32) :: irr_methods_list 
+    character(len=32) :: irr_methods_list
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -63,8 +64,8 @@ subroutine read_user_options(filename)
     inquire(file = trim(paths%out_fold), exist = already_run)
     if (already_run) then
         print *, 'The directory ', trim(paths%out_fold), ' already exists and will be overwritten.'
-        print *, 'Press any key if you whish to continue.'
-        read *
+!        print *, 'Press any key if you whish to continue.'
+!        read *
     else
         call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on unix?
     end if
@@ -80,6 +81,7 @@ subroutine read_settings_file(filename, opt, par, pth)
 
     character(len=516) :: line
     character(len=32) :: val, label
+    character(len=10) :: date_string
     integer :: split, ios, line_n = 0, unit
     logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
 
@@ -131,25 +133,29 @@ subroutine read_settings_file(filename, opt, par, pth)
                 print *, "Date format must be set before reading any date!"
                 stop
             end if
-            call parse_date(val, opt%start_date, opt%eu_date)
+            date_string = trim(val)
+            opt%start_date = parse_date(date_string, opt%eu_date)
         case ('enddate')
             if (.not. eu_flag_set) then
                 print *, "Date format must be set before reading any date!"
                 stop
             end if
-            call parse_date(val, opt%end_date, opt%eu_date)
+            date_string = trim(val)
+            opt%end_date = parse_date(date_string, opt%eu_date)
         case ('startirrseason')
             if (.not. eu_flag_set) then
                 print *, "Date format must be set before reading any date!"
                 stop
             end if
-            call parse_date(val, opt%irr_s_start, opt%eu_date)
+            date_string = trim(val)
+            opt%irr_s_start = parse_date(date_string, opt%eu_date)
         case ('endirrseason')
             if (.not. eu_flag_set) then
                 print *, "Date format must be set before reading any date!"
                 stop
             end if
-            call parse_date(val, opt%irr_s_end, opt%eu_date)
+            date_string = trim(val)
+            opt%irr_s_end = parse_date(date_string, opt%eu_date)
 
         ! ########## Parameters ##########
         case ('maxiterations')
@@ -192,6 +198,8 @@ subroutine read_settings_file(filename, opt, par, pth)
             read(val, *, iostat=ios) pth%soil_db
         case ('landdb')
             read(val, *, iostat=ios) pth%land_db
+        case ('cellinfo')
+            read(val, *, iostat=ios) pth%cell_info
         case ('maxhumidity')
             read(val, *, iostat=ios) pth%hum_max
         case ('minhumidity')

@@ -40,19 +40,18 @@ end function get_runoff
 
 ! consults cn_table to get the CN value for the cell/day combination, 
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
-pure function get_cn(s_id, c_id, lai, slope, h_, cn_pheno) result(cn_adj)
+ pure function get_cn(s_id, c_id, lai, slope, h_, cn_pheno) result(cn_adj)
     integer, intent(in) :: s_id, c_id
     real(rk), intent(in) :: lai, slope, h_, cn_pheno
     integer :: group, class, condition
     real(rk) :: cn, cn_adj, dummy_please_remove_avoids_LAI_unused
 
     dummy_please_remove_avoids_LAI_unused = lai
-
     ! gets the CN value from the table
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
     condition = 3 ! todo: condition is read in input as hydr_cond in v2 (geodata). Ask if the value is actually changed in big simulations or is constant (i.e. silenced).
-    cn = (cn_table(group, class, condition))
+    cn = real(cn_table(group, class, condition))
 
     ! adjusts the tabulated value depending on local conditions
     cn_adj = adjust_by_slope(cn, slope)

@@ -124,20 +124,17 @@ subroutine import_cell_info(cell)
     integer :: unit, iostat, i, cell_id, soil_id, district_id, landuse_id
     integer :: max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude
-    character(len=64) :: path, file_name
-    character(len=128) :: full_path
     character(len=256) :: line
-    ! First pass: find max cell_id and count cells
-    path = 'Input/'
-    file_name = 'cell_info.txt'
-    full_path = trim(path)//trim(file_name)
-    open(newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
+
+    open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
+        print *, "Couldn't open file: ", paths%cell_info, " in root folder. Terminating..."
         stop
     end if
     max_cell_id = 0
     n_cells = 0
+
+    ! First pass: find max cell_id and count cells
     read(unit, '(A)', iostat=iostat) line ! skip header
     do
         read(unit, *, iostat=iostat) cell_id, soil_id, district_id, slope, latitude, altitude

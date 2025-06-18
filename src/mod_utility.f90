@@ -15,7 +15,8 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 real(rk), parameter :: no_value = -9999.0 ! useful in merge() statements when arguments "must be the same type and kind"
 real(rk), parameter :: pi = 3.1415926535897932384626433832795
 
-character :: delimiter, os
+character(len=7) :: os
+character(len=2) :: delimiter
 
 !#ifdef _WIN32
 !    character :: delimiter = '\\'
@@ -272,6 +273,11 @@ pure function replace_str(str, find_text, repl_text) result(out_str)
     character(len=:), allocatable :: out_str
     integer :: i, nt, nr
     character(len=len(str)+100) :: temp_str  ! buffer with extra space
+
+    if (find_text == repl_text) then 
+        out_str = str
+        return
+    end if
 
     temp_str = str
     nt = len_trim(find_text)

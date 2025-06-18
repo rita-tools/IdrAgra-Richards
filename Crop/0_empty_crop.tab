@@ -29,7 +29,7 @@ ky3		= 0 	# water stress coefficient for the mid stage
 ky4		= 0 	# water stress coefficient for the end stage
 pRAW		= 0 	# parameter to compute RAW
 aInterception	= 0 	# parameter to calculate interception
-cl_CN		= 0 	# CN class
+cl_CN		= 8 	# CN class
 Irrigation	= 0     # irrigation (1 = Yes, 0 = No)
 
 # Add here extra option(s)

@@ -129,12 +129,14 @@ end subroutine import_databases
 subroutine import_crop_db(crop_file_names, db)
     character(len=32), allocatable, intent(inout) :: crop_file_names(:)
     type(crop_properties_database), allocatable, intent(out) :: db(:)
-    character(len=256), parameter :: folder = 'Input/Crop/'
+    character(len=256) :: folder
     character(len=64) :: filename
     character(len=512) :: filepath
     integer :: i, id, ios, errorFlag, max_id, p
     logical :: found
     character(len=32), allocatable :: temp(:)
+
+    folder = paths%crop_fold
 
     ! --- Ensure 0_empty_crop.tab is present ---
     found = .false.
@@ -404,7 +406,6 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
             end if
         end if
     end do
-
     close(unit)
 
     ! resize parameters array
@@ -446,7 +447,8 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
         end if
     end do
 
-    ! DON'T adjust cf: negative value says to idragra to calculate it according to the formula
+    ! cover fraction also follows a special approach (unlike lai, height etc which use GDD)
+    ! In this case,
 
 end subroutine read_crop_par
 
@@ -547,7 +549,9 @@ end subroutine import_irr_db
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
     character(len=32), allocatable, intent(out) :: crop_file_names(:)
-    character(len=256), parameter :: path = 'Input/Landuse/Landuse.txt'
+    character(len=256) :: path
+    character(len=32) :: file_name
+    character(len=288) :: full_path
     integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
     character(len=256) :: line, clean_line
     character(len=32) :: tokens(20)
@@ -555,10 +559,14 @@ subroutine import_landuse_db(db, crop_file_names)
     character(len=256), allocatable :: temp_crop_files(:)
     integer :: found
 
+    path = paths%land_fold
+    file_name = paths%land_db
+    full_path = trim(path)//trim(file_name)
+
     ! First pass: find max id and count unique crop file names
-    open(newunit=unit, file=path, status='old', action='read', iostat=ios)
+    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, "Could not open landuse file: ", trim(path)
+        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
         stop
     end if
     read(unit, '(A)', iostat=ios) line ! skip header
@@ -590,7 +598,7 @@ subroutine import_landuse_db(db, crop_file_names)
             end if
         end do
     end do
-    close(unit)
+
     allocate(crop_file_names(nfiles))
     do i = 1, nfiles
         crop_file_names(i) = trim(temp_crop_files(i))
@@ -598,9 +606,9 @@ subroutine import_landuse_db(db, crop_file_names)
     deallocate(temp_crop_files)
 
     allocate(db(0:max_id))
-
+    rewind(unit)
     ! Second pass: fill db and store crop indices
-    open(newunit=unit, file=path, status='old', action='read', iostat=ios)
+
     read(unit, '(A)', iostat=ios) line ! skip header
     do
         read(unit, '(A)', iostat=ios) line
@@ -621,8 +629,9 @@ subroutine import_landuse_db(db, crop_file_names)
         end do
         if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
         allocate(db(id)%crop_ids(n_crops))
+
         n_crops = 0
-        do j = 4, nfields
+        do j = 4, nfields ! from crop_1 to crop_n
             if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') then
                 n_crops = n_crops + 1
                 ! Find index in crop_file_names
@@ -637,15 +646,18 @@ subroutine import_landuse_db(db, crop_file_names)
                             else
                                 db(id)%crop_ids(n_crops) = -1 ! or handle error
                             end if
-                        else
-                            db(id)%crop_ids(n_crops) = -1 ! or handle error
+                        else ! '_' not found in filename
+                            print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
+                            print *, "Also check crop references in the landuse database - they should match the crop filename."
+                            print *, "Program will terminate..."
+                            stop
                         end if
                         exit
                     end if
                 end do
             end if
         end do
-        db(id)%is_wild  = is_wild
+        db(id)%is_wild = is_wild
         db(id)%is_urban = is_urb
     end do
     close(unit)

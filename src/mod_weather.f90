@@ -1,6 +1,7 @@
 module mod_weather
 use mod_utility, only: rk, pi
 use mod_spacetime, only: date, update_doy
+use mod_settings, only: paths
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0
@@ -23,23 +24,13 @@ subroutine read_weather_ts(sim_length, tot_cells, weather_ts)
     integer, intent(in) :: sim_length, tot_cells
     type(weather_time_series), intent(out) :: weather_ts
 
-    character(len=128) :: weather_folder = 'Input/Weather/'
-
-    character(len=32) :: temp_max_file = 'temp_max.txt'
-    character(len=32) :: temp_min_file = 'temp_min.txt'
-    character(len=32) :: hum_max_file = 'hum_max.txt'
-    character(len=32) :: hum_min_file = 'hum_min.txt'
-    character(len=32) :: rad_file = 'rad.txt'
-    character(len=32) :: wind_file = 'wind.txt'
-    character(len=32) :: rain_file = 'rain.txt'
-
-    weather_ts%temp_max = import_time_series(sim_length, tot_cells, weather_folder, temp_max_file)
-    weather_ts%temp_min = import_time_series(sim_length, tot_cells, weather_folder, temp_min_file)
-    weather_ts%hum_max = import_time_series(sim_length, tot_cells, weather_folder, hum_max_file)
-    weather_ts%hum_min = import_time_series(sim_length, tot_cells, weather_folder, hum_min_file)
-    weather_ts%rad = import_time_series(sim_length, tot_cells, weather_folder, rad_file)
-    weather_ts%wind = import_time_series(sim_length, tot_cells, weather_folder, wind_file)
-    weather_ts%h_rain = import_time_series(sim_length, tot_cells, weather_folder, rain_file)
+    weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max)
+    weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min)
+    weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_max)
+    weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_min)
+    weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rad)
+    weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%wind)
+    weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rain)
 end subroutine read_weather_ts
 
 ! todo: this is generic in structure; consider moving to mod_utility. Could be used to import some crop_ts if flagged as to be read from file.
