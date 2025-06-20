@@ -51,7 +51,7 @@ end function get_runoff
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
     condition = 3 ! todo: condition is read in input as hydr_cond in v2 (geodata). Ask if the value is actually changed in big simulations or is constant (i.e. silenced).
-    cn = real(cn_table(group, class, condition))
+    cn = real(cn_table(group, class, condition), kind = rk)
 
     ! adjusts the tabulated value depending on local conditions
     cn_adj = adjust_by_slope(cn, slope)

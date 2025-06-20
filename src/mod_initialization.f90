@@ -38,7 +38,7 @@ type soil_status
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
-! used in simulation mode 4
+! used in simulation mode 4 (todo: implement)
 type irrigation_schedule
     character(len=10), allocatable :: dates(:)
     real(rk), allocatable :: h_irr(:)
@@ -59,31 +59,43 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(crop_time_series), intent(out) :: crop_ts
     type(soil_status), allocatable, intent(out) :: soil(:)
     type(cell_info), allocatable, intent(out) :: cell(:)
+    character(len=32) :: options_file
 
+    options_file = 'idragra_parameters.txt'
+
+    ! Create global variables "delimiter" ("\\" or "/") and "os" (e.g. "Windows"). 
     call get_os_information()
 
     ! reads simulation options as well as user-defined parameters
-    call read_user_options("idragra_parameters.txt")
+    print *, 'Reading ', trim(options_file), '...'
+    call read_user_options(options_file)
     options%sim_length = get_sim_length(options%start_date, options%end_date)
-    print *, 'User options succesfully imported! Simulation length is', itoa(options%sim_length), 'days.'
+    print *, trim(options_file), ' succesfully imported! Simulation length is', itoa(options%sim_length), 'days.'
 
     ! creates the global variables soil_db, crop_db and irr_db
+    print *, ''
     print *, 'Reading databases...'
     call import_databases()
     print *, 'Finished reading databases!'
 
     ! imports information about each cell (soil_id, coordinates, landuse, etc.)
+    print *, ''
+    print *, 'Importing cell information...'
     call import_cell_info(cell)
     options%tot_cells = size(cell)
     print *, 'Found information about', itoa(options%tot_cells), 'simulation cells.'
 
     ! reads weather data from input files and calculates weather_ts%et0
+    print *, ''
+    print *, 'Importing weather time series...'
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
     call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
                  & cell(:)%latitude, cell(:)%altitude, params%canopy_res, weather_ts)
     print *, 'Succesfully imported Weather time series.'
 
     ! builds crop time series (LAI, kcb...) for each cell
+    print *, ''
+    print *, 'Creating crop time series...'
     call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
                          & , options%tot_cells, options%sim_length, params%kc_min, crop_ts)
     print *, 'Succesfully created crop time series (i.e., cropcoeff succesfully run).'
@@ -93,11 +105,14 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call write_cn_table() ! todo: eventually read from file, to allow user edits
 
     ! sets starting conditions for each cell
+    print *, ''
+    print *, 'Setting initial moisture conditions...'
     call set_default(soil, cell)
 
     ! opens output files and saves their unit numbers in the global variable io_units
     call open_output_files()
 
+    print *, ''
     print *, "Simulation initialization complete."
 end subroutine initialize_sim ! --> goes back to main.f90
 
@@ -169,6 +184,7 @@ subroutine import_cell_info(cell)
     close(unit)
 end subroutine import_cell_info
 
+!todo: can this be moved to mod_output?
 subroutine open_output_files()
     open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
     write(io_units%out_bal, &

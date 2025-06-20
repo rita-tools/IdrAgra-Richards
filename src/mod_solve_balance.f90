@@ -179,10 +179,12 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 !            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') & ! todo: add flag and subroutine in mod_output
 !            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
 
-            if (i == params%n_iterations) print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell" &
-                                           & , itoa(cell), "did not reach stable state after", itoa(i), "iterations. &
-                                           & Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm. &
-                                           & Acceptable difference:", ftoa(params%h_converg), "mm."
+            if (i == params%n_iterations) then
+                print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
+                print *, "                   did not reach stable state after", itoa(i), "iterations."
+                print *, "                   Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
+                print *, "                   Acceptable difference:", ftoa(params%h_converg), "mm."
+            end if
             h_old = h_new
             ! --> new iteration! (unless i > params%n_iterations)
         else
@@ -200,9 +202,9 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             h_pond = h_pond + (h_new - h_sat) ! excess water is stored as ponding water
             h_new = h_sat  ! limits h_ to saturation
         else
-            print *, date, " - Error: layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ",        &
-            & ftoa(h_new - h_sat), "mm. This is NOT intended behaviour, since water flowing into deep layers should &
-            & be limited by saturation. Please investigate the problem within the code. Simulation will terminate"
+            print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", ftoa(h_new - h_sat), "mm."
+            print *, "This is NOT intended behaviour, since water flowing into deep layers should be limited by saturation. &
+                    & Please investigate the problem within the code. Simulation will terminate."
             stop
         end if
     end if

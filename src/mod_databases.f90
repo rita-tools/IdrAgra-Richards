@@ -5,7 +5,7 @@
 ! todo: implement!
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
-                     & replace_char, replace_str, remove_rep_char, split_string, lower_case
+                     & replace_char, replace_str, remove_rep_char, split_string, lower_case, split_into_tokens
 use mod_spacetime, only: date
 use mod_settings, only: paths
 implicit none
@@ -224,8 +224,8 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
     open (file=trim(parFilePath), newunit=unit, status='old', action="read", iostat=ios)
     if (ios /= 0) then
         errorFlag = 1
-        call print_message(errorFlag,"mod_io_file","read_crop_par","Error opening file",&
-                & parFilePath)
+        print *, "Error opening file", parFilePath, ". Verify that the file exists and is readable."
+        print *, "Note that the file names in crop folder should match the ones in the landuse database."
     end if
 
     p = scan(parFilePath, '/',.true.)
@@ -258,7 +258,7 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 ncols=-1
             end if
 
-            if (ncols==-1) then ! todo: verify that all atoi, atol and atof are used according to the type of the variable
+            if (ncols==-1) then ! todo: can the write() approach be used instead (see mod_settings)?
                 select case (label)
                     case('sowingdate_min')
                         crop%sow_date_min = atoi(val)
@@ -331,22 +331,18 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                         crop%root_distrib = atof(val)
                     case('gdd kcb lai hc sr')
                         ! start reading 5xcols table
-                        !print *,'init table 5'
                         ncols = 5
                         i=1
                     case('gdd kcb lai hc sr cn')
                         ! start reading 6xcols table
-                        !print *,'init table 6'
                         ncols = 6
                         i=1
                     case('gdd kcb lai hc sr cn fc')
                         ! start reading 7xcols table
-                        !print *,'init table 7'
                         ncols = 7
                         i=1
                     case('gdd kcb lai hc sr cn fc r_stress')
                         ! start reading 8xcols table
-                        !print *,'init table 8'
                         ncols = 8
                         i=1
                     case('gdd kcb lai hc sr cn fc r_stress ky')
@@ -359,7 +355,7 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                     CASE('')
                         write (val, "(I2)") line
                     CASE DEFAULT
-                        CALL print_message(2,"mod_io_file","read_crop_par","Unrecognized variable:",label)
+                        print *, "WARNING: Unrecognized variable in crop file", parFilePath,": ",label
                 end select
             elseif (ncols == 5) then
                 !print *,'read row 5',trim(label)
@@ -554,7 +550,7 @@ subroutine import_landuse_db(db, crop_file_names)
     character(len=288) :: full_path
     integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
     character(len=256) :: line, clean_line
-    character(len=32) :: tokens(20)
+    character(len=32) :: tokens(20) ! assuming max 20 fields per line
     logical :: is_urb, is_wild
     character(len=256), allocatable :: temp_crop_files(:)
     integer :: found
@@ -578,7 +574,7 @@ subroutine import_landuse_db(db, crop_file_names)
         if (ios /= 0) exit
         call replace_char(line, char(9), ' ')
         clean_line = remove_rep_char(line, ' ')
-        call split_space(clean_line, tokens, nfields)
+        call split_into_tokens(clean_line, tokens, nfields)
         id = atoi(tokens(1))
         if (id > max_id) max_id = id
         ! Collect unique crop file names (fields 4 and up)
@@ -615,7 +611,7 @@ subroutine import_landuse_db(db, crop_file_names)
         if (ios /= 0) exit
         call replace_char(line, char(9), ' ')
         clean_line = remove_rep_char(line, ' ')
-        call split_space(clean_line, tokens, nfields)
+        call split_into_tokens(clean_line, tokens, nfields)
         id = atoi(tokens(1))
         if (id < 0 .or. id > max_id) cycle
 
@@ -663,125 +659,4 @@ subroutine import_landuse_db(db, crop_file_names)
     close(unit)
 end subroutine import_landuse_db
 
-! Helper: splits a space-separated line into tokens
-subroutine split_space(line, tokens, nfields)
-    character(len=*), intent(in) :: line
-    character(len=*), dimension(:), intent(out) :: tokens
-    integer, intent(out) :: nfields
-    integer :: p1, p2, ntok, llen
-    llen = len_trim(line)
-    ntok = 0
-    p1 = 1
-    do
-        ! Skip leading spaces
-        do while (p1 <= llen .and. line(p1:p1) == ' ')
-            p1 = p1 + 1
-        end do
-        if (p1 > llen) exit
-        ! Find next space
-        p2 = index(line(p1:), ' ')
-        if (p2 == 0) then
-            ntok = ntok + 1
-            tokens(ntok) = adjustl(line(p1:llen))
-            exit
-        else
-            ntok = ntok + 1
-            tokens(ntok) = adjustl(line(p1:p1+p2-2))
-            p1 = p1 + p2 - 1
-        end if
-        if (ntok >= size(tokens)) exit
-    end do
-    nfields = ntok
-end subroutine split_space
-
-
-
-subroutine print_message(error_flag,module_name,fun_Name,label,description)
-    ! Print messages in standard output.
-    ! error_flag: error number for which message must be printed 0=debug, 1=warning, 2=error
-    ! module_name: the name of module that generated the message
-    ! fun_name: the name of function/subroutine that generated the message
-    ! label: shirt name of the message
-    ! description: long description of the message
-
-    implicit none
-
-    integer  :: error_flag
-    character(LEN=*) :: module_name
-    character(LEN=*) :: fun_Name
-    character(LEN=*) :: label
-    character(LEN=*) :: description
-    character(LEN=16) :: msg_type = "Debug"
-
-    select case (error_flag)
-        case  (0) ! blocking error
-            msg_type = "Error"
-        case  (1) ! warning
-            msg_type = "Warning"
-    end select
-
-    print *
-    print *, trim(msg_type), " in ",trim(module_name)," - ",trim(fun_Name)
-    print *, trim(label)
-    print *, trim(description)
-
-end subroutine
-
-
 end module mod_databases
-
-!OLD version of import_crop_db, used during v3 testing.
-!subroutine import_crop_db(db)  ! todo: remove after new version is tested
-!    type(crop_properties_database), allocatable :: db(:)
-!    integer :: unit, iostat, i, id, max_id, cn_class
-!    character(len=64) :: path = 'Input/Crop/'
-!    character(len=64) :: file_name = 'crop_parameters.txt'
-!    character(len=128) :: full_path
-!    real(rk) :: p_raw, root_distrib, lai_max, a
-!    character(len=128) :: dummy
-!
-!    ! Determine the maximum crop id to allocate the array
-!    full_path = trim(path)//trim(file_name)
-!    open(newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-!    if (iostat /= 0) then
-!        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-!        stop
-!    end if
-!    max_id = 0
-!    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
-!    do
-!        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
-!        if (iostat /= 0) exit
-!        if (id > max_id) max_id = id
-!    end do
-!    allocate(db(0:max_id)) ! Array is zero-indexed to allow for bare soil (id=0)
-!    ! Initialize all entries to default values
-!    do i = 1, max_id
-!        db(i)%p_raw = no_value
-!        db(i)%root_distrib = no_value
-!        db(i)%lai_max = no_value
-!        db(i)%cn_class = no_value
-!        db(i)%a_intercept = no_value
-!    end do
-!    ! Second pass: Read the crop data and store it in the correct position
-!    rewind(unit)
-!    read(unit, '(A)', iostat=iostat) dummy  ! Skip header
-!    do
-!        read(unit, *, iostat=iostat) dummy, id, cn_class, p_raw, root_distrib, lai_max, a
-!        if (iostat /= 0) exit
-!        if (id >= 1 .and. id <= max_id) then
-!            db(id)%p_raw = p_raw
-!            db(id)%root_distrib = root_distrib
-!            db(id)%lai_max = lai_max
-!            db(id)%cn_class = cn_class
-!            db(id)%a_intercept = a
-!        else
-!            print *, "Warning: Invalid crop id ", id, " found in file. Skipping..."
-!        end if
-!    end do
-!    close(unit)
-!    print *, "Crop database successfully imported!"
-!   print *, itoa(max_id), 'crops were found, excluding default condition (bare soil).'
-!    db(0)%cn_class = 1; db(0)%p_raw = 0.5; db(0)%root_distrib = 0.0; db(0)%lai_max = 0.0; db(0)%a_intercept = 0.0 ! default values for bare soil
-!    crop_db = db
-!end subroutine import_crop_db

@@ -12,11 +12,11 @@ private
 public :: execute_sim_loop
 contains
 
-subroutine execute_sim_loop(weather, crop, soil, cell)
-    type(weather_time_series), intent(in) :: weather ! possibly rename to weather_ts for clarity
-    type(crop_time_series), intent(in) :: crop       ! possibly rename to crop_ts for clarity
-    type(soil_status), intent(inout) :: soil(:)
-    type(cell_info), intent(in) :: cell(:)
+subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
+    type(weather_time_series), intent(in) :: w_ts ! weather time series, containing all weather data for the simulation period
+    type(crop_time_series), intent(in) :: c_ts    ! crop time series, containing all phenological data for the simulation period
+    type(soil_status), intent(inout) :: soil(:)   ! current soil status
+    type(cell_info), intent(in) :: cell(:)        ! cell information (basic info + ids to look up databases)
 
     integer :: d, c, doy, year
     real(rk) :: h_forecast
@@ -28,23 +28,24 @@ subroutine execute_sim_loop(weather, crop, soil, cell)
     year = options%start_date%year
 
     day_by_day: do d = 1, options%sim_length
-        if (doy == 1) print *, "Simulating year", itoa(year)
+        if (doy == 1) print *, "Simulating year", itoa(year), "..."
 
         date = get_date_string(year, doy, options%eu_date)
 
         cell_by_cell : do c = 1, options%tot_cells
-            h_forecast = sum(weather%h_rain(d:min(d + params%fc_days, size(weather%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
+            h_forecast = sum(w_ts%h_rain(d:min(d + params%fc_days, size(w_ts%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
                                                                                                      ! min() avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
-            &    weather%h_rain(d,c), weather%hum_min(d,c), weather%wind(d,c), h_forecast, weather%et0(d,c),         &!<-- weather
-            &    crop%id(d,c), crop%root_z(d,c), crop%kcb(d,c), crop%lai(d,c), crop%height(d,c), crop%cn_pheno(d,c), &!<-- crop
+            &    w_ts%h_rain(d,c), w_ts%hum_min(d,c), w_ts%wind(d,c), h_forecast, w_ts%et0(d,c),                     &!<-- weather
+            &    c_ts%id(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop
             &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr, soil(c)%h_e_24, soil(c)%h_inf_24,         &!<-- soil
             &    h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c                                            )!<-- other
         end do cell_by_cell
-        call write_daily_outputs(d, date, soil(:), cell, weather, h_irr_day)
+        call write_daily_outputs(d, date, soil(:), cell, w_ts, h_irr_day)
         call update_doy(doy, year)
     end do day_by_day
 
+    print *, ''
     print *, "Simulation loop reached the end of the simulation period! Finalizing..."
 end subroutine execute_sim_loop
 

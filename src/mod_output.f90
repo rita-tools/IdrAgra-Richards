@@ -12,13 +12,15 @@ contains
 subroutine print_outputs(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
     integer :: i, j
-    print *, "Writing output files..."
-    do i = 1, size(soil_stat)
-        print *, "cell:", itoa(i)
-        print *, "final pond height:", ftoa(soil_stat(i)%h_pond)
+    print *, "Printing final condition..."
+    !do i = 1, size(soil_stat)
+    do i = 2, 2
+        print *, ''
+        print *, "Cell", itoa(i)
+        print *, "Pond height:", ftoa(soil_stat(i)%h_pond)
         do j = 1, size(soil_stat(i)%lyr)
-            print *, "final moisture in layer", trim(itoa(j)), ":", ftoa(soil_stat(i)%lyr(j)%h_)
-        end do  
+            print *, "Moisture in layer", trim(itoa(j)), ":", ftoa(soil_stat(i)%lyr(j)%h_)
+        end do
     end do
 end subroutine print_outputs
 

@@ -4,10 +4,10 @@ implicit none
 private
 public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os,     &
-        & get_os_information, delimiter
+        & get_os_information, delimiter, split_into_tokens
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
-! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options?)
+! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
 integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
@@ -17,12 +17,6 @@ real(rk), parameter :: pi = 3.1415926535897932384626433832795
 
 character(len=7) :: os
 character(len=2) :: delimiter
-
-!#ifdef _WIN32
-!    character :: delimiter = '\\'
-!#else
-!    character :: delimiter = '/'
-!#endif
 
 contains
 
@@ -345,5 +339,36 @@ subroutine split_string(in_string, separator, first_part, second_part)
         second_part = ''
     end if
 END SUBROUTINE split_string
+
+! Splits a space-separated line into individual tokens
+subroutine split_into_tokens(line, tokens, nfields)
+    character(len=*), intent(in) :: line
+    character(len=*), dimension(:), intent(out) :: tokens
+    integer, intent(out) :: nfields
+    integer :: p1, p2, ntok, llen
+    llen = len_trim(line)
+    ntok = 0
+    p1 = 1
+    do
+        ! Skip leading spaces
+        do while (p1 <= llen .and. line(p1:p1) == ' ')
+            p1 = p1 + 1
+        end do
+        if (p1 > llen) exit
+        ! Find next space
+        p2 = index(line(p1:), ' ')
+        if (p2 == 0) then
+            ntok = ntok + 1
+            tokens(ntok) = adjustl(line(p1:llen))
+            exit
+        else
+            ntok = ntok + 1
+            tokens(ntok) = adjustl(line(p1:p1+p2-2))
+            p1 = p1 + p2 - 1
+        end if
+        if (ntok >= size(tokens)) exit
+    end do
+    nfields = ntok
+end subroutine split_into_tokens
 
 end module mod_utility
