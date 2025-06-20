@@ -145,7 +145,7 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
         print *, date, " - Warning: root depth (", adjustl(trim(ftoa(root_z))), "mm) exceeds total soil depth (", &
                  & adjustl(trim(ftoa(depth))), "mm) in cell", trim(itoa(cell)), "."
         print *, "             Root depth will be temporarily considered equal to soil depth."
-        print *, "             Further instances of this warning will be ignored."
+        print *, "             Further instances of this warning will not be printed."
         warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
     do i = 1, size(lyr)

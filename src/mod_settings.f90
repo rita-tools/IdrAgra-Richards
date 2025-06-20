@@ -63,7 +63,7 @@ subroutine read_user_options(filename)
 
     inquire(file = trim(paths%out_fold), exist = already_run)
     if (already_run) then
-        print *, 'The directory ', trim(paths%out_fold), ' already exists and will be overwritten.'
+        print *, 'Warning: the specified output directory already exists and will be overwritten.'
 !        print *, 'Press any key if you whish to continue.'
 !        read *
     else

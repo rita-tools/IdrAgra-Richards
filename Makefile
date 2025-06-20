@@ -4,6 +4,8 @@ SRCDIR = src
 OBJDIR = obj
 RELDIR = release
 
+GIT_VERSION := $(shell git describe --abbrev=4 --dirty --always --tags)
+
 # Fortran compiler and flags
 FC = gfortran
 FFLAGS = -g -O0 -Wall #-fcheck=all #(useful for debugging)
@@ -16,7 +18,7 @@ FILES = mod_utility mod_spacetime mod_settings mod_databases mod_weather mod_cro
 # Builds the app
 # Force removing main.o in order to update program metadata. main is compiled using -cpp to allow compile date/time printing.
 $(APPNAME): $(patsubst %, $(OBJDIR)/%.o, $(FILES))
-	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) -cpp $(SRCDIR)/main.f90
+	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) -cpp -DVERSION=\"$(GIT_VERSION)\" $(SRCDIR)/main.f90
 	$(FC) -g -o $(RELDIR)/$(APPNAME).exe $^ $(OBJDIR)/main.o $(FFLAGS)
 
 # The following sets a function that creates makefile rules

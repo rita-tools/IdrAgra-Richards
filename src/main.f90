@@ -13,8 +13,6 @@ implicit none
     type(cell_info), allocatable :: cell_i(:)
     integer :: start, end, rate
     real(rk) :: time
-    character(len=11), parameter :: build_date = "__DATE__"
-    character(len=8),  parameter :: build_time = "__TIME__"
 
     call system_clock(start, count_rate=rate)
 
@@ -24,7 +22,7 @@ implicit none
     print *, "==================================================================="
     print *, ''
 
-    print *, "Compiled on ", trim(__DATE__), " at ", trim(__TIME__)
+    print *, "You are running version ", trim(__VERSION__), ", compiled on ", trim(__DATE__), " at ", trim(__TIME__) ! obtained through -cpp preprocessing
     print *, ''
     print *, "This is a work in progress, and may not work as expected."
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
@@ -61,8 +59,9 @@ implicit none
     call system_clock(end, count_rate=rate)
     time = real(end - start, kind = rk)/real(rate, kind = rk)
 
-    print *, ''
-    print *, "Program execution completed! It took", ftoa(time), "seconds."
-    if (time < 1) print *, "Woah! That was super fast."
+    if (time <= 100)             print *, "Program execution completed! It took", ftoa(time),      "seconds."
+    if (time>100 .and. time<5000)print *, "Program execution completed! It took", ftoa(time/60),   "minutes."
+    if (time > 5000)             print *, "Program execution completed! It took", ftoa(time/3600), "hours."
+    if (time < 0)                print *, "There's something wrong with the system clock! The simulation is fine, though."
 
 end program main
