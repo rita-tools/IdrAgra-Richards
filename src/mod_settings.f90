@@ -15,7 +15,7 @@ type parameters
     integer :: fc_days      ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should it include current day?
     integer :: rand_sow_days! number of days of window for sowing date randomization
 end type
-type(parameters) :: params           !GLOBAL VARIABLE!
+type(parameters) :: params          !GLOBAL VARIABLE!
 
 type file_paths
     character(len=128) :: out_fold
@@ -44,9 +44,9 @@ type(file_paths) :: paths           !GLOBAL VARIABLE!
 
 type simulation_options
     integer :: sim_mode     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: eu_date      ! if .true., dates are written in output in dd/mm/yyyy format (instead of mm/dd/yyyy)
+    logical :: eu_date      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy)
     type(date) :: start_date, end_date   ! simulation start and end dates
-    type(date) :: irr_s_start, irr_s_end ! irrigation season start and end dates
+    type(date) :: irr_s_start, irr_s_end ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
 
     integer :: sim_length
     integer :: tot_cells
@@ -57,17 +57,18 @@ contains
 
 subroutine read_user_options(filename)
     character(len=*), intent(in) :: filename
-    logical :: already_run
+    logical :: overwriting
 
     call read_settings_file(filename, options, params, paths)
 
-    inquire(file = trim(paths%out_fold), exist = already_run)
-    if (already_run) then
+    inquire(file = trim(paths%out_fold), exist = overwriting)
+    if (overwriting) then
         print *, 'Warning: the specified output directory already exists and will be overwritten.'
-!        print *, 'Press any key if you whish to continue.'
+!        print *, 'Press any key if you whish to continue.' todo: restore in release version
 !        read *
     else
-        call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on unix?
+        print *, 'Creating output directory: ', trim(paths%out_fold)
+        call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on every os?
     end if
 
 end subroutine read_user_options
@@ -86,7 +87,7 @@ subroutine read_settings_file(filename, opt, par, pth)
     logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
 
     ! Set defaults
-     opt%eu_date = .false.
+    opt%eu_date = .false.
 
     open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then

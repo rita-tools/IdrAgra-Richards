@@ -136,8 +136,8 @@ end subroutine set_default
 
 subroutine import_cell_info(cell)
     type(cell_info), allocatable, intent(out) :: cell(:)
-    integer :: unit, iostat, i, cell_id, soil_id, district_id, landuse_id
-    integer :: max_cell_id, n_cells
+    integer :: cell_id, soil_id, district_id, landuse_id, irr_method
+    integer :: unit, iostat, i, max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude
     character(len=256) :: line
 
@@ -152,7 +152,7 @@ subroutine import_cell_info(cell)
     ! First pass: find max cell_id and count cells
     read(unit, '(A)', iostat=iostat) line ! skip header
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, district_id, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, district_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
         if (cell_id > max_cell_id) max_cell_id = cell_id
         n_cells = n_cells + 1
@@ -163,7 +163,7 @@ subroutine import_cell_info(cell)
         cell(i)%soil_id = 0
         cell(i)%landuse_id = 0
         cell(i)%district_id = 0
-        cell(i)%irr_method = 1
+        cell(i)%irr_method = 0
         cell(i)%slope = 0.0
         cell(i)%latitude = 0.0
         cell(i)%altitude = 0.0
@@ -179,7 +179,7 @@ subroutine import_cell_info(cell)
         cell(cell_id)%slope = slope
         cell(cell_id)%latitude = latitude
         cell(cell_id)%altitude = altitude
-        cell(cell_id)%irr_method = 1 !todo: move/change, needs to depend on both crop and cell
+        cell(cell_id)%irr_method = irr_method
     end do
     close(unit)
 end subroutine import_cell_info

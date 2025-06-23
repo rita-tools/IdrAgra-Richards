@@ -7,7 +7,7 @@ module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, split_string, lower_case, split_into_tokens
 use mod_spacetime, only: date
-use mod_settings, only: paths
+use mod_settings, only: paths, options
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_par, crop_properties_database, import_databases
@@ -35,6 +35,8 @@ type irrigation_methods_database
     real(rk) :: trigger                  ! fraction of RAW that needs to be depleted for irrigation to begin
     real(rk) :: eff                      ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
                                            ! e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
+    real(rk) :: h_fixed                  ! amount of water to apply with each event when simulating fixed volume irrigation
+
 end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff
 
@@ -120,8 +122,10 @@ subroutine import_databases()
     print *, "Imported parameters for", itoa(size(crop_db)), "crops"
 
     ! Import irrigation database
-    call import_irr_db(irr_db)
-    print *, "Imported parameters for", itoa(size(irr_db)), "irrigation methods"
+    if (options%sim_mode /= 0) then
+        call import_irr_db(irr_db)
+        print *, "Imported parameters for", itoa(size(irr_db)), "irrigation methods"
+    end if
 
 end subroutine import_databases
 
@@ -138,7 +142,7 @@ subroutine import_crop_db(crop_file_names, db)
 
     folder = paths%crop_fold
 
-    ! --- Ensure 0_empty_crop.tab is present ---
+    ! Ensure 0_empty_crop.tab is part of crop_file_names
     found = .false.
     do i = 1, size(crop_file_names)
         if (trim(crop_file_names(i)) == '0_empty_crop.tab') then
@@ -531,16 +535,158 @@ subroutine import_soil_db(db)
     deallocate(id_list, n_layers)
 end subroutine import_soil_db
 
-subroutine import_irr_db(db) ! todo: actually read from file. Order entries so that id 1 is in position 1 of the array, and so on.
+subroutine import_irr_db(db)
     type(irrigation_methods_database), allocatable, intent(out) :: db(:)
-    allocate(db(1))
-    db(1)%id = 1
-    db(1)%above_canopy = .false.
-    db(1)%fw = 1
-    db(1)%irr_hours=[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.333, 0.334, 0.333, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.]
-    db(1)%trigger = 0.5
-    db(1)%eff = 0.6
+    character(len=256) :: full_path, line, filename, method_path
+    character(len=256), allocatable :: filelist(:)
+    integer :: unit, ios, n_methods, i, idx, max_id, p
+    logical :: in_list
+
+    full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
+    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Error opening irrigation methods master file: ", trim(full_path)
+        stop
+    end if
+
+    ! Reads the names of irrigation method files and stores them in filelist()
+    in_list = .false.
+    n_methods = 0
+    allocate(filelist(99)) ! assume max 99 methods
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        if (index(lower_case(line), 'list') > 0) then
+            in_list = .true.
+            cycle
+        end if
+        if (in_list) then
+            if (index(lower_case(line), 'endlist') > 0) exit
+            line = trim(line)
+            if (line /= '') then
+                n_methods = n_methods + 1
+                filelist(n_methods) = line
+            end if
+        end if
+    end do
+    close(unit)
+    if (n_methods == 0) then
+        print *, "No irrigation method files found in master file."
+        stop
+    end if
+
+    ! 2. Find max id for allocation
+    max_id = -1
+    do i = 1, n_methods
+        filename = trim(filelist(i))
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) idx
+            if (ios == 0 .and. idx > max_id) max_id = idx
+        end if
+    end do
+    if (max_id < 1) then
+        print *, "No valid irrigation method IDs found."
+        stop
+    end if
+
+    allocate(db(1:max_id))
+
+    ! Reads each irrigation method file
+    do i = 1, n_methods
+        filename = trim(filelist(i))
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) idx
+            if (ios == 0 .and. idx >= 1 .and. idx <= max_id) then
+                method_path = trim(paths%irr_fold) // filename
+                call read_irr_method_file(method_path, db(idx))
+                db(idx)%id = idx
+            else
+                print *, "Invalid irrigation method file name: ", filename
+            end if
+        else
+            print *, "Irrigation method file name does not start with a number: ", filename
+        end if
+    end do
+
+    deallocate(filelist)
 end subroutine import_irr_db
+
+subroutine read_irr_method_file(filename, irr)
+    character(len=*), intent(in) :: filename
+    type(irrigation_methods_database), intent(inout) :: irr
+
+    character(len=256) :: line, label, val
+    integer :: unit, ios, is_hour, hour, line_n, split
+    irr%irr_hours = 0.0
+    irr%above_canopy = .false.
+    irr%fw = 1.0
+    irr%trigger = 0.5
+    irr%eff = 0.6
+    irr%h_fixed = 0.0
+
+    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Error opening irrigation method file: ", trim(filename)
+        return
+    end if
+
+    do while (ios == 0)
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        line_n = line_n + 1
+        line = trim(line)
+
+        ! Skips line if it is empty or starts with a comment
+        if (line == '' .or. line(1:1) == '#') cycle
+
+        ! Discards trailing comments
+        split = scan(line, '#')
+        if (split /= 0) line = line(1:split-1) ! comment = line(split+1:)
+        line = trim(line)
+        if (line == '') cycle
+
+        ! Identifies variable's label and value
+        split = scan(line, '=')
+        if (split /= 0) then
+            label = adjustl(line(1:split-1))
+            val = adjustl(line(split+1:))
+        else
+            cycle
+        end if
+
+        ! If label can be read as an integer (i.e. iostat=0),
+        ! , it's assumed to represent an hour in irrigation run time
+        read (label, *, iostat=is_hour) hour
+        if (is_hour == 0 .and. hour >= 1 .and. hour <= 24) then ! todo: make sure that iostat =/ 0 doesn't cause issues
+            read (val, *, iostat=is_hour) irr%irr_hours(hour)
+            cycle
+        end if
+
+        select case (lower_case(trim(label)))
+            case('id')
+                read(val, *, iostat=ios) irr%id
+            case('fw')
+                read(val, *, iostat=ios) irr%fw
+            case('k_stress')
+                read(val, *, iostat=ios) irr%trigger
+            case('eff')
+                read(val, *, iostat=ios) irr%eff
+            case('qadaq')
+                irr%h_fixed = atof(val)
+            case('interceptionflag')
+                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                    irr%above_canopy = .true.
+                else
+                    irr%above_canopy = .false.
+                end if
+            case default
+                print *, "WARNING: Unrecognized variable in irrigation method file", trim(filename), ": ", trim(label)
+        end select
+    end do
+    close(unit)
+end subroutine read_irr_method_file
 
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)

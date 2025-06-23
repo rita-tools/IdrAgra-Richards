@@ -22,7 +22,7 @@ implicit none
     print *, "==================================================================="
     print *, ''
 
-    print *, "You are running version ", trim(__VERSION__), ", compiled on ", trim(__DATE__), " at ", trim(__TIME__) ! obtained through -cpp preprocessing
+    print *, "You are running version ", trim(VERSION), ", compiled on ", trim(__DATE__)!, " at ", trim(__TIME__) ! obtained through -cpp preprocessing
     print *, ''
     print *, "This is a work in progress, and may not work as expected."
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
@@ -56,12 +56,13 @@ implicit none
     call print_outputs(soil_st)
 
     ! Prints execution time
+    print *, ''
     call system_clock(end, count_rate=rate)
     time = real(end - start, kind = rk)/real(rate, kind = rk)
 
-    if (time <= 100)             print *, "Program execution completed! It took", ftoa(time),      "seconds."
-    if (time>100 .and. time<5000)print *, "Program execution completed! It took", ftoa(time/60),   "minutes."
-    if (time > 5000)             print *, "Program execution completed! It took", ftoa(time/3600), "hours."
-    if (time < 0)                print *, "There's something wrong with the system clock! The simulation is fine, though."
+    if (time <= 100)             print *, "Program execution complete! It took", ftoa(time),      "seconds."
+    if (time>100 .and. time<5000)print *, "Program execution complete! It took", ftoa(time/60),   "minutes."
+    if (time > 5000)             print *, "Program execution complete! It took", ftoa(time/3600), "hours."
+    if (time < 0) print *, "There's something wrong with the system clock! The simulation is fine, though."
 
 end program main

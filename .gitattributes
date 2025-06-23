@@ -1,0 +1,2 @@
+# Ensure consistent line endings across platforms (Assuming all windows users will use LF)
+*.f90 text eol=lf

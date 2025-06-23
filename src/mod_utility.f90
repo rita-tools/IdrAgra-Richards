@@ -29,7 +29,7 @@ subroutine get_os_information()
     end if
 end subroutine get_os_information
 
-! integer (I) to string (A) conversion
+! integer (I) to string (A) conversion - also adds spaces for pretty printing
 pure function itoa(value) result(string)
     integer, intent(in) :: value
     character(len=:), allocatable :: string
@@ -38,7 +38,7 @@ pure function itoa(value) result(string)
     string = ' ' // adjustl(trim(dummy)) // ' '
 end function itoa
 
-! real (F) to string (A) conversion
+! real (F) to string (A) conversion - also adds spaces for pretty printing
 pure function ftoa(value) result(string)
     real(rk), intent(in) :: value
     character(len=:), allocatable :: string
