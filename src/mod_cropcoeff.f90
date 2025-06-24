@@ -259,6 +259,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             if ((s-1)>0) hc(s-1) = minval(parHc)
             if ((e+1)<nOfDays) hc(e+1) = minval(parHc)
 
+            ! todo: make it so that kcb can't go below kc_min (0,15-0,20; used in covered fraction calculation)
             ! print *, '*** Assign Kcb ***'
             kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb)
             if (crop_par(c)%kcb_needs_adj) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
@@ -409,7 +410,7 @@ subroutine calculateDoY(startDate, nOfDays, nOfDay)
     do i=1, nOfDays
         nOfDay(i) = nOfFirstDay
         nOfFirstDay = nOfFirstDay+1
-        if (((is_leap(year) .eqv. .true.) .and. (nOfFirstDay>366)) .or. ((is_leap(year) .eqv. .false.) .and. (nOfFirstDay>365))) then
+        if ((is_leap(year) .and. nOfFirstDay>366) .or. (.not. is_leap(year) .and. (nOfFirstDay>365))) then
             ! end of year, reset counter
             nOfFirstDay = 1
             year = year+1

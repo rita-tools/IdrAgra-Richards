@@ -58,7 +58,7 @@ subroutine solve_cell_balance(h_rain, hum_min, wind, h_forecast, h_et0, &!<--wea
     if (irr_db(irr_method)%above_canopy) then
         h_irr_above = h_irr; h_irr_ground = 0.0
     else
-        h_irr_ground = h_irr; h_irr_above = 0.0
+        h_irr_above = 0.0; h_irr_ground = h_irr
     end if
     h_intercept = calc_interception(h_rain + h_irr_above, lai, c_id)
     h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)

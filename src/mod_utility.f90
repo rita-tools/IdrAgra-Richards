@@ -4,7 +4,7 @@ implicit none
 private
 public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os,     &
-        & get_os_information, delimiter, split_into_tokens
+        & get_os_information, delimiter, split_into_tokens, parse_input_line
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -371,4 +371,49 @@ subroutine split_into_tokens(line, tokens, nfields)
     nfields = ntok
 end subroutine split_into_tokens
 
+! Extracts label, value and comment from a line structured as "lab = val # comment"
+! Correctly deals with spaces and tabs, as well as lines that are blank, comment-only or without comment.
+pure subroutine parse_input_line(line, lab, val, comment)
+    character(len=*), intent(in) :: line
+    character(len=32), intent(out) :: lab
+    character(len=256), intent(out) :: val, comment
+
+    character(len=512) :: string
+    integer :: split
+    lab = ''; val = ''; comment = ''
+    string = line
+    string = trim(string)
+
+    ! Replaces all tabs with normal spaces
+    call replace_char(string, achar(9),' ')
+
+    ! Skips line if it's empty
+    if (string == '') return
+
+    ! Separates trailing comments (if any)
+    split = scan(string, '#')
+    if (split /= 0) then
+        comment = string(split+1:)
+        string = string(1:split-1) ! todo: or 1:split?
+    end if
+    string = trim(string)
+    if (string == '') return
+
+    ! Splits the remaining part into label and val
+    split = scan(string, '=')
+    if (split /= 0) then
+        lab = string(1:split-1)
+        val = adjustl(string(split+1:))
+    else
+        lab = lower_case(adjustl(string)) ! Assume it's the GDD, kcb, ..., table header! Needs to be read as label
+        comment = adjustl(trim(comment))
+        return
+    end if
+
+    ! clean up strings
+    comment = adjustl(trim(comment))
+    lab = lower_case(adjustl(trim(lab)))
+    val = adjustl(trim(val))
+
+end subroutine parse_input_line
 end module mod_utility

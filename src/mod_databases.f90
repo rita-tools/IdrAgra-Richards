@@ -5,7 +5,8 @@
 ! todo: implement!
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
-                     & replace_char, replace_str, remove_rep_char, split_string, lower_case, split_into_tokens
+                     & replace_char, replace_str, remove_rep_char, split_string, lower_case, split_into_tokens, &
+                     & parse_input_line
 use mod_spacetime, only: date
 use mod_settings, only: paths, options
 implicit none
@@ -136,7 +137,7 @@ subroutine import_crop_db(crop_file_names, db)
     character(len=256) :: folder
     character(len=64) :: filename
     character(len=512) :: filepath
-    integer :: i, id, ios, errorFlag, max_id, p
+    integer :: i, id, ios, max_id, split
     logical :: found
     character(len=32), allocatable :: temp(:)
 
@@ -164,9 +165,9 @@ subroutine import_crop_db(crop_file_names, db)
     max_id = -1
     do i = 1, size(crop_file_names)
         filename = trim(crop_file_names(i))
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) id
+        split = scan(filename, '_')
+        if (split > 1) then
+            read(filename(:split-1), *, iostat=ios) id
             if (ios == 0 .and. id > max_id) max_id = id
         end if
     end do
@@ -181,22 +182,21 @@ subroutine import_crop_db(crop_file_names, db)
     ! Read each crop file and fill db(id)
     do i = 1, size(crop_file_names)
         filename = trim(crop_file_names(i))
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) id
-            if (ios == 0 .and. id >= 0 .and. id <= max_id) then
+        split = scan(filename, '_')
+        if (split > 1) then
+            read(filename(:split-1), *, iostat=ios) id
+            if (ios /= 0) then
+                print *, 'Error reading crop parameter file: ', trim(filepath)
+            else if (id >= 0 .and. id <= max_id) then
                 filepath = trim(folder)//filename
-                call read_crop_par(filepath, db(id), errorFlag)
-                if (errorFlag /= 0) then
-                    print *, 'Error reading crop parameter file: ', trim(filepath)
-                end if
+                call read_crop_par(filepath, db(id))
                 db(id)%id = id
                 db(id)%file_name = filename
                 ! Optionally, extract crop name from filename (without id and extension)
-                if (len_trim(filename) > p+4) then
-                    db(id)%name = filename(p+1:len_trim(filename)-4)
+                if (len_trim(filename) > split+4) then
+                    db(id)%name = filename(split+1:len_trim(filename)-4)
                 else
-                    db(id)%name = filename(p+1:)
+                    db(id)%name = filename(split+1:)
                 end if
             end if
         else
@@ -207,27 +207,23 @@ end subroutine import_crop_db
 
 ! read_crop parameters file (from cropcoeffv4)
 ! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
-subroutine read_crop_par(parFilePath, crop, errorFlag)
+subroutine read_crop_par(parFilePath, crop)
 
     ! INOUT: aCrop -> An element of type <crop>. Info read are put here
-    ! OUT: ErrorFlag -> 0 if no error occurs
     CHARACTER(len=*), intent(in) :: parFilePath
     type(crop_properties_database), intent(inout) :: crop
-    integer, intent(out) :: errorFlag
 
     integer :: i, unit, ios, ie ! To iter and check for errors
-    character(len=512) :: line_content
-    character(len=256) :: rubbish, buffer, val, label
-    integer :: ncols, line, p, dummy_size
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
+    integer :: ncols, line_n = 0, p, dummy_size
 
     ncols = -1
-    line = 0
-    errorFlag = 0
     dummy_size = 100
 
     open (file=trim(parFilePath), newunit=unit, status='old', action="read", iostat=ios)
     if (ios /= 0) then
-        errorFlag = 1
         print *, "Error opening file", parFilePath, ". Verify that the file exists and is readable."
         print *, "Note that the file names in crop folder should match the ones in the landuse database."
     end if
@@ -246,18 +242,15 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
     crop%r_stress = no_value
 
     do while (ios == 0)
-        read (unit, '(A)', iostat=ios) line_content
+        read (unit, '(A)', iostat=ios) line
         if (ios == 0) then
-            line = line + 1
-            call replace_char(line_content, achar(9),' ')
-            line_content = remove_rep_char(line_content,' ')
-            CALL split_string(line_content, '#', buffer, rubbish)
-            CALL split_string(buffer, '=', label, val)
-            label = lower_case(label)
-            label = trim(label) ! clear whitespaces
-            val = trim(val) ! clear whitespaces
+            line_n = line_n + 1
+
+            call parse_input_line(line, label, val, comment)
+            if (label == '') cycle
+
             ! check end of table
-            if  (label =='endtable') then
+            if  (label == 'endtable') then
                 ! stop reading table
                 ncols=-1
             end if
@@ -357,7 +350,7 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                         i=i-1 ! update row counter
                         ncols = -1
                     CASE('')
-                        write (val, "(I2)") line
+                        write (val, "(I2)") line_n
                     CASE DEFAULT
                         print *, "WARNING: Unrecognized variable in crop file", parFilePath,": ",label
                 end select
@@ -367,7 +360,7 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 read(val,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
-                crop%r_stress(i) = 0.0D0
+                crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 6) then
@@ -375,14 +368,14 @@ subroutine read_crop_par(parFilePath, crop, errorFlag)
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
-                crop%r_stress(i) = 0.0D0
+                crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 7) then
                 !print *,'read row 7'
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
-                crop%r_stress(i) = 0.0D0
+                crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 8) then
@@ -617,8 +610,11 @@ subroutine read_irr_method_file(filename, irr)
     character(len=*), intent(in) :: filename
     type(irrigation_methods_database), intent(inout) :: irr
 
-    character(len=256) :: line, label, val
-    integer :: unit, ios, is_hour, hour, line_n, split
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
+    integer :: unit, ios, is_hour, hour, line_n
+
     irr%irr_hours = 0.0
     irr%above_canopy = .false.
     irr%fw = 1.0
@@ -632,29 +628,13 @@ subroutine read_irr_method_file(filename, irr)
         return
     end if
 
-    do while (ios == 0)
+    do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         line_n = line_n + 1
-        line = trim(line)
 
-        ! Skips line if it is empty or starts with a comment
-        if (line == '' .or. line(1:1) == '#') cycle
-
-        ! Discards trailing comments
-        split = scan(line, '#')
-        if (split /= 0) line = line(1:split-1) ! comment = line(split+1:)
-        line = trim(line)
-        if (line == '') cycle
-
-        ! Identifies variable's label and value
-        split = scan(line, '=')
-        if (split /= 0) then
-            label = adjustl(line(1:split-1))
-            val = adjustl(line(split+1:))
-        else
-            cycle
-        end if
+        call parse_input_line(line, label, val, comment)
+        if (label == '') cycle
 
         ! If label can be read as an integer (i.e. iostat=0),
         ! , it's assumed to represent an hour in irrigation run time
@@ -664,7 +644,7 @@ subroutine read_irr_method_file(filename, irr)
             cycle
         end if
 
-        select case (lower_case(trim(label)))
+        select case (label)
             case('id')
                 read(val, *, iostat=ios) irr%id
             case('fw')

@@ -169,7 +169,7 @@ end function get_weight
 ! calculates stress by
 !   - 1. calculating RAW (p varies according to total et)
 !   - 2. comparing it with the current water content of each layer
-! Note that RAW adustment affects all layers equally, while depletion is layer-specific.
+! Note that p_raw adustment affects all layers equally, while depletion is layer-specific.
 !TODO: should we allow other layers to compensate for layer-specific stress?
 pure function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
     real(rk), intent(in) :: h_, k_expl, p

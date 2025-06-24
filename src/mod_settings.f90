@@ -1,5 +1,5 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case
+use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -80,10 +80,11 @@ subroutine read_settings_file(filename, opt, par, pth)
     type(parameters), intent(out) :: par
     type(file_paths), intent(out) :: pth
 
-    character(len=516) :: line
-    character(len=32) :: val, label
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
     character(len=10) :: date_string
-    integer :: split, ios, line_n = 0, unit
+    integer :: ios, line_n = 0, unit
     logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
 
     ! Set defaults
@@ -99,127 +100,113 @@ subroutine read_settings_file(filename, opt, par, pth)
         read(unit, '(A)', iostat=ios) line ! Each line is structured as "label = value # comment"
         if (ios /= 0) exit
         line_n = line_n + 1
-        line = trim(line)
-        if (line == '' .or. line(1:1) == '#') cycle
 
-        ! Discards comments
-        split = scan(line, '#')
-        if (split /= 0) line = line(1:split-1) ! comment = line(split+1:)
-        line = trim(line)
-        if (line == '') cycle
+        call parse_input_line(line, label, val, comment)
+        if (label == '') cycle
 
-        ! Identifies variable's label and value
-        split = scan(line, '=')
-        if (split /= 0) then
-            label = adjustl(line(1:split-1))
-            val = adjustl(line(split+1:))
-        else
-            cycle
-        end if
+        select case (label)
 
-        select case (lower_case(trim(label)))
+            ! ########## Settings ##########
+            case ('eu_date')
+                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                    opt%eu_date = .true.
+                else
+                    opt%eu_date = .false.
+                end if
+                eu_flag_set = .true.
+            case ('mode')
+                read(val, *, iostat=ios) opt%sim_mode
+            case ('startdate')
+                if (.not. eu_flag_set) then
+                    print *, "Date format must be set before reading any date!"
+                    stop
+                end if
+                date_string = trim(val)
+                opt%start_date = parse_date(date_string, opt%eu_date)
+            case ('enddate')
+                if (.not. eu_flag_set) then
+                    print *, "Date format must be set before reading any date!"
+                    stop
+                end if
+                date_string = trim(val)
+                opt%end_date = parse_date(date_string, opt%eu_date)
+            case ('startirrseason')
+                if (.not. eu_flag_set) then
+                    print *, "Date format must be set before reading any date!"
+                    stop
+                end if
+                date_string = trim(val)
+                opt%irr_s_start = parse_date(date_string, opt%eu_date)
+            case ('endirrseason')
+                if (.not. eu_flag_set) then
+                    print *, "Date format must be set before reading any date!"
+                    stop
+                end if
+                date_string = trim(val)
+                opt%irr_s_end = parse_date(date_string, opt%eu_date)
 
-        ! ########## Settings ##########
-        case ('eu_date')
-            if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
-                opt%eu_date = .true.
-            else
-                opt%eu_date = .false.
-            end if
-            eu_flag_set = .true.
-        case ('mode')
-            read(val, *, iostat=ios) opt%sim_mode
-        case ('startdate')
-            if (.not. eu_flag_set) then
-                print *, "Date format must be set before reading any date!"
-                stop
-            end if
-            date_string = trim(val)
-            opt%start_date = parse_date(date_string, opt%eu_date)
-        case ('enddate')
-            if (.not. eu_flag_set) then
-                print *, "Date format must be set before reading any date!"
-                stop
-            end if
-            date_string = trim(val)
-            opt%end_date = parse_date(date_string, opt%eu_date)
-        case ('startirrseason')
-            if (.not. eu_flag_set) then
-                print *, "Date format must be set before reading any date!"
-                stop
-            end if
-            date_string = trim(val)
-            opt%irr_s_start = parse_date(date_string, opt%eu_date)
-        case ('endirrseason')
-            if (.not. eu_flag_set) then
-                print *, "Date format must be set before reading any date!"
-                stop
-            end if
-            date_string = trim(val)
-            opt%irr_s_end = parse_date(date_string, opt%eu_date)
+            ! ########## Parameters ##########
+            case ('maxiterations')
+                read(val, *, iostat=ios) par%n_iterations
+            case ('iterationsconverg')
+                read(val, *, iostat=ios) par%h_converg
+            case ('forecastdays')
+                read(val, *, iostat=ios) par%fc_days
+            case ('brookspercolfit')
+                read(val, *, iostat=ios) par%brooks_fit
+            case ('kc_min')
+                read(val, *, iostat=ios) par%kc_min
+            case ('significantrain')
+                read(val, *, iostat=ios) par%signif_rain
+            case ('canopyresistance')
+                read(val, *, iostat=ios) par%canopy_res
+            case ('randsowdayswind')
+                read(val, *, iostat=ios) par%rand_sow_days
 
-        ! ########## Parameters ##########
-        case ('maxiterations')
-            read(val, *, iostat=ios) par%n_iterations
-        case ('iterationsconverg')
-            read(val, *, iostat=ios) par%h_converg
-        case ('forecastdays')
-            read(val, *, iostat=ios) par%fc_days
-        case ('brookspercolfit')
-            read(val, *, iostat=ios) par%brooks_fit
-        case ('kc_min')
-            read(val, *, iostat=ios) par%kc_min
-        case ('significantrain')
-            read(val, *, iostat=ios) par%signif_rain
-        case ('canopyresistance')
-            read(val, *, iostat=ios) par%canopy_res
-        case ('randsowdayswind')
-            read(val, *, iostat=ios) par%rand_sow_days
-
-        ! ########## Paths ##########
-        case ('outputpath')
-            read(val, *, iostat=ios) pth%out_fold
-            pth%out_fold = replace_str(pth%out_fold, "\\", delimiter)
-        case ('soilpath')
-            read(val, *, iostat=ios) pth%soil_fold
-            pth%soil_fold = replace_str(pth%soil_fold, "\\", delimiter)
-        case ('croppath','cropspath')
-            read(val, *, iostat=ios) pth%crop_fold
-            pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
-        case ('irrigationpath')
-            read(val, *, iostat=ios) pth%irr_fold
-            pth%irr_fold = replace_str(pth%irr_fold, "\\", delimiter)
-        case ('landusepath')
-            read(val, *, iostat=ios) pth%land_fold
-            pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)
-        case ('weatherpath')
-            read(val, *, iostat=ios) pth%weath_fold
-            pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
-        case ('soildb')
-            read(val, *, iostat=ios) pth%soil_db
-        case ('landdb')
-            read(val, *, iostat=ios) pth%land_db
-        case ('cellinfo')
-            read(val, *, iostat=ios) pth%cell_info
-        case ('maxhumidity')
-            read(val, *, iostat=ios) pth%hum_max
-        case ('minhumidity')
-            read(val, *, iostat=ios) pth%hum_min
-        case ('radiation')
-            read(val, *, iostat=ios) pth%rad
-        case ('rain')
-            read(val, *, iostat=ios) pth%rain
-        case ('maxtemperature')
-            read(val, *, iostat=ios) pth%temp_max
-        case ('mintemperature')
-            read(val, *, iostat=ios) pth%temp_min
-        case ('windspeed')
-            read(val, *, iostat=ios) pth%wind
-        case ('irrmethfilename')
-            read(val, *, iostat=ios) pth%irr_methods_list
-        case ('NoCrop')
-            read(val, *, iostat=ios) pth%no_crop
-        case default
+            ! ########## Paths ##########
+            case ('outputpath')
+                read(val, *, iostat=ios) pth%out_fold
+                pth%out_fold = replace_str(pth%out_fold, "\\", delimiter)
+            case ('soilpath')
+                read(val, *, iostat=ios) pth%soil_fold
+                pth%soil_fold = replace_str(pth%soil_fold, "\\", delimiter)
+            case ('croppath','cropspath')
+                read(val, *, iostat=ios) pth%crop_fold
+                pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
+            case ('irrigationpath')
+                read(val, *, iostat=ios) pth%irr_fold
+                pth%irr_fold = replace_str(pth%irr_fold, "\\", delimiter)
+            case ('landusepath')
+                read(val, *, iostat=ios) pth%land_fold
+                pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)
+            case ('weatherpath')
+                read(val, *, iostat=ios) pth%weath_fold
+                pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
+            case ('soildb')
+                read(val, *, iostat=ios) pth%soil_db
+            case ('landdb')
+                read(val, *, iostat=ios) pth%land_db
+            case ('cellinfo')
+                read(val, *, iostat=ios) pth%cell_info
+            case ('maxhumidity')
+                read(val, *, iostat=ios) pth%hum_max
+            case ('minhumidity')
+                read(val, *, iostat=ios) pth%hum_min
+            case ('radiation')
+                read(val, *, iostat=ios) pth%rad
+            case ('rain')
+                read(val, *, iostat=ios) pth%rain
+            case ('maxtemperature')
+                read(val, *, iostat=ios) pth%temp_max
+            case ('mintemperature')
+                read(val, *, iostat=ios) pth%temp_min
+            case ('windspeed')
+                read(val, *, iostat=ios) pth%wind
+            case ('irrmethfilename')
+                read(val, *, iostat=ios) pth%irr_methods_list
+            case ('NoCrop')
+                read(val, *, iostat=ios) pth%no_crop
+            case default
         end select
     end do
     close(unit)

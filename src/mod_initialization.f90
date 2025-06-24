@@ -149,7 +149,7 @@ subroutine import_cell_info(cell)
     max_cell_id = 0
     n_cells = 0
 
-    ! First pass: find max cell_id and count cells
+    ! First pass: finds max cell_id and counts cells
     read(unit, '(A)', iostat=iostat) line ! skip header
     do
         read(unit, *, iostat=iostat) cell_id, soil_id, district_id, irr_method, slope, latitude, altitude
@@ -158,7 +158,8 @@ subroutine import_cell_info(cell)
         n_cells = n_cells + 1
     end do
     allocate(cell(max_cell_id))
-    ! Optional: initialize all fields to default values
+
+    ! initializes all fields to default values
     do i = 1, max_cell_id
         cell(i)%soil_id = 0
         cell(i)%landuse_id = 0
@@ -168,10 +169,11 @@ subroutine import_cell_info(cell)
         cell(i)%latitude = 0.0
         cell(i)%altitude = 0.0
     end do
+
     rewind(unit)
-    read(unit, '(A)', iostat=iostat) line ! skip header
+    read(unit, '(A)', iostat=iostat) line ! skips header
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
         cell(cell_id)%soil_id = soil_id
         cell(cell_id)%district_id = district_id

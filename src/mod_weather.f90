@@ -114,7 +114,7 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     real(rk),parameter::albedo = 0.23  ! albedo [-] = 0.23 for grass reference crop!
     real(rk),parameter::sigma = 4.903E-9  ! Stefan-Boltzmann constant [MJ K-4 m-2 day-1]!
 
-    ! (a) Calculate atmospheric parameters
+    ! (a) Calculates atmospheric parameters
     T_ave=(T_max+T_min)/2.!
     press_atm=101.3*((293-0.0065*alt_ws)/293)**5.26 ! atmospheric pressure at alt_ws m a.s.l. [kPa] !
     gamma=0.665E-3*press_atm ! psycometric const [kPa °C-1]!
@@ -125,7 +125,7 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     delta = delta_T/(T_ave+237.3)**2 ! slope of saturation vapour pressure curve [kPa °C-1]!
     VP_act=(SVP_min*(HUM_max/100)+SVP_max*(HUM_min/100))/2. ! actual vapour pression [kPa]!
 
-    ! (b) Calculate net solar radiation
+    ! (b) Calculates net solar radiation
     alat=pi/180*lat_ws ! latitude in radians
     DR=1.+0.033*COS(2*pi*doy/365) ! inverse distance between Earth and Sun ! todo, %PS%: use 366 for leap years (after v2 testing)
     DL=0.409*SIN((2*pi*doy/365)-1.39) ! solar declination                  ! todo, %PS%: use 366 for leap years (after v2 testing)
@@ -139,13 +139,13 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     RNL=RNL_T2*(1.35*Rad_sol/RSO-0.35) ! net longwave radiation [MJ m-2 day-1]!
     RN=RNS-RNL ! net radiation [MJ m-2 day-1]
 
-    ! (c) Calculate reference evapotranspiration
+    ! (c) Calculates reference evapotranspiration
     W1=0.408*delta*RN ! G is small at daily scale 
     W2=gamma*900/(T_ave+273.)*Wind_vel*(SVP_ave-VP_act)
     W3=(delta+gamma*(1.+canopy_res*Wind_vel/208))
     et0=(W1+W2)/W3
 
-    ! corrects negative ET0_T values
+    ! corrects negative ET0 values
     if (et0 < 0.0) et0 = 0.0
 
 end function ET_reference
