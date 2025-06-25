@@ -14,7 +14,7 @@ public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
-    integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id (todo: implement)
+    integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id
     integer :: district_id              ! not yet implemented. todo.
     integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
     real(rk) :: slope                   ! [m/m]

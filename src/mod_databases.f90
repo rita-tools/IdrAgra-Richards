@@ -11,12 +11,13 @@ use mod_spacetime, only: date
 use mod_settings, only: paths, options
 implicit none
 private
-public :: soil_db, crop_db, irr_db, land_db, read_crop_par, crop_properties_database, import_databases
+public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
 
 ! todo: make sure that all database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
 type soil_properties_database
+    integer :: id
     integer :: num_layers                 ! number of layers in the profile.
     integer :: cn_group                   ! used in CN table. A=1, B=2, C=3, D=4.
     real(rk), allocatable :: thickness(:) ! thickness of the layer (mm). Size is equal to the number of layers.
@@ -42,6 +43,7 @@ end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff
 
 type landuse_properties_database
+    integer :: id
     integer, allocatable :: crop_ids(:) ! crops grown in a year in this landuse. mod_cropcoeff uses this information to build crop_ts%id.
     logical :: is_wild                  ! todo: implement?
     logical :: is_urban                 ! todo: implement?
@@ -109,26 +111,236 @@ contains
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
 subroutine import_databases()
     character(len=32), allocatable :: crop_file_names(:)
+    integer :: db_entries
 
     ! Import soil database
-    call import_soil_db(soil_db) ! todo: pass file name and path as arguments
-    print *, "Imported parameters for", itoa(size(soil_db)), "soil profiles"
+    call import_soil_db(soil_db)
+    db_entries = count(soil_db(:)%id > 0)
+    print *, "Imported parameters for", itoa(db_entries), "soil profiles"
 
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)
-    print *, "Imported parameters for", itoa(size(land_db)), "landuse classes"
+    db_entries = count(land_db(:)%id > 0)
+    print *, "Imported parameters for", itoa(db_entries), "landuse classes"
 
     ! Import crop database
     call import_crop_db(crop_file_names, crop_db)
-    print *, "Imported parameters for", itoa(size(crop_db)), "crops"
+    db_entries = count(crop_db(:)%id > 0)
+    print *, "Imported parameters for", itoa(db_entries), "crops"
 
-    ! Import irrigation database
+    ! Import irrigation database (if irrigation is needed)
     if (options%sim_mode /= 0) then
         call import_irr_db(irr_db)
-        print *, "Imported parameters for", itoa(size(irr_db)), "irrigation methods"
+        db_entries = count(irr_db(:)%id > 0)
+        print *, "Imported parameters for", itoa(db_entries), "irrigation methods"
     end if
 
 end subroutine import_databases
+
+subroutine import_soil_db(db)
+    type(soil_properties_database), allocatable, intent(out) :: db(:)
+    integer :: unit, iostat, i, num_soils = 0
+    integer, allocatable :: id_list(:), n_layers(:)
+    integer :: soil_id, layer, soil
+    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
+    character(len=256) :: path
+    character(len=32) :: file_name
+    character(len=288) :: full_path
+
+    path = paths%soil_fold
+    file_name = paths%soil_db
+    full_path = trim(path)//trim(file_name)
+
+    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
+    if (iostat /= 0) then
+        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
+        stop
+    end if
+
+    ! First pass: counts instances and allocates memory
+    read(unit, *)    ! Skip header
+    allocate(id_list(9999), n_layers(9999))
+    n_layers = 0
+    do
+        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
+        if (iostat /= 0) exit
+        soil = no_value
+        do i = 1, num_soils
+            if (id_list(i) == soil_id) then
+                soil = i
+                exit
+            end if
+        end do
+        if (soil == no_value) then  ! New soil_id found
+            num_soils = num_soils + 1
+            id_list(num_soils) = soil_id
+            n_layers(num_soils) = 1
+        else
+            n_layers(soil) = n_layers(soil) + 1
+        end if
+    end do
+
+    allocate(db(num_soils))
+    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
+    do i = 1, num_soils
+        db(i)%num_layers = n_layers(i)
+        allocate(db(i)%thickness(n_layers(i)))
+        allocate(db(i)%k_sat(n_layers(i)))
+        allocate(db(i)%t_sat(n_layers(i)))
+        allocate(db(i)%t_fc(n_layers(i)))
+        allocate(db(i)%t_wp(n_layers(i)))
+        allocate(db(i)%t_res(n_layers(i)))
+    end do
+
+    rewind(unit) ! Second pass: stores data
+    read(unit, *) ! Skip header
+    do
+        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
+        if (iostat /= 0) exit
+
+        db(soil_id)%id = soil_id
+        ! Find corresponding soil index (matching order in `id_list(:)`)
+        soil = no_value
+        do i = 1, num_soils
+            if (id_list(i) == soil_id) then
+                soil = i
+                exit
+            end if
+        end do
+        
+        if (soil /= no_value .and. layer <= db(soil)%num_layers) then
+            db(soil)%thickness(layer) = thickness
+            db(soil)%k_sat(layer)  = ksat
+            db(soil)%t_sat(layer) = t_sat
+            db(soil)%t_fc(layer)  = t_fc
+            db(soil)%t_wp(layer)  = t_wp
+            db(soil)%t_res(layer) = t_res
+        end if
+    end do
+    do i = 1, num_soils
+        db(i)%cn_group = 2 ! todo: add calculation, or read from file
+    end do
+    deallocate(id_list, n_layers)
+end subroutine import_soil_db
+
+subroutine import_landuse_db(db, crop_file_names)
+    type(landuse_properties_database), allocatable, intent(out) :: db(:)
+    character(len=32), allocatable, intent(out) :: crop_file_names(:)
+    character(len=256) :: path
+    character(len=32) :: file_name
+    character(len=288) :: full_path
+    integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
+    character(len=256) :: line, clean_line
+    character(len=32) :: tokens(20) ! assuming max 20 fields per line
+    logical :: is_urb, is_wild
+    character(len=256), allocatable :: temp_crop_files(:)
+    integer :: found
+
+    path = paths%land_fold
+    file_name = paths%land_db
+    full_path = trim(path)//trim(file_name)
+
+    ! First pass: find max id and count unique crop file names
+    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
+        stop
+    end if
+    read(unit, '(A)', iostat=ios) line ! skip header
+    max_id = 0
+    nfiles = 0
+    allocate(temp_crop_files(99))
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call replace_char(line, char(9), ' ')
+        clean_line = remove_rep_char(line, ' ')
+        call split_into_tokens(clean_line, tokens, nfields)
+        id = atoi(tokens(1))
+        if (id > max_id) max_id = id
+        ! Collect unique crop file names (fields 4 and up)
+        do j = 4, nfields
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*' ) then
+                found = 0
+                do i = 1, nfiles
+                    if (trim(temp_crop_files(i)) == trim(tokens(j))) then
+                        found = 1
+                        exit
+                    end if
+                end do
+                if (found == 0) then
+                    nfiles = nfiles + 1
+                    temp_crop_files(nfiles) = trim(tokens(j))
+                end if
+            end if
+        end do
+    end do
+
+    allocate(crop_file_names(nfiles))
+    do i = 1, nfiles
+        crop_file_names(i) = trim(temp_crop_files(i))
+    end do
+    deallocate(temp_crop_files)
+
+    allocate(db(0:max_id))
+    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
+    rewind(unit)
+    ! Second pass: fill db and store crop indices
+
+    read(unit, '(A)', iostat=ios) line ! skip header
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call replace_char(line, char(9), ' ')
+        clean_line = remove_rep_char(line, ' ')
+        call split_into_tokens(clean_line, tokens, nfields)
+        id = atoi(tokens(1))
+        if (id < 0 .or. id > max_id) cycle
+
+        is_urb  = atol(tokens(2))
+        is_wild = atol(tokens(3))
+
+        ! Count crops (fields 4 and up, non-empty and not '*')
+        n_crops = 0
+        do j = 4, nfields
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') n_crops = n_crops + 1
+        end do
+        if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
+        allocate(db(id)%crop_ids(n_crops))
+
+        n_crops = 0
+        do j = 4, nfields ! from crop_1 to crop_n
+            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') then
+                n_crops = n_crops + 1
+                ! Find index in crop_file_names
+                do i = 1, size(crop_file_names)
+                    if (trim(crop_file_names(i)) == trim(tokens(j))) then
+                        ! Extract the file number (numeric prefix before '_')
+                        p = scan(crop_file_names(i), '_')
+                        if (p > 1) then
+                            read(crop_file_names(i)(:p-1), *, iostat=ios) file_num
+                            if (ios == 0) then
+                                db(id)%crop_ids(n_crops) = file_num
+                            else
+                                db(id)%crop_ids(n_crops) = -1 ! or handle error
+                            end if
+                        else ! '_' not found in filename
+                            print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
+                            print *, "Also check crop references in the landuse database - they should match the crop filename."
+                            print *, "Program will terminate..."
+                            stop
+                        end if
+                        exit
+                    end if
+                end do
+            end if
+        end do
+        db(id)%is_wild = is_wild
+        db(id)%is_urban = is_urb
+        db(id)%id = id
+    end do
+    close(unit)
+end subroutine import_landuse_db
 
 ! acts as a link between import_databases and read_crop_par (which is mostly unaltered from cropcoeff v4)
 subroutine import_crop_db(crop_file_names, db)
@@ -189,7 +401,7 @@ subroutine import_crop_db(crop_file_names, db)
                 print *, 'Error reading crop parameter file: ', trim(filepath)
             else if (id >= 0 .and. id <= max_id) then
                 filepath = trim(folder)//filename
-                call read_crop_par(filepath, db(id))
+                call read_crop_file(filepath, db(id))
                 db(id)%id = id
                 db(id)%file_name = filename
                 ! Optionally, extract crop name from filename (without id and extension)
@@ -205,12 +417,153 @@ subroutine import_crop_db(crop_file_names, db)
     end do
 end subroutine import_crop_db
 
-! read_crop parameters file (from cropcoeffv4)
-! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
-subroutine read_crop_par(parFilePath, crop)
+subroutine import_irr_db(db)
+    type(irrigation_methods_database), allocatable, intent(out) :: db(:)
+    character(len=256) :: full_path, filename, method_path
+    character(len=256), allocatable :: filelist(:)
+    integer :: unit, ios, n_methods, i, idx, max_id, p
+    logical :: in_list
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
 
-    ! INOUT: aCrop -> An element of type <crop>. Info read are put here
-    CHARACTER(len=*), intent(in) :: parFilePath
+    full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
+    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Error opening irrigation methods master file: ", trim(full_path)
+        stop
+    end if
+
+    ! Reads the names of irrigation method files and stores them in filelist()
+    in_list = .false.
+    n_methods = 0
+    allocate(filelist(99)) ! assume max 99 methods
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call parse_input_line(line, label, val, comment)
+        if (label == '' .or. label == paths%irr_methods_list) cycle
+        if (index(lower_case(label), 'list') > 0) then
+            in_list = .true.
+            cycle
+        end if
+        if (in_list) then
+            if (index(lower_case(label), 'endlist') > 0) exit
+            n_methods = n_methods + 1
+            filelist(n_methods) = label
+        end if
+    end do
+    close(unit)
+    if (n_methods == 0) then
+        print *, "No irrigation method files found in master file."
+        stop
+    end if
+
+    ! 2. Find max id for allocation
+    max_id = -1
+    do i = 1, n_methods
+        filename = trim(filelist(i))
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) idx
+            if (ios == 0 .and. idx > max_id) max_id = idx
+        end if
+    end do
+    if (max_id < 1) then
+        print *, "No valid irrigation method IDs found."
+        stop
+    end if
+
+    allocate(db(max_id))
+    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
+    ! Reads each irrigation method file
+    do i = 1, n_methods
+        filename = trim(filelist(i))
+        if (filename == paths%irr_methods_list) cycle ! skips the list file
+        p = scan(filename, '_')
+        if (p > 1) then
+            read(filename(:p-1), *, iostat=ios) idx
+            if (ios == 0 .and. idx >= 1 .and. idx <= max_id) then
+                method_path = trim(paths%irr_fold) // filename
+                call read_irr_method_file(method_path, db(idx))
+                db(idx)%id = idx
+            else
+                print *, "Invalid irrigation method file name: ", filename
+            end if
+        else
+            print *, "Irrigation method file name does not start with a number: ", filename
+        end if
+    end do
+
+    deallocate(filelist)
+end subroutine import_irr_db
+
+subroutine read_irr_method_file(filename, irr)
+    character(len=*), intent(in) :: filename
+    type(irrigation_methods_database), intent(inout) :: irr
+
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
+    integer :: unit, ios, is_hour, hour, line_n
+
+    irr%irr_hours = 0.0
+    irr%above_canopy = .false.
+    irr%fw = 1.0
+    irr%trigger = 0.5
+    irr%eff = 0.6
+    irr%h_fixed = 0.0
+
+    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Error opening irrigation method file: ", trim(filename)
+        return
+    end if
+
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        line_n = line_n + 1
+
+        call parse_input_line(line, label, val, comment)
+        if (label == '') cycle
+
+        ! If label can be read as an integer (i.e. iostat=0),
+        ! , it's assumed to represent an hour in irrigation run time
+        read (label, *, iostat=is_hour) hour
+        if (is_hour == 0 .and. hour >= 1 .and. hour <= 24) then ! todo: make sure that iostat =/ 0 doesn't cause issues
+            read (val, *, iostat=is_hour) irr%irr_hours(hour)
+            cycle
+        end if
+
+        select case (label)
+            case('id')
+                read(val, *, iostat=ios) irr%id
+            case('fw')
+                read(val, *, iostat=ios) irr%fw
+            case('k_stress')
+                read(val, *, iostat=ios) irr%trigger
+            case('eff')
+                read(val, *, iostat=ios) irr%eff
+            case('qadaq')
+                irr%h_fixed = atof(val)
+            case('interceptionflag')
+                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                    irr%above_canopy = .true.
+                else
+                    irr%above_canopy = .false.
+                end if
+            case default
+                print *, "WARNING: Unrecognized variable in irrigation method file", trim(filename), ": ", trim(label)
+        end select
+    end do
+    close(unit)
+end subroutine read_irr_method_file
+
+! read_crop parameters file (from cropcoeffv4; former read_crop_par)
+! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
+subroutine read_crop_file(parFilePath, crop)
+    character(len=*), intent(in) :: parFilePath
     type(crop_properties_database), intent(inout) :: crop
 
     integer :: i, unit, ios, ie ! To iter and check for errors
@@ -443,349 +796,6 @@ subroutine read_crop_par(parFilePath, crop)
     ! cover fraction also follows a special approach (unlike lai, height etc which use GDD)
     ! In this case,
 
-end subroutine read_crop_par
-
-subroutine import_soil_db(db)
-    type(soil_properties_database), allocatable, intent(out) :: db(:)
-    integer :: unit, iostat, i, num_soils = 0
-    integer, allocatable :: id_list(:), n_layers(:)
-    integer :: soil_id, layer, soil
-    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
-    character(len=256) :: path
-    character(len=32) :: file_name
-    character(len=288) :: full_path
-
-    path = paths%soil_fold
-    file_name = paths%soil_db
-    full_path = trim(path)//trim(file_name)
-
-    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
-    end if
-
-    ! First pass: counts instances and allocates memory
-    read(unit, *)    ! Skip header
-    allocate(id_list(9999), n_layers(9999))
-    n_layers = 0
-    do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
-                exit
-            end if
-        end do
-        if (soil == no_value) then  ! New soil_id found
-            num_soils = num_soils + 1
-            id_list(num_soils) = soil_id
-            n_layers(num_soils) = 1
-        else
-            n_layers(soil) = n_layers(soil) + 1
-        end if
-    end do
-    allocate(db(num_soils))
-    do i = 1, num_soils
-        db(i)%num_layers = n_layers(i)
-        allocate(db(i)%thickness(n_layers(i)))
-        allocate(db(i)%k_sat(n_layers(i)))
-        allocate(db(i)%t_sat(n_layers(i)))
-        allocate(db(i)%t_fc(n_layers(i)))
-        allocate(db(i)%t_wp(n_layers(i)))
-        allocate(db(i)%t_res(n_layers(i)))
-    end do
-
-    rewind(unit) ! Second pass: stores data
-    read(unit, *) ! Skip header
-    do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-        
-        ! Find corresponding soil index (matching order in `id_list(:)`) 
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
-                exit
-            end if
-        end do
-        
-        if (soil /= no_value .and. layer <= db(soil)%num_layers) then
-            db(soil)%thickness(layer) = thickness
-            db(soil)%k_sat(layer)  = ksat
-            db(soil)%t_sat(layer) = t_sat
-            db(soil)%t_fc(layer)  = t_fc
-            db(soil)%t_wp(layer)  = t_wp
-            db(soil)%t_res(layer) = t_res
-        end if
-    end do
-    do i = 1, num_soils
-        db(i)%cn_group = 2 ! todo: add calculation, or read from file
-    end do
-    deallocate(id_list, n_layers)
-end subroutine import_soil_db
-
-subroutine import_irr_db(db)
-    type(irrigation_methods_database), allocatable, intent(out) :: db(:)
-    character(len=256) :: full_path, filename, method_path
-    character(len=256), allocatable :: filelist(:)
-    integer :: unit, ios, n_methods, i, idx, max_id, p
-    logical :: in_list
-    character(len=512) :: line
-    character(len=256) :: val, comment
-    character(len=32) :: label
-
-    full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
-    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, "Error opening irrigation methods master file: ", trim(full_path)
-        stop
-    end if
-
-    ! Reads the names of irrigation method files and stores them in filelist()
-    in_list = .false.
-    n_methods = 0
-    allocate(filelist(99)) ! assume max 99 methods
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        call parse_input_line(line, label, val, comment)
-        if (label == '' .or. label == paths%irr_methods_list) cycle
-        if (index(lower_case(label), 'list') > 0) then
-            in_list = .true.
-            cycle
-        end if
-        if (in_list) then
-            if (index(lower_case(label), 'endlist') > 0) exit
-            n_methods = n_methods + 1
-            filelist(n_methods) = label
-        end if
-    end do
-    close(unit)
-    if (n_methods == 0) then
-        print *, "No irrigation method files found in master file."
-        stop
-    end if
-
-    ! 2. Find max id for allocation
-    max_id = -1
-    do i = 1, n_methods
-        filename = trim(filelist(i))
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) idx
-            if (ios == 0 .and. idx > max_id) max_id = idx
-        end if
-    end do
-    if (max_id < 1) then
-        print *, "No valid irrigation method IDs found."
-        stop
-    end if
-
-    allocate(db(1:max_id))
-
-    ! Reads each irrigation method file
-    do i = 1, n_methods
-        filename = trim(filelist(i))
-        if (filename == paths%irr_methods_list) cycle ! skips the list file
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) idx
-            if (ios == 0 .and. idx >= 1 .and. idx <= max_id) then
-                method_path = trim(paths%irr_fold) // filename
-                call read_irr_method_file(method_path, db(idx))
-                db(idx)%id = idx
-            else
-                print *, "Invalid irrigation method file name: ", filename
-            end if
-        else
-            print *, "Irrigation method file name does not start with a number: ", filename
-        end if
-    end do
-
-    deallocate(filelist)
-end subroutine import_irr_db
-
-subroutine read_irr_method_file(filename, irr)
-    character(len=*), intent(in) :: filename
-    type(irrigation_methods_database), intent(inout) :: irr
-
-    character(len=512) :: line
-    character(len=256) :: val, comment
-    character(len=32) :: label
-    integer :: unit, ios, is_hour, hour, line_n
-
-    irr%irr_hours = 0.0
-    irr%above_canopy = .false.
-    irr%fw = 1.0
-    irr%trigger = 0.5
-    irr%eff = 0.6
-    irr%h_fixed = 0.0
-
-    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, "Error opening irrigation method file: ", trim(filename)
-        return
-    end if
-
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        line_n = line_n + 1
-
-        call parse_input_line(line, label, val, comment)
-        if (label == '') cycle
-
-        ! If label can be read as an integer (i.e. iostat=0),
-        ! , it's assumed to represent an hour in irrigation run time
-        read (label, *, iostat=is_hour) hour
-        if (is_hour == 0 .and. hour >= 1 .and. hour <= 24) then ! todo: make sure that iostat =/ 0 doesn't cause issues
-            read (val, *, iostat=is_hour) irr%irr_hours(hour)
-            cycle
-        end if
-
-        select case (label)
-            case('id')
-                read(val, *, iostat=ios) irr%id
-            case('fw')
-                read(val, *, iostat=ios) irr%fw
-            case('k_stress')
-                read(val, *, iostat=ios) irr%trigger
-            case('eff')
-                read(val, *, iostat=ios) irr%eff
-            case('qadaq')
-                irr%h_fixed = atof(val)
-            case('interceptionflag')
-                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
-                    irr%above_canopy = .true.
-                else
-                    irr%above_canopy = .false.
-                end if
-            case default
-                print *, "WARNING: Unrecognized variable in irrigation method file", trim(filename), ": ", trim(label)
-        end select
-    end do
-    close(unit)
-end subroutine read_irr_method_file
-
-subroutine import_landuse_db(db, crop_file_names)
-    type(landuse_properties_database), allocatable, intent(out) :: db(:)
-    character(len=32), allocatable, intent(out) :: crop_file_names(:)
-    character(len=256) :: path
-    character(len=32) :: file_name
-    character(len=288) :: full_path
-    integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
-    character(len=256) :: line, clean_line
-    character(len=32) :: tokens(20) ! assuming max 20 fields per line
-    logical :: is_urb, is_wild
-    character(len=256), allocatable :: temp_crop_files(:)
-    integer :: found
-
-    path = paths%land_fold
-    file_name = paths%land_db
-    full_path = trim(path)//trim(file_name)
-
-    ! First pass: find max id and count unique crop file names
-    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
-    end if
-    read(unit, '(A)', iostat=ios) line ! skip header
-    max_id = 0
-    nfiles = 0
-    allocate(temp_crop_files(99))
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        call replace_char(line, char(9), ' ')
-        clean_line = remove_rep_char(line, ' ')
-        call split_into_tokens(clean_line, tokens, nfields)
-        id = atoi(tokens(1))
-        if (id > max_id) max_id = id
-        ! Collect unique crop file names (fields 4 and up)
-        do j = 4, nfields
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*' ) then
-                found = 0
-                do i = 1, nfiles
-                    if (trim(temp_crop_files(i)) == trim(tokens(j))) then
-                        found = 1
-                        exit
-                    end if
-                end do
-                if (found == 0) then
-                    nfiles = nfiles + 1
-                    temp_crop_files(nfiles) = trim(tokens(j))
-                end if
-            end if
-        end do
-    end do
-
-    allocate(crop_file_names(nfiles))
-    do i = 1, nfiles
-        crop_file_names(i) = trim(temp_crop_files(i))
-    end do
-    deallocate(temp_crop_files)
-
-    allocate(db(0:max_id))
-    rewind(unit)
-    ! Second pass: fill db and store crop indices
-
-    read(unit, '(A)', iostat=ios) line ! skip header
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        call replace_char(line, char(9), ' ')
-        clean_line = remove_rep_char(line, ' ')
-        call split_into_tokens(clean_line, tokens, nfields)
-        id = atoi(tokens(1))
-        if (id < 0 .or. id > max_id) cycle
-
-        is_urb  = atol(tokens(2))
-        is_wild = atol(tokens(3))
-
-        ! Count crops (fields 4 and up, non-empty and not '*')
-        n_crops = 0
-        do j = 4, nfields
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') n_crops = n_crops + 1
-        end do
-        if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
-        allocate(db(id)%crop_ids(n_crops))
-
-        n_crops = 0
-        do j = 4, nfields ! from crop_1 to crop_n
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') then
-                n_crops = n_crops + 1
-                ! Find index in crop_file_names
-                do i = 1, size(crop_file_names)
-                    if (trim(crop_file_names(i)) == trim(tokens(j))) then
-                        ! Extract the file number (numeric prefix before '_')
-                        p = scan(crop_file_names(i), '_')
-                        if (p > 1) then
-                            read(crop_file_names(i)(:p-1), *, iostat=ios) file_num
-                            if (ios == 0) then
-                                db(id)%crop_ids(n_crops) = file_num
-                            else
-                                db(id)%crop_ids(n_crops) = -1 ! or handle error
-                            end if
-                        else ! '_' not found in filename
-                            print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
-                            print *, "Also check crop references in the landuse database - they should match the crop filename."
-                            print *, "Program will terminate..."
-                            stop
-                        end if
-                        exit
-                    end if
-                end do
-            end if
-        end do
-        db(id)%is_wild = is_wild
-        db(id)%is_urban = is_urb
-    end do
-    close(unit)
-end subroutine import_landuse_db
+end subroutine read_crop_file
 
 end module mod_databases

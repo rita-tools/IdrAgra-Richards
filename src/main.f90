@@ -17,9 +17,9 @@ implicit none
     call system_clock(start, count_rate=rate)
 
     print *, ''
-    print *, "==================================================================="
-    print *, "                    IdrAgra v3 alpha - Welcome!                    "
-    print *, "==================================================================="
+    print *, "======================================================================="
+    print *, "                      IdrAgra v3 alpha - Welcome!                      "
+    print *, "======================================================================="
     print *, ''
 
     print *, "You are running version ", trim(VERSION), ", compiled on ", trim(__DATE__)!, " at ", trim(__TIME__) ! obtained through -cpp preprocessing
@@ -28,28 +28,28 @@ implicit none
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
 
     print *, ''
-    print*, "==================================================================="
-    print*, "                    Initializing simulation...                     "
-    print*, "==================================================================="
+    print*, "======================================================================="
+    print*, "                      Initializing simulation...                       "
+    print*, "======================================================================="
     print *, ''
 
     ! Imports files and initialize variables
     call initialize_sim(weather_ts, crop_ts, soil_st, cell_i)
 
     print *, ''
-    print*, "==================================================================="
-    print*, "                    Beginning simulation loop...                   "
-    print*, "    (input files are no longer needed and may be edited freely)    "
-    print*, "==================================================================="
+    print*, "======================================================================="
+    print*, "                      Beginning simulation loop...                     "
+    print*, "      (input files are no longer needed and may be edited freely)      "
+    print*, "======================================================================="
     print *, ''
 
     ! Actually runs the simulation + prints output files, which are kept open throughout the simulation
     call execute_sim_loop(weather_ts, crop_ts, soil_st, cell_i)
 
     print *, ''
-    print*, "==================================================================="
-    print*, "                     Finalizing simulation...                      "
-    print*, "==================================================================="
+    print*, "======================================================================="
+    print*, "                       Finalizing simulation...                        "
+    print*, "======================================================================="
     print *, ''
 
     ! Prints final condition on screen
