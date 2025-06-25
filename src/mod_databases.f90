@@ -530,10 +530,13 @@ end subroutine import_soil_db
 
 subroutine import_irr_db(db)
     type(irrigation_methods_database), allocatable, intent(out) :: db(:)
-    character(len=256) :: full_path, line, filename, method_path
+    character(len=256) :: full_path, filename, method_path
     character(len=256), allocatable :: filelist(:)
     integer :: unit, ios, n_methods, i, idx, max_id, p
     logical :: in_list
+    character(len=512) :: line
+    character(len=256) :: val, comment
+    character(len=32) :: label
 
     full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
@@ -549,17 +552,16 @@ subroutine import_irr_db(db)
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
-        if (index(lower_case(line), 'list') > 0) then
+        call parse_input_line(line, label, val, comment)
+        if (label == '' .or. label == paths%irr_methods_list) cycle
+        if (index(lower_case(label), 'list') > 0) then
             in_list = .true.
             cycle
         end if
         if (in_list) then
-            if (index(lower_case(line), 'endlist') > 0) exit
-            line = trim(line)
-            if (line /= '') then
-                n_methods = n_methods + 1
-                filelist(n_methods) = line
-            end if
+            if (index(lower_case(label), 'endlist') > 0) exit
+            n_methods = n_methods + 1
+            filelist(n_methods) = label
         end if
     end do
     close(unit)
@@ -588,6 +590,7 @@ subroutine import_irr_db(db)
     ! Reads each irrigation method file
     do i = 1, n_methods
         filename = trim(filelist(i))
+        if (filename == paths%irr_methods_list) cycle ! skips the list file
         p = scan(filename, '_')
         if (p > 1) then
             read(filename(:p-1), *, iostat=ios) idx

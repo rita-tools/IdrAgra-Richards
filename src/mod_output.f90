@@ -12,15 +12,16 @@ contains
 subroutine print_outputs(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
     integer :: i, j
-    print *, "Printing final condition..."
-    !do i = 1, size(soil_stat)
-    do i = 2, 2
-        print *, ''
-        print *, "Cell", itoa(i)
-        print *, "Pond height:", ftoa(soil_stat(i)%h_pond)
-        do j = 1, size(soil_stat(i)%lyr)
-            print *, "Moisture in layer", trim(itoa(j)), ":", ftoa(soil_stat(i)%lyr(j)%h_)
-        end do
+    print *, "Printing final condition for selected cell(s)..."
+    do i = 1, options%tot_cells
+        if (any(options%control_cells(:) == i)) then ! only prints condition if cell ID is found within options%control_cells()
+            print *, ''
+            print *, "Cell", itoa(i)
+            print *, "Pond height:", ftoa(soil_stat(i)%h_pond)
+            do j = 1, size(soil_stat(i)%lyr)
+                print *, "Moisture in layer", trim(itoa(j)), ":", ftoa(soil_stat(i)%lyr(j)%h_)
+            end do
+        end if
     end do
 end subroutine print_outputs
 
@@ -41,7 +42,6 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     do i = 1, options%tot_cells
         do layer = 1, soil_db(cell(i)%soil_id)%num_layers
 
-            ! this makes write statements more readable
             h = soil(i)%lyr(layer)%h_
             pond = soil(i)%h_pond
             t = sum(soil(i)%lyr(layer)%h_t_24)

@@ -39,13 +39,17 @@ CapillaryFlag = F
 # RandSowDaysWind: number of days of window for sowing date randomization
 RandSowDaysWind = 0
 
+# ControlCells: IDs of control cells - status of these cells is printed on screen at the end of simulation
+#		If more than one, separate using spaces - e.g., 2 1 4
+ControlCells = 2 1 4
+
 ########## Parameters ##########
 
 MaxIterations     = 20
 IterationsConverg = 0.0001
 ForecastDays	  = 4
 BrooksPercolFit   = 10.0
-kc_min		  = 0.15
+kc_min		  = 0.175
 significantRain   = 3
 CanopyResistance  = 70.039
 

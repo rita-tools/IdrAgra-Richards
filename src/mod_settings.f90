@@ -1,5 +1,5 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line
+use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -45,8 +45,9 @@ type(file_paths) :: paths           !GLOBAL VARIABLE!
 type simulation_options
     integer :: sim_mode     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     logical :: eu_date      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy)
-    type(date) :: start_date, end_date   ! simulation start and end dates
-    type(date) :: irr_s_start, irr_s_end ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
+    type(date) :: start_date, end_date       ! simulation start and end dates
+    type(date) :: irr_s_start, irr_s_end     ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
+    integer, allocatable :: control_cells(:) ! IDs of control cells. Additional outputs are printed for these cells.
 
     integer :: sim_length
     integer :: tot_cells
@@ -84,7 +85,7 @@ subroutine read_settings_file(filename, opt, par, pth)
     character(len=256) :: val, comment
     character(len=32) :: label
     character(len=10) :: date_string
-    integer :: ios, line_n = 0, unit
+    integer :: ios, line_n = 0, unit, n_contr_cells
     logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
 
     ! Set defaults
@@ -144,6 +145,10 @@ subroutine read_settings_file(filename, opt, par, pth)
                 end if
                 date_string = trim(val)
                 opt%irr_s_end = parse_date(date_string, opt%eu_date)
+            case('controlcells')
+                call count_string_elements(val, n_contr_cells)
+                allocate(opt%control_cells(n_contr_cells))
+                read (val, *, iostat=ios) opt%control_cells
 
             ! ########## Parameters ##########
             case ('maxiterations')

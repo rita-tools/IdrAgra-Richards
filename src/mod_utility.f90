@@ -4,7 +4,7 @@ implicit none
 private
 public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os,     &
-        & get_os_information, delimiter, split_into_tokens, parse_input_line
+        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -405,7 +405,7 @@ pure subroutine parse_input_line(line, lab, val, comment)
         lab = string(1:split-1)
         val = adjustl(string(split+1:))
     else
-        lab = lower_case(adjustl(string)) ! Assume it's the GDD, kcb, ..., table header! Needs to be read as label
+        lab = lower_case(adjustl(string)) ! If the line is not a comment but "=" is not found, puts it into "label"
         comment = adjustl(trim(comment))
         return
     end if
@@ -416,4 +416,35 @@ pure subroutine parse_input_line(line, lab, val, comment)
     val = adjustl(trim(val))
 
 end subroutine parse_input_line
+
+subroutine count_string_elements(str, n)
+    character(len=*), intent(in) :: str
+    integer, intent(out) :: n
+    character(len=len(str)) :: temp
+    integer :: i, last
+
+    temp = str
+
+    ! Replace commas and tabs with spaces
+    call replace_char(temp, achar(9), ' ')
+    call replace_char(temp, ',', ' ')
+
+    ! Count elements
+    n = 0
+    last = len_trim(temp)
+    i = 1
+    do while (i <= last)
+        ! Skip leading spaces
+        do while (i <= last .and. temp(i:i) == ' ')
+            i = i + 1
+        end do
+        if (i > last) exit
+        n = n + 1
+        ! Skip to next space
+        do while (i <= last .and. temp(i:i) /= ' ')
+            i = i + 1
+        end do
+    end do
+end subroutine count_string_elements
+
 end module mod_utility
