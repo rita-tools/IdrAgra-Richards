@@ -1,10 +1,11 @@
 program main
-use mod_initialization, only: initialize_sim, soil_status, cell_info
+use mod_initialization, only: initialize_sim, soil_status, cell_info, print_parameters, print_initial_condition
 use mod_cropcoeff, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_outputs
-use mod_utility, only: ftoa, rk
+use mod_utility ! for some reason using "only:" doesn't compile due to using VERSION (although mod_initialization works fine doing that) todo investigate
 use mod_weather, only: weather_time_series
+use mod_settings, only: arg, look_for_arguments, print_arguments_help
 implicit none
 
     type(weather_time_series) :: weather_ts
@@ -22,10 +23,17 @@ implicit none
     print *, "======================================================================="
     print *, ''
 
-    print *, "You are running version ", trim(VERSION), ", compiled on ", trim(__DATE__)!, " at ", trim(__TIME__) ! obtained through -cpp preprocessing
+    print *, "You are running version ", VERSION, ", compiled on ", trim(__DATE__) ! obtained through -cpp preprocessing
     print *, ''
-    print *, "This is a work in progress, and may not work as expected."
+    print *, "This is a work in progress, and might not work as expected."
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
+
+    if (VERSION == "unknown") print *, "Release version is unknown. If you compiled the code yourself, doublecheck the Makefile."
+
+    ! Looks for command line arguments and stores them in global variable 'arg'
+    call look_for_arguments()
+
+    if (arg%help) call print_arguments_help
 
     print *, ''
     print*, "======================================================================="
@@ -35,6 +43,9 @@ implicit none
 
     ! Imports files and initialize variables
     call initialize_sim(weather_ts, crop_ts, soil_st, cell_i)
+
+    if (arg%preview) call print_parameters()        ! prints most parameters on screen
+    if (arg%verbose) call print_initial_condition() ! prints starting condition for control cells on screen
 
     print *, ''
     print*, "======================================================================="
@@ -62,7 +73,7 @@ implicit none
 
     if (time <= 100)             print *, "Program execution complete! It took", ftoa(time),      "seconds."
     if (time>100 .and. time<5000)print *, "Program execution complete! It took", ftoa(time/60),   "minutes."
-    if (time > 5000)             print *, "Program execution complete! It took", ftoa(time/3600), "hours."
+    if (time >= 5000)            print *, "Program execution complete! It took", ftoa(time/3600), "hours."
     if (time < 0) print *, "There's something wrong with the system clock! The simulation is fine, though."
 
 end program main

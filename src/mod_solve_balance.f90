@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_initialization, only: soil_layer_status, io_units
-use mod_settings, only: params
+use mod_settings, only: params, arg
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
                 & , get_exposed_fraction, adjust_p
@@ -9,6 +9,7 @@ use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_irrigation, only: calculate_daily_irrigation
+use mod_output, only: print_iterations_log
 implicit none
 private
 public :: solve_cell_balance
@@ -117,8 +118,10 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
     ! ########## Non-iterative part ##########
     ! Adds incoming water (irrigation, rain, percolation from above) to the layer
+
     ! todo: inconsistently, infiltration from rain is added immediatly (its calculated daily and divided by 24),
-    ! , but infiltration from pond is calculated in the iterative part. This is not necessarily a problem, but makes for unclear code.
+          ! , but infiltration from pond is calculated in the iterative part.
+          ! This is not necessarily a problem, but makes for unclear code.
 
     if (lyr_n == 1 .and. h_pond > 0) then
         h_pond = h_pond + h_rain + h_irr
@@ -175,9 +178,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             ! steady state not reached. Updating h_ to be used in the next iteration
             lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
 
-!            write(io_units%iterations_log, & 
-!            &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') & ! todo: add flag and subroutine in mod_output
-!            & trim(date), i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+            if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
             if (i == params%n_iterations) then
                 print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell)

@@ -1,12 +1,12 @@
 module mod_output
 use mod_initialization, only: soil_status, cell_info, io_units
-use mod_settings, only: options
+use mod_settings, only: options, paths
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
 use mod_utility, only: rk, itoa, ftoa
 implicit none
 private
-public :: print_outputs, write_daily_outputs
+public :: print_outputs, write_daily_outputs, print_iterations_log
 
 contains
 subroutine print_outputs(soil_stat)
@@ -62,5 +62,14 @@ form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     & soil(1)%lyr(1)%h_, soil(1)%lyr(2)%h_, soil(2)%lyr(1)%h_, soil(2)%lyr(2)%h_, &
     & soil(3)%lyr(1)%h_, soil(3)%lyr(2)%h_, date
 end subroutine write_daily_outputs
+
+subroutine print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
+    character(len=10) :: date
+    integer :: i
+    real(rk) :: h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+    write(io_units%iterations_log,                                                                 &
+    &'(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
+    & date, i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+end subroutine print_iterations_log
 
 end module mod_output

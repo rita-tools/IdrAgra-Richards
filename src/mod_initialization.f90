@@ -2,15 +2,16 @@
 ! It also contains most derived types and global variables that are used in other modules.
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, VERSION
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: options, params, paths, read_user_options
+use mod_settings, only: options, params, paths, read_user_options, arg
 implicit none
 private
-public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, irr_schedule
+public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, irr_schedule &
+        & , print_initial_condition, print_parameters
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
@@ -61,9 +62,13 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(cell_info), allocatable, intent(out) :: cell(:)
     character(len=32) :: options_file
 
-    options_file = 'idragra_parameters.txt'
+    if (arg%custom_filename) then
+        options_file = arg%options_file
+    else
+        options_file = 'idragra_parameters.txt'
+    end if
 
-    ! Create global variables "delimiter" ("\\" or "/") and "os" (e.g. "Windows"). 
+    ! Create global variables "delimiter" ("\\" or "/") and "os" (e.g. "Windows").
     call get_os_information()
 
     ! reads simulation options as well as user-defined parameters
@@ -110,7 +115,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call set_default(soil, cell)
 
     ! opens output files and saves their unit numbers in the global variable io_units
-    call open_output_files()
+    call open_all_output_files()
 
     print *, ''
     print *, "Simulation initialization complete."
@@ -187,17 +192,66 @@ subroutine import_cell_info(cell)
 end subroutine import_cell_info
 
 !todo: can this be moved to mod_output?
-subroutine open_output_files()
-    open(newunit=io_units%out_bal, file='Output/soil_balance.txt', status='replace', action='write')
+subroutine open_all_output_files()
+    logical :: exists
+
+    call open_output_file('soil_balance.txt', io_units%out_bal)
     write(io_units%out_bal, &
 &'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
 &'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)','rain'
 
-    open(newunit=io_units%iterations_log, file='Output/iterations_log.txt', status='replace', action='write')
-    write(io_units%iterations_log, *) "date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain"
+    if (arg%verbose) then
+        call open_output_file('iterations_log.txt', io_units%iterations_log)
+        write(io_units%iterations_log, *) "date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain"
+    else
+        inquire(file=trim(paths%out_fold)//'iterations_log.txt', exist=exists)
+        if (exists) then ! Deletes the old file if it's not going to be replaced
+            call open_output_file('iterations_log.txt', io_units%iterations_log)
+            close(io_units%iterations_log, status='delete')
+        end if
+    end if
 
-    open(newunit=io_units%out_lyr_mm, file='Output/lyr_mm.txt', status='replace', action='write')
+    call open_output_file('lyr_mm.txt', io_units%out_lyr_mm)
     write(io_units%out_lyr_mm, *) "t_"
-end subroutine open_output_files
+end subroutine open_all_output_files
+
+! Opens the specified output file in "replace" mode; then, prints a header (comment line)
+subroutine open_output_file(filename, unit)
+    character(len=*), intent(in) :: filename
+    integer, intent(out) :: unit
+    character(len=256) :: header, full_path
+    character(len=8)   :: date_ugly
+    character(len=10)  :: time_ugly
+    character(len=10)  :: date_string
+    character(len=5)   :: time
+
+    full_path = trim(paths%out_fold)//trim(filename)
+    open(newunit=unit, file=full_path, status='replace', action='write')
+
+    call date_and_time(date=date_ugly, time=time_ugly)
+    if (options%eu_date) then
+        date_string = date_ugly(7:8)//'/'//date_ugly(5:6)//'/'//date_ugly(1:4)
+    else
+        date_string = date_ugly(5:6)//'/'//date_ugly(7:8)//'/'//date_ugly(1:4)
+    end if
+    time = time_ugly(1:2)//':'//time_ugly(3:4)
+
+    header = "Generated on "//date_string//" at "//time//', within project "'//trim(options%proj_name)//'", by IdrAgra '//VERSION
+    write(unit, *) header
+end subroutine
+
+! Only called if arg%preview = .true.
+subroutine print_parameters
+    print *, "Here's the list of all the parameters that will be used in the simulation:"
+    print *, "..."
+    print *, "Actually this feature is yet to be implemented!"
+end subroutine print_parameters
+
+! Only called if arg%verbose = .true.
+subroutine print_initial_condition
+    print *, "Here's the initial condition of control cells:"
+    print *, "..."
+    print *, "Actually this feature is yet to be implemented!"
+end subroutine print_initial_condition
 
 end module mod_initialization

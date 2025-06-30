@@ -2,9 +2,10 @@ module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 implicit none
 private
-public :: rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, pi, cumsum, resize_array, &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os,     &
-        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements
+
+public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
+        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -17,6 +18,9 @@ real(rk), parameter :: pi = 3.1415926535897932384626433832795
 
 character(len=7) :: os
 character(len=2) :: delimiter
+
+! Github version. Will be set at compilation time (see Makefile).
+character(len=*), parameter :: VERSION = "unknown"
 
 contains
 
@@ -446,5 +450,19 @@ subroutine count_string_elements(str, n)
         end do
     end do
 end subroutine count_string_elements
+
+subroutine get_work_folder_name(folder_name)
+    character(len=*), intent(out) :: folder_name
+    character(len=512) :: path
+    call getcwd(path)
+    ! Remove trailing slash if present
+    if (path(len_trim(path):len_trim(path)) == delimiter) then
+        path = path(1:len_trim(path)-1)
+    else
+        path = path(1:len_trim(path))
+    end if
+    ! Extract the last part of the path as the folder name
+    folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
+end subroutine get_work_folder_name
 
 end module mod_utility

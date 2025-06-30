@@ -33,8 +33,8 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         date = get_date_string(year, doy, options%eu_date)
 
         cell_by_cell : do c = 1, options%tot_cells
-            h_forecast = sum(w_ts%h_rain(d:min(d + params%fc_days, size(w_ts%h_rain, 1)), c)) ! sums rain from day i to day i+fc_days. 
-                                                                                                     ! min() avoids unexpected behaviour in final days of simulation
+            h_forecast = sum(w_ts%h_rain(d:min(d + params%fc_days, size(w_ts%h_rain, 1)), c)) ! sums rain from current day (d) to day d+fc_days. 
+                                                                                              ! min(...,c) avoids unexpected behaviour in final days of simulation
             call solve_cell_balance(                                                                                 &
             &    w_ts%h_rain(d,c), w_ts%hum_min(d,c), w_ts%wind(d,c), h_forecast, w_ts%et0(d,c),                     &!<-- weather
             &    c_ts%id(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop

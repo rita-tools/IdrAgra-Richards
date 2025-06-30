@@ -41,9 +41,9 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
 
     do i=1, tot_cells
 
-        ! Extends weather time series (at both ends) and start date (start only). Allows to:
+        ! Temporarily extends weather time series (at both ends) and start date (start only). Allows to:
         ! 1. sow a crop before the start of the simulation
-        ! 2. have valid temperature moving means for start/end days
+        ! 2. have valid temperature moving means even for start/end days
         st_dt = add_days(start_date, - pad)
         temp_max(:) = add_padding(weather%temp_max(:,i), pad)
         temp_min(:) = add_padding(weather%temp_min(:,i), pad)
@@ -51,7 +51,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         wind(:)     = add_padding(weather%wind(:,i),     pad)
 
         ! Allows crop parameters to be called using the crop's position in the yearly rotation of this cell
-        ! This way of passing crop parameters is not consistent with the rest of the code,
+        ! Note that this way of passing crop parameters is not consistent with the rest of the code,
         ! , but allowed to keep computeCropSeq_v4 (almost) unchanged from the original CropCoeff v4 code.
         crops_n = size(land_db(land_ids(i))%crop_ids) ! number of crops for the year in the cell (i.e. usually 1 or 2)
         allocate (crop_par(crops_n))

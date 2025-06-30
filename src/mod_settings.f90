@@ -1,9 +1,10 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements
+use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
+                     & get_work_folder_name
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, options, params, paths
+public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg
 
 type parameters
     real(rk) :: brooks_fit  ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
@@ -18,24 +19,25 @@ end type
 type(parameters) :: params          !GLOBAL VARIABLE!
 
 type file_paths
-    character(len=128) :: out_fold
-    character(len=128) :: soil_fold
-    character(len=128) :: crop_fold
-    character(len=128) :: irr_fold
-    character(len=128) :: land_fold
-    character(len=128) :: weath_fold
+    character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file is located)
+    character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
+    character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
+    character(len=128) :: crop_fold  ! Path to the crop input folder       (from wd)
+    character(len=128) :: irr_fold   ! Path to the irrigation input folder (from wd)
+    character(len=128) :: land_fold  ! Path to the land use input folder   (from wd)
+    character(len=128) :: weath_fold ! Path to the weather input folder    (from wd)
 
-    character(len=32) :: hum_max
-    character(len=32) :: hum_min
-    character(len=32) :: rad
-    character(len=32) :: rain
-    character(len=32) :: temp_max
-    character(len=32) :: temp_min
-    character(len=32) :: wind
+    character(len=32) :: hum_max  ! max humidity filename (located in weath_fold)
+    character(len=32) :: hum_min  ! min humidity filename (located in weath_fold)
+    character(len=32) :: rad      ! radiation filename (located in weath_fold)
+    character(len=32) :: rain     ! precipitation filename (located in weath_fold)
+    character(len=32) :: temp_max ! max temperature filename (located in weath_fold)
+    character(len=32) :: temp_min ! min temperature filename (located in weath_fold)
+    character(len=32) :: wind     ! wind speed filename (located in weath_fold)
 
-    character(len=32) :: soil_db
-    character(len=32) :: land_db
-    character(len=32) :: cell_info
+    character(len=32) :: soil_db   ! Name of the soil profiles database file (located in soil_fold)
+    character(len=32) :: land_db   ! Name of the landuse database file (located in land_fold)
+    character(len=32) :: cell_info ! Name of the file in which information for each simulation cell is found (located in the wd)
 
     character(len=32) :: no_crop
     character(len=32) :: irr_methods_list
@@ -43,18 +45,84 @@ end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
 type simulation_options
-    integer :: sim_mode     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: eu_date      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy)
+    ! read in input
+    character(len=32) :: proj_name           ! name of the project 
+    integer :: sim_mode                      ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
+    logical :: eu_date                       ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy)
     type(date) :: start_date, end_date       ! simulation start and end dates
     type(date) :: irr_s_start, irr_s_end     ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
     integer, allocatable :: control_cells(:) ! IDs of control cells. Additional outputs are printed for these cells.
 
+    ! calculated on runtime
     integer :: sim_length
     integer :: tot_cells
 end type
 type(simulation_options) :: options !GLOBAL VARIABLE!
 
+type command_line_arguments
+    logical :: verbose         ! "debug mode"; prints extra information on screen and in output
+    logical :: succint         ! Prints minimal outputs, i.e. only those related to irrigation
+    logical :: help            ! Prints information regarding possible arguments on startup
+    logical :: preview         ! Prints all parameters on screen after finishing initialization
+    logical :: reckless        ! Overwrites output directory without asking the user for confirmation
+    logical :: custom_filename ! Uses arg%options_file instead of "idragra_parameters.txt"
+    character(len=32) :: options_file
+end type
+type(command_line_arguments) :: arg !GLOBAL VARIABLE!
+
 contains
+
+! Reads command-line arguments
+subroutine look_for_arguments()
+    integer :: i = 0, ios = 0
+    character(len=32) :: argument
+
+    ! Assumes that there are no arguments by default
+    arg%verbose = .false.; arg%succint = .false.; arg%reckless = .false.
+    arg%help = .false.; arg%preview = .false.; arg%custom_filename = .false.
+
+    ! Looks for arguments (i.e. words starting with "-") and switches appropriate flags if found
+    do while (ios == 0)
+        i = i + 1
+        call get_command_argument(i, argument, status=ios)
+        if (argument(1:1) /= '-') cycle
+        argument = lower_case(argument)
+        select case(argument)
+            case ('-verbose', '-v')
+                arg%verbose = .true.
+            case ('-summary', '-succint', '-s')
+                arg%succint = .true.
+            case ('-help', '-h')
+                arg%help = .true.
+            case ('-preview', '-parameters', '-p')
+                arg%preview = .true.
+            case ('-reckless', '-r')
+                arg%reckless = .true.
+            case ('-filename', '-f')
+                call get_command_argument(i+1, argument)
+                arg%custom_filename = .true.
+                arg%options_file = argument
+            case default
+                print *, 'Command line argument <',trim(argument),'> is not recognized.'
+                call print_arguments_help()
+        end select
+    end do
+end subroutine look_for_arguments
+
+subroutine print_arguments_help()
+    print *, ''
+    print *, "======================================================================="
+    print *, "You can add command line arguments to modify the program's behavior."
+    print *, 'See the user manual for additional information. Available options:'
+    print *, '-h, -help: prints this information on startup'
+    print *, '-p, -preview: shows all parameters after reading configuration files'
+    print *, '-v, -verbose: "debug mode"; prints extra information on screen and in output'
+    print *, '-s, -succint: prints minimal outputs, i.e. only those related to irrigation'
+    print *, '-r, -reckless: overwrites output directory without asking the user for confirmation'
+    print *, '-f, -filename <parameters> : uses file <parameters> instead of idragra_parameters.txt'
+    print *, "======================================================================="
+    print *, "Press any key to continue the simulation."; read *
+end subroutine print_arguments_help
 
 subroutine read_user_options(filename)
     character(len=*), intent(in) :: filename
@@ -65,8 +133,10 @@ subroutine read_user_options(filename)
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
         print *, 'Warning: the specified output directory already exists and will be overwritten.'
-!        print *, 'Press any key if you whish to continue.' todo: restore in release version
-!        read *
+        if (.not. arg%reckless) then
+            print *, 'Press any key if you whish to continue.'
+            read *
+        end if
     else
         print *, 'Creating output directory: ', trim(paths%out_fold)
         call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on every os?
@@ -86,10 +156,11 @@ subroutine read_settings_file(filename, opt, par, pth)
     character(len=32) :: label
     character(len=10) :: date_string
     integer :: ios, line_n = 0, unit, n_contr_cells
-    logical :: eu_flag_set = .false. ! warns user if a date is being read before the format has been set
+    logical :: eu_flag_set = .false. ! warns user if a date is being read before opt%eu_flag has been set
 
-    ! Set defaults
+    ! Set defaults (todo: add more)
     opt%eu_date = .false.
+    call get_work_folder_name(opt%proj_name)
 
     open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
@@ -107,48 +178,39 @@ subroutine read_settings_file(filename, opt, par, pth)
 
         select case (label)
 
-            ! ########## Settings ##########
+            ! ########## Options ##########
             case ('eu_date')
                 if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
                     opt%eu_date = .true.
                 else
                     opt%eu_date = .false.
                 end if
-                eu_flag_set = .true.
+                ! re-reads the entire file after setting the date format
+                ! (this ensures that dates are read in the correct format even if eu_date is at the bottom of the file)
+                if (.not. eu_flag_set) then
+                    eu_flag_set = .true.
+                    rewind(unit); line_n = 0
+                end if
             case ('mode')
                 read(val, *, iostat=ios) opt%sim_mode
             case ('startdate')
-                if (.not. eu_flag_set) then
-                    print *, "Date format must be set before reading any date!"
-                    stop
-                end if
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string, opt%eu_date)
             case ('enddate')
-                if (.not. eu_flag_set) then
-                    print *, "Date format must be set before reading any date!"
-                    stop
-                end if
                 date_string = trim(val)
                 opt%end_date = parse_date(date_string, opt%eu_date)
             case ('startirrseason')
-                if (.not. eu_flag_set) then
-                    print *, "Date format must be set before reading any date!"
-                    stop
-                end if
                 date_string = trim(val)
                 opt%irr_s_start = parse_date(date_string, opt%eu_date)
             case ('endirrseason')
-                if (.not. eu_flag_set) then
-                    print *, "Date format must be set before reading any date!"
-                    stop
-                end if
                 date_string = trim(val)
                 opt%irr_s_end = parse_date(date_string, opt%eu_date)
             case('controlcells')
                 call count_string_elements(val, n_contr_cells)
                 allocate(opt%control_cells(n_contr_cells))
                 read (val, *, iostat=ios) opt%control_cells
+            case('projectname')
+                if (val /= '') read(val, *, iostat=ios) opt%proj_name
 
             ! ########## Parameters ##########
             case ('maxiterations')
