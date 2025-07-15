@@ -1,6 +1,6 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & get_work_folder_name
+                     & get_work_folder_name, itoa
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -39,8 +39,8 @@ type file_paths
     character(len=32) :: land_db   ! Name of the landuse database file (located in land_fold)
     character(len=32) :: cell_info ! Name of the file in which information for each simulation cell is found (located in the wd)
 
-    character(len=32) :: no_crop
-    character(len=32) :: irr_methods_list
+    character(len=32) :: no_crop          ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
+    character(len=32) :: irr_methods_list ! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -48,10 +48,12 @@ type simulation_options
     ! read in input
     character(len=32) :: proj_name           ! name of the project 
     integer :: sim_mode                      ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: eu_date                       ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy)
+    logical :: eu_date                       ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy) ! todo: consider implementing ISO 8601 format (yyyy-mm-dd) instead
     type(date) :: start_date, end_date       ! simulation start and end dates
     type(date) :: irr_s_start, irr_s_end     ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
     integer, allocatable :: control_cells(:) ! IDs of control cells. Additional outputs are printed for these cells.
+    character(len=1) :: separator            ! separator to use in .csv files - e.g. , ;
+    character(len=16) :: time_step           ! time step for printing outputs - daily, weekly, monthly, yearly.
 
     ! calculated on runtime
     integer :: sim_length
@@ -107,12 +109,17 @@ subroutine look_for_arguments()
                 call print_arguments_help()
         end select
     end do
+
+    if (arg%verbose .and. arg%succint) then
+        print *, 'Warning: arguments -v and -s are mutually exclusive. -s will be ignored.'
+        arg%succint = .false.
+    end if
 end subroutine look_for_arguments
 
 subroutine print_arguments_help()
     print *, ''
-    print *, "======================================================================="
-    print *, "You can add command line arguments to modify the program's behavior."
+    print *, "-----------------------------------------------------------------------"
+    print *, "You can add command line arguments to modify the program's behaviour."
     print *, 'See the user manual for additional information. Available options:'
     print *, '-h, -help: prints this information on startup'
     print *, '-p, -preview: shows all parameters after reading configuration files'
@@ -120,7 +127,7 @@ subroutine print_arguments_help()
     print *, '-s, -succint: prints minimal outputs, i.e. only those related to irrigation'
     print *, '-r, -reckless: overwrites output directory without asking the user for confirmation'
     print *, '-f, -filename <parameters> : uses file <parameters> instead of idragra_parameters.txt'
-    print *, "======================================================================="
+    print *, "-----------------------------------------------------------------------"
     print *, "Press any key to continue the simulation."; read *
 end subroutine print_arguments_help
 
@@ -211,6 +218,16 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read (val, *, iostat=ios) opt%control_cells
             case('projectname')
                 if (val /= '') read(val, *, iostat=ios) opt%proj_name
+            case('csvseparator')
+               !read(val, *, iostat=ios) opt%separator
+                opt%separator = val(1:1) ! <-- safer option for a single character
+            case('timestep')
+                read(val, *, iostat=ios) opt%time_step
+                if (opt%time_step /= 'daily' .and. opt%time_step /= 'weekly' .and. opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
+                    print *, "Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
+                            & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'"
+                    stop
+                end if
 
             ! ########## Parameters ##########
             case ('maxiterations')

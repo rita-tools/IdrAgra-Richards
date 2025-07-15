@@ -5,7 +5,7 @@
 ! todo: implement!
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
-                     & replace_char, replace_str, remove_rep_char, split_string, lower_case, split_into_tokens, &
+                     & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
                      & parse_input_line
 use mod_spacetime, only: date
 use mod_settings, only: paths, options
@@ -36,7 +36,7 @@ type irrigation_methods_database
     real(rk), dimension(24) :: irr_hours ! fraction of daily irrigation that is delivered each hour of the day
     real(rk) :: trigger                  ! fraction of RAW that needs to be depleted for irrigation to begin
     real(rk) :: eff                      ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
-                                           ! e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
+                                         !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
     real(rk) :: h_fixed                  ! amount of water to apply with each event when simulating fixed volume irrigation
 
 end type

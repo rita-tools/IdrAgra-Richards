@@ -39,7 +39,7 @@ pure function itoa(value) result(string)
     character(len=:), allocatable :: string
     character(len=32) :: dummy
     write(dummy, '(I0)') value
-    string = ' ' // adjustl(trim(dummy)) // ' '
+    string = ' ' // trim(adjustl(dummy)) // ' '
 end function itoa
 
 ! real (F) to string (A) conversion - also adds spaces for pretty printing
@@ -48,7 +48,7 @@ pure function ftoa(value) result(string)
     character(len=:), allocatable :: string
     character(len=32) :: dummy
     write(dummy, '(G10.4)') value
-    string = ' ' // adjustl(trim(dummy)) // ' '
+    string = ' ' // trim(adjustl(dummy)) // ' '
 end function ftoa
 
 ! string (A) to integer (I) conversion
@@ -410,14 +410,14 @@ pure subroutine parse_input_line(line, lab, val, comment)
         val = adjustl(string(split+1:))
     else
         lab = lower_case(adjustl(string)) ! If the line is not a comment but "=" is not found, puts it into "label"
-        comment = adjustl(trim(comment))
+        comment = trim(adjustl(comment))
         return
     end if
 
     ! clean up strings
-    comment = adjustl(trim(comment))
-    lab = lower_case(adjustl(trim(lab)))
-    val = adjustl(trim(val))
+    comment = trim(adjustl(comment))
+    lab = lower_case(trim(adjustl(lab)))
+    val = trim(adjustl(val))
 
 end subroutine parse_input_line
 

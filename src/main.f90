@@ -1,9 +1,9 @@
 program main
+use mod_utility ! for some reason using "only: VERSION, ftoa, rk" doesn't compile, although mod_initialization works fine doing that. todo: investigate
 use mod_initialization, only: initialize_sim, soil_status, cell_info, print_parameters, print_initial_condition
 use mod_cropcoeff, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
-use mod_output, only: print_outputs
-use mod_utility ! for some reason using "only:" doesn't compile due to using VERSION (although mod_initialization works fine doing that) todo investigate
+use mod_output, only: print_final_condition, prepare_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_arguments, print_arguments_help
 implicit none
@@ -44,6 +44,9 @@ implicit none
     ! Imports files and initialize variables
     call initialize_sim(weather_ts, crop_ts, soil_st, cell_i)
 
+    ! Opens all output files needed for this simulation
+    call prepare_output_files(cell_i)
+
     if (arg%preview) call print_parameters()        ! prints most parameters on screen
     if (arg%verbose) call print_initial_condition() ! prints starting condition for control cells on screen
 
@@ -64,7 +67,7 @@ implicit none
     print *, ''
 
     ! Prints final condition on screen
-    call print_outputs(soil_st)
+    call print_final_condition(soil_st)
 
     ! Prints execution time
     print *, ''

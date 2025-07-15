@@ -8,10 +8,13 @@
 
 ########## Settings ##########
 
-# EU_date: governs the date format. Needs to precede all dates in this file. [T F] (T=true, F= false)
+#ProjectName: used to identify output files. If edited out or left blank, the name of the working folder is used instead.
+ProjectName =
+
+# EU_date: governs the date format for both input and output dates. [T F] (T=true, F= false)
 	# EU_date = T --> all dates are in dd/mm/yyyy format
 	# EU_date = F --> all dates are in mm/dd/yyyy format
-EU_date = F   # When modifying, remember changing input dates to the correct format
+EU_date = F
 
 # StartDate: simulation start day. Format according to EU_date flag. [xx/xx/xxxx]
 StartDate = 01/01/2020
@@ -39,9 +42,12 @@ CapillaryFlag = F
 # RandSowDaysWind: number of days of window for sowing date randomization
 RandSowDaysWind = 0
 
-# ControlCells: IDs of control cells - status of these cells is printed on screen at the end of simulation
-#		If more than one, separate using spaces - e.g., 2 1 4
+# ControlCells: IDs of control cells - the status of these cells is printed on screen at the end of simulation
+# 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 ControlCells = 2 1 4
+
+# TimeStep: how often outputs are printed. [daily, weekly, monthly, yearly]
+TimeStep = daily
 
 ########## Parameters ##########
 
@@ -84,5 +90,8 @@ NoCrop = 0_empty_crop.tab
 
 ########## Output files ##########
 
-# Output folder's path [OutputPath]
+# OutputPath: Output folder's path
 OutputPath = Output\\
+
+# csvSeparator: character to use as separator in .csv files (i.e. usually "," or ";")
+csvSeparator = ;

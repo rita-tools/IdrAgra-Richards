@@ -1,8 +1,6 @@
-! This module contains procedures to read various input data.
-! It also contains most derived types and global variables that are used in other modules.
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, VERSION
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
@@ -10,7 +8,7 @@ use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: options, params, paths, read_user_options, arg
 implicit none
 private
-public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, io_units, irr_schedule &
+public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, irr_schedule &
         & , print_initial_condition, print_parameters
 
 type cell_info
@@ -45,13 +43,6 @@ type irrigation_schedule
     real(rk), allocatable :: h_irr(:)
 end type
 type(irrigation_schedule), allocatable :: irr_schedule !GLOBAL VARIABLE!
-
-type inout_units
-    integer :: out_bal
-    integer :: iterations_log
-    integer :: out_lyr_mm
-end type
-type(inout_units) :: io_units                          !GLOBAL VARIABLE!
 
 contains
 
@@ -114,14 +105,11 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Setting initial moisture conditions...'
     call set_default(soil, cell)
 
-    ! opens output files and saves their unit numbers in the global variable io_units
-    call open_all_output_files()
-
     print *, ''
     print *, "Simulation initialization complete."
 end subroutine initialize_sim ! --> goes back to main.f90
 
-subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Its not really needed, but it's probably better to do it
+subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Consider doing it
     type(soil_status), allocatable, intent(out) :: soil_stat(:)
     type(cell_info), intent(in) :: cell(:)
     integer :: j, i, id
@@ -189,56 +177,13 @@ subroutine import_cell_info(cell)
         cell(cell_id)%irr_method = irr_method
     end do
     close(unit)
+
+    if (any(options%control_cells > size(cell))) then
+        print *, 'Error: control cells IDs cannot be greater than the total number of cells (', size(cell), ').'
+        stop
+    end if
+
 end subroutine import_cell_info
-
-!todo: can this be moved to mod_output?
-subroutine open_all_output_files()
-    logical :: exists
-
-    call open_output_file('soil_balance.txt', io_units%out_bal)
-    write(io_units%out_bal, &
-&'(A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10, 1X, A10)')                    &
-&'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)','rain'
-
-    if (arg%verbose) then
-        call open_output_file('iterations_log.txt', io_units%iterations_log)
-        write(io_units%iterations_log, *) "date, iteration, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain"
-    else
-        inquire(file=trim(paths%out_fold)//'iterations_log.txt', exist=exists)
-        if (exists) then ! Deletes the old file if it's not going to be replaced
-            call open_output_file('iterations_log.txt', io_units%iterations_log)
-            close(io_units%iterations_log, status='delete')
-        end if
-    end if
-
-    call open_output_file('lyr_mm.txt', io_units%out_lyr_mm)
-    write(io_units%out_lyr_mm, *) "t_"
-end subroutine open_all_output_files
-
-! Opens the specified output file in "replace" mode; then, prints a header (comment line)
-subroutine open_output_file(filename, unit)
-    character(len=*), intent(in) :: filename
-    integer, intent(out) :: unit
-    character(len=256) :: header, full_path
-    character(len=8)   :: date_ugly
-    character(len=10)  :: time_ugly
-    character(len=10)  :: date_string
-    character(len=5)   :: time
-
-    full_path = trim(paths%out_fold)//trim(filename)
-    open(newunit=unit, file=full_path, status='replace', action='write')
-
-    call date_and_time(date=date_ugly, time=time_ugly)
-    if (options%eu_date) then
-        date_string = date_ugly(7:8)//'/'//date_ugly(5:6)//'/'//date_ugly(1:4)
-    else
-        date_string = date_ugly(5:6)//'/'//date_ugly(7:8)//'/'//date_ugly(1:4)
-    end if
-    time = time_ugly(1:2)//':'//time_ugly(3:4)
-
-    header = "Generated on "//date_string//" at "//time//', within project "'//trim(options%proj_name)//'", by IdrAgra '//VERSION
-    write(unit, *) header
-end subroutine
 
 ! Only called if arg%preview = .true.
 subroutine print_parameters
