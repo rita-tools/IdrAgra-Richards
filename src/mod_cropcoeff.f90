@@ -31,10 +31,11 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
     real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
     integer, allocatable :: id(:)
     logical, allocatable :: is_growing(:)
-    integer :: pad = 365, mov_mean_width = 5, i, ordinal, db_id, crops_n ! todo: actually read window and mov_mean_width from somewhere
+    integer :: pad, mov_mean_width = 5, i, ordinal, db_id, crops_n ! todo: actually read window and mov_mean_width from somewhere
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
 
+    pad = merge(366, 365, is_leap(start_date%year))
     allocate (temp_max(sim_length + 2*pad), temp_min(sim_length + 2*pad), hum_min(sim_length + 2*pad), wind(sim_length + 2*pad))
     allocate (crop_ts%root_z(sim_length, tot_cells), crop_ts%kcb(sim_length, tot_cells), crop_ts%id(sim_length, tot_cells),     &
             & crop_ts%height(sim_length, tot_cells), crop_ts%lai(sim_length, tot_cells), crop_ts%cn_pheno(sim_length, tot_cells))
@@ -44,6 +45,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         ! Temporarily extends weather time series (at both ends) and start date (start only). Allows to:
         ! 1. sow a crop before the start of the simulation
         ! 2. have valid temperature moving means even for start/end days
+        ! Note that padding is removed from the time series at the end of the subroutine - it's only for internal purposes.
         st_dt = add_days(start_date, - pad)
         temp_max(:) = add_padding(weather%temp_max(:,i), pad)
         temp_min(:) = add_padding(weather%temp_min(:,i), pad)
@@ -63,7 +65,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
                               & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress                  )!<-- output
 
-        ! todo: verify if there are any missing values (here v4 fills again)
+        ! todo: verify if there are any missing values (here v4 fills again, but should be redundant as its done in computeCropSeq_v4)
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
         gdd = gdd *       merge(1.0, 0.0, is_growing)
@@ -79,7 +81,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         where (kcb < kc_min) kcb = kc_min ! %PS% added to avoid some problems in exposed fraction calculation. Consider changing logic elsewhere
 
         ! Removes the padding period
-            ! These are currently used in the code
+            ! These variables are currently used in the code
         crop_ts%id(:,i)       = id (1+pad:sim_length+pad)
         crop_ts%lai(:,i)      = lai(1+pad:sim_length+pad)
         crop_ts%kcb(:,i)      = kcb(1+pad:sim_length+pad)
@@ -87,7 +89,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         crop_ts%cn_pheno(:,i) = cn (1+pad:sim_length+pad)
         crop_ts%height(:,i)   = hc (1+pad:sim_length+pad)
 
-            ! These are not used in the code (yet)
+            ! These variables are not used in the code (yet)
         !crop_ts%ky(:,i) = ky(1+window:sim_length+window)
         !crop_ts%fc(:,i) = fc(1+window:sim_length+window)
         !crop_ts%r_stress(:,i) = r_stress(1+window:sim_length+window)

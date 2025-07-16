@@ -1,6 +1,6 @@
 module mod_initialization
-use mod_spacetime, only: get_sim_length, date, fill_date
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information
+use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
@@ -9,7 +9,7 @@ use mod_settings, only: options, params, paths, read_user_options, arg
 implicit none
 private
 public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, irr_schedule &
-        & , print_initial_condition, print_parameters
+        & , print_initial_condition, print_parameters, pad_data_for_warmup
 
 type cell_info
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
@@ -66,6 +66,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Reading ', trim(options_file), '...'
     call read_user_options(options_file)
     options%sim_length = get_sim_length(options%start_date, options%end_date)
+    options%warmup_days = merge(options%warmup_years*366, options%warmup_years*365, is_leap(options%start_date%year))
     print *, trim(options_file), ' succesfully imported! Simulation length is', itoa(options%sim_length), 'days.'
 
     ! creates the global variables soil_db, crop_db and irr_db
@@ -105,8 +106,6 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Setting initial moisture conditions...'
     call set_default(soil, cell)
 
-    print *, ''
-    print *, "Simulation initialization complete."
 end subroutine initialize_sim ! --> goes back to main.f90
 
 subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Consider doing it
@@ -185,18 +184,51 @@ subroutine import_cell_info(cell)
 
 end subroutine import_cell_info
 
+subroutine pad_data_for_warmup(weather_ts, crop_ts)
+    type(weather_time_series), intent(inout) :: weather_ts
+    type(crop_time_series), intent(inout) :: crop_ts
+    integer :: pad
+
+    pad = options%warmup_days
+    if (pad > options%sim_length) then
+        print *, 'Error: warmup days', itoa(pad), 'cannot be greater than simulation length', itoa(options%sim_length)
+        stop
+    end if
+
+    print *, 'Padding data for warmup period of', itoa(pad), 'days...'
+
+    call pad2d(weather_ts%temp_max, pad)
+    call pad2d(weather_ts%temp_min, pad)
+    call pad2d(weather_ts%hum_min, pad)
+    call pad2d(weather_ts%hum_max, pad)
+    call pad2d(weather_ts%wind, pad)
+    call pad2d(weather_ts%h_rain, pad)
+    call pad2d(weather_ts%rad, pad)
+    call pad2d(weather_ts%et0, pad)
+
+    call pad2d(crop_ts%id, pad)
+    call pad2d(crop_ts%root_z, pad)
+    call pad2d(crop_ts%lai, pad)
+    call pad2d(crop_ts%kcb, pad)
+    call pad2d(crop_ts%height, pad)
+    call pad2d(crop_ts%cn_pheno, pad)
+    ! Add more as needed
+
+    print *, 'Padding complete!'
+end subroutine pad_data_for_warmup
+
 ! Only called if arg%preview = .true.
 subroutine print_parameters
     print *, "Here's the list of all the parameters that will be used in the simulation:"
     print *, "..."
-    print *, "Actually this feature is yet to be implemented!"
+    print *, "Actually, this feature is yet to be implemented!"
 end subroutine print_parameters
 
 ! Only called if arg%verbose = .true.
 subroutine print_initial_condition
     print *, "Here's the initial condition of control cells:"
     print *, "..."
-    print *, "Actually this feature is yet to be implemented!"
+    print *, "Actually, this feature is yet to be implemented!"
 end subroutine print_initial_condition
 
 end module mod_initialization

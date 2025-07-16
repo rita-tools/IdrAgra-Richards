@@ -5,7 +5,8 @@ private
 
 public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
-        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name
+        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
+        & pad2d
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -21,6 +22,18 @@ character(len=2) :: delimiter
 
 ! Github version. Will be set at compilation time (see Makefile).
 character(len=*), parameter :: VERSION = "unknown"
+
+interface add_padding
+    module procedure add_padding_int, add_padding_rk
+end interface
+
+interface swap_array
+    module procedure swap_array_int, swap_array_rk
+end interface
+
+interface pad2d
+    module procedure pad2d_int, pad2d_rk
+end interface
 
 contains
 
@@ -104,28 +117,6 @@ pure function proportion(a, b) result(c)
         c = a / tot
     end if
 end function proportion
-
-! e.g. add_padding([2, 3, 4, 5], 2) returns [2, 3, 2, 3, 4, 5, 4, 5]
-pure function add_padding(og_array, window) result (new_array)
-    real(rk), dimension(:), intent(in) :: og_array
-    Integer, intent(in) :: window
-    real(rk), dimension(:), allocatable :: new_array
-    integer :: og_size, new_size, win
-
-    ! init new array
-    og_size = size(og_array) ! originally ubound(og_array, 1) (there should be no difference if og_array is 1-indexed)
-    win = window ! window can't be modified due to intent(in); win can.
-    if (og_size < win) then
-        win = og_size
-    end if
-    new_size = win + og_size + win
-    allocate(new_array(new_size))
-
-    ! copy values
-    new_array(1:win) = og_array(1:win) ! copy the first part
-    new_array(new_size - win + 1 : new_size) = og_array(og_size - win + 1 : og_size) ! copy the last part
-    new_array(win + 1 : new_size - win) = og_array(:)
-end function
 
 ! from cropcoeff_v4
 pure function get_moving_mean(values, width) result(mov_mean)
@@ -464,5 +455,116 @@ subroutine get_work_folder_name(folder_name)
     ! Extract the last part of the path as the folder name
     folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
 end subroutine get_work_folder_name
+
+subroutine swap_array_int(src, dest)
+    ! Swaps contents of src into dest, reallocating dest as needed
+    integer, allocatable, intent(in)  :: src(:)
+    integer, allocatable, intent(inout) :: dest(:)
+    if (allocated(dest)) deallocate(dest)
+    allocate(dest(size(src)))
+    dest = src
+end subroutine swap_array_int
+subroutine swap_array_rk(src, dest)
+    ! Swaps contents of src into dest, reallocating dest as needed
+    real(rk), allocatable, intent(in)  :: src(:)
+    real(rk), allocatable, intent(inout) :: dest(:)
+    if (allocated(dest)) deallocate(dest)
+    allocate(dest(size(src)))
+    dest = src
+end subroutine swap_array_rk
+
+! e.g. add_padding([2,3,4,5], 2) returns [2,3,2,3,4,5,4,5] (or [2,3,2,3,4,5] if left_only)
+pure function add_padding_int(og_array, window, left_only) result (new_array)
+    integer, dimension(:), intent(in) :: og_array
+    Integer, intent(in) :: window
+    logical, intent(in), optional :: left_only
+    integer, dimension(:), allocatable :: new_array
+    integer :: og_size, new_size, win
+    logical :: only_left
+    only_left = .false.
+    if (present(left_only)) then
+        if (left_only) only_left = .true.
+    end if
+
+    ! init new array
+    og_size = size(og_array) ! Consider using ubound(og_array, 1) for compatibility with 0-indexed arrays
+    win = window ! window can't be modified due to intent(in); win can.
+    if (og_size < win) win = og_size
+
+    if (only_left) then
+        new_size = win + og_size
+        allocate(new_array(new_size))
+        new_array(1:win) = og_array(1:win)
+        new_array(win+1:new_size) = og_array(:)
+    else
+        new_size = win + og_size + win
+        allocate(new_array(new_size))
+        new_array(1:win) = og_array(1:win)
+        new_array(new_size - win + 1 : new_size) = og_array(og_size - win + 1 : og_size)
+        new_array(win + 1 : new_size - win) = og_array(:)
+    end if
+end function
+! Equivalent to the above function, but for real numbers. Called through the "add_padding" interface.
+pure function add_padding_rk(og_array, window, left_only) result (new_array)
+    real(rk), dimension(:), intent(in) :: og_array
+    Integer, intent(in) :: window
+    logical, intent(in), optional :: left_only
+    real(rk), dimension(:), allocatable :: new_array
+    integer :: og_size, new_size, win
+    logical :: only_left
+    only_left = .false.
+    if (present(left_only)) then
+        if (left_only) only_left = .true.
+    end if
+
+    ! init new array
+    og_size = size(og_array) ! Consider using ubound(og_array, 1) for compatibility with 0-indexed arrays
+    win = window ! window can't be modified due to intent(in); win can.
+    if (og_size < win) win = og_size
+
+    if (only_left) then
+        new_size = win + og_size
+        allocate(new_array(new_size))
+        new_array(1:win) = og_array(1:win)
+        new_array(win+1:new_size) = og_array(:)
+    else
+        new_size = win + og_size + win
+        allocate(new_array(new_size))
+        new_array(1:win) = og_array(1:win)
+        new_array(new_size - win + 1 : new_size) = og_array(og_size - win + 1 : og_size)
+        new_array(win + 1 : new_size - win) = og_array(:)
+    end if
+end function
+
+subroutine pad2d_rk(arr, window)
+    real(rk), allocatable, intent(inout) :: arr(:,:)
+    integer, intent(in) :: window
+    real(rk), allocatable :: temp(:), newarr(:,:)
+    integer :: ncol, nrow, c
+    ncol = size(arr,2)
+    temp = add_padding(arr(:,1), window, left_only=.true.)
+    nrow = size(temp)
+    allocate(newarr(nrow, ncol))
+    newarr(:,1) = temp
+    do c = 2, ncol
+        newarr(:,c) = add_padding(arr(:,c), window, left_only=.true.)
+    end do
+    call move_alloc(newarr, arr)
+end subroutine pad2d_rk
+subroutine pad2d_int(arr, window)
+    integer, allocatable, intent(inout) :: arr(:,:)
+    integer, intent(in) :: window
+    integer, allocatable :: temp(:), newarr(:,:)
+    integer :: ncol, nrow, c
+    ncol = size(arr,2)
+    temp = add_padding(arr(:,1), window, left_only=.true.)
+    nrow = size(temp)
+    allocate(newarr(nrow, ncol))
+    newarr(:,1) = temp
+    do c = 2, ncol
+        newarr(:,c) = add_padding(arr(:,c), window, left_only=.true.)
+    end do
+    call move_alloc(newarr, arr)
+end subroutine pad2d_int
 
 end module mod_utility

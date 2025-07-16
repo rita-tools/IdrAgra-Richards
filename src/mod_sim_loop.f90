@@ -22,12 +22,33 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     real(rk) :: h_forecast
     real(rk), allocatable :: h_irr_day(:)
     character(len=10) :: date
+    logical, save :: warming_up
+
+    if (options%needs_warmup) then
+        warming_up = .true.
+        print *, "-----------------------------------------------------------------------"
+        print *, "                       Running warmup period...                        "
+        print *, "-----------------------------------------------------------------------"
+    else
+        warming_up = .false.
+    end if
 
     allocate(h_irr_day(options%tot_cells))
     doy = options%start_date%doy
     year = options%start_date%year
 
-    day_by_day: do d = 1, options%sim_length
+    day_by_day: do d = 1, options%warmup_days + options%sim_length
+
+        if (d > options%warmup_days .and. warming_up) then
+            warming_up = .false.
+            print *, "-----------------------------------------------------------------------"
+            print *, "            Warmup period ended. Starting simulation loop.             "
+            print *, "             From now on, output files will be generated.              "
+            print *, "-----------------------------------------------------------------------"
+            doy = options%start_date%doy
+            year = options%start_date%year
+        end if
+
         if (doy == 1) print *, "Simulating year", itoa(year), "..."
         if (arg%verbose) print *, "Simulating day", itoa(d), "..."
 
@@ -36,6 +57,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         cell_by_cell : do c = 1, options%tot_cells
             h_forecast = sum(w_ts%h_rain(d:min(d + params%fc_days, size(w_ts%h_rain, 1)), c)) ! sums rain from current day (d) to day d+fc_days. 
                                                                                               ! min(...,c) avoids unexpected behaviour in final days of simulation
+            ! Solves the balance for the current cell (c) on the current day (d)
             call solve_cell_balance(                                                                                 &
             &    w_ts%h_rain(d,c), w_ts%hum_min(d,c), w_ts%wind(d,c), h_forecast, w_ts%et0(d,c),                     &!<-- weather
             &    c_ts%id(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop
@@ -43,15 +65,17 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             &    h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c                                            )!<-- other
         end do cell_by_cell
 
-        call pass_outputs(w_ts, soil, c, d, date, h_irr_day, cell)
-!        call write_outputs(d, date, soil(:), cell, w_ts, h_irr_day)
-        call update_doy(doy, year)
+        ! Saves outputs for the current day (if not in warmup period)
+        if (.not. warming_up) call pass_outputs(w_ts, soil, c, d, date, h_irr_day, cell)
+
+        call update_doy(doy, year, warming_up)
     end do day_by_day
 
     print *, ''
     print *, "Simulation loop reached the end of the simulation period! Finalizing..."
 end subroutine execute_sim_loop
 
+! Acts as a link between the simulation loop and the output module.
 subroutine pass_outputs(w_ts, soil, c, d, date, h_irr_day, cell)
     type(cell_info), intent(in) :: cell(:)
     type(weather_time_series), intent(in) :: w_ts

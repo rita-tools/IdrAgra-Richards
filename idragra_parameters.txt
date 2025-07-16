@@ -9,7 +9,7 @@
 ########## Settings ##########
 
 #ProjectName: used to identify output files. If edited out or left blank, the name of the working folder is used instead.
-ProjectName =
+ProjectName = 
 
 # EU_date: governs the date format for both input and output dates. [T F] (T=true, F= false)
 	# EU_date = T --> all dates are in dd/mm/yyyy format
@@ -42,12 +42,26 @@ CapillaryFlag = F
 # RandSowDaysWind: number of days of window for sowing date randomization
 RandSowDaysWind = 0
 
-# ControlCells: IDs of control cells - the status of these cells is printed on screen at the end of simulation
+# ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 ControlCells = 2 1 4
 
-# TimeStep: how often outputs are printed. [daily, weekly, monthly, yearly]
-TimeStep = daily
+# NeedsWarmup: switch, external setting of initial soil moisture condition [T F] (T=true, F= false)
+	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
+	# NeedsWarmup = F --> initial moisture condition read from external file
+NeedsWarmup = T
+
+	# if T, specify: 
+	# WarmupYears: number of full years to run before the actual start of the simulation.
+	#	       Warmup years use the first year's weather and other data, copied.
+	WarmupYears = 1
+
+	# if F, specify:
+	# InitConditionFile: Name of the file which stores the initial moisture condition for each cell.
+	#		     Located in the SoilPath directory.
+	#		     If left blank, all soil layers are set to field capacity.
+	InitConditionFile = 
+	
 
 ########## Parameters ##########
 
@@ -89,6 +103,9 @@ IrrMethFileName = irrmethods.txt
 NoCrop = 0_empty_crop.tab
 
 ########## Output files ##########
+
+# TimeStep: how often outputs are printed. [daily, weekly, monthly, yearly]
+TimeStep = daily
 
 # OutputPath: Output folder's path
 OutputPath = Output\\

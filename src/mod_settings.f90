@@ -35,12 +35,13 @@ type file_paths
     character(len=32) :: temp_min ! min temperature filename (located in weath_fold)
     character(len=32) :: wind     ! wind speed filename (located in weath_fold)
 
-    character(len=32) :: soil_db   ! Name of the soil profiles database file (located in soil_fold)
-    character(len=32) :: land_db   ! Name of the landuse database file (located in land_fold)
-    character(len=32) :: cell_info ! Name of the file in which information for each simulation cell is found (located in the wd)
+    character(len=32) :: soil_db        ! Name of the soil profiles database file (located in soil_fold)
+    character(len=32) :: land_db        ! Name of the landuse database file (located in land_fold)
+    character(len=32) :: cell_info      ! Name of the file in which information for each simulation cell is found (located in the wd)
 
     character(len=32) :: no_crop          ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
     character(len=32) :: irr_methods_list ! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
+    character(len=32) :: init_condition   ! Name of the initial condition file (located in soil_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -54,10 +55,13 @@ type simulation_options
     integer, allocatable :: control_cells(:) ! IDs of control cells. Additional outputs are printed for these cells.
     character(len=1) :: separator            ! separator to use in .csv files - e.g. , ;
     character(len=16) :: time_step           ! time step for printing outputs - daily, weekly, monthly, yearly.
+    logical :: needs_warmup                  ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
+    integer :: warmup_years = 0              ! number of warmup years to run before starting the actual simulation.
 
-    ! calculated on runtime
+    ! calculated at runtime
     integer :: sim_length
     integer :: tot_cells
+    integer :: warmup_days
 end type
 type(simulation_options) :: options !GLOBAL VARIABLE!
 
@@ -181,7 +185,7 @@ subroutine read_settings_file(filename, opt, par, pth)
         line_n = line_n + 1
 
         call parse_input_line(line, label, val, comment)
-        if (label == '') cycle
+        if (label == '' .or. val == '') cycle
 
         select case (label)
 
@@ -217,7 +221,7 @@ subroutine read_settings_file(filename, opt, par, pth)
                 allocate(opt%control_cells(n_contr_cells))
                 read (val, *, iostat=ios) opt%control_cells
             case('projectname')
-                if (val /= '') read(val, *, iostat=ios) opt%proj_name
+                read(val, *, iostat=ios) opt%proj_name
             case('csvseparator')
                !read(val, *, iostat=ios) opt%separator
                 opt%separator = val(1:1) ! <-- safer option for a single character
@@ -228,6 +232,14 @@ subroutine read_settings_file(filename, opt, par, pth)
                             & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'"
                     stop
                 end if
+            case('needswarmup')
+                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                    opt%needs_warmup = .true.
+                else
+                    opt%needs_warmup = .false.
+                end if
+            case('warmupyears')
+                read(val, *, iostat=ios) opt%warmup_years
 
             ! ########## Parameters ##########
             case ('maxiterations')
@@ -288,8 +300,10 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%wind
             case ('irrmethfilename')
                 read(val, *, iostat=ios) pth%irr_methods_list
-            case ('NoCrop')
+            case ('nocrop')
                 read(val, *, iostat=ios) pth%no_crop
+            case ('initconditionfile')
+                read(val, *, iostat=ios) pth%init_condition
             case default
         end select
     end do

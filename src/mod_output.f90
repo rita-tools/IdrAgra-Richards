@@ -36,7 +36,8 @@ end subroutine print_iterations_log
 subroutine prepare_output_files(cell_i)
     type(cell_info), intent(in) :: cell_i(:)
     integer :: i
-
+    print *, ''
+    print *, 'Preparing output files...'
     ! Reads output files information from the database and stores them in 'file' variable
     call read_output_info(cell_i, file)
 
@@ -54,6 +55,7 @@ subroutine prepare_output_files(cell_i)
         close(file(i)%unit, status='delete')
         file(i)%unit = 0
     end do
+    print *, 'Output files are ready!'
 end subroutine prepare_output_files
 
 ! Fills the file() variable with column names and file names.
@@ -72,7 +74,6 @@ subroutine read_output_info(cell_i, f)
         if (.not. any(options%control_cells(:) == c)) cycle ! skips non-control cells
 
         n_layers = soil_db(cell_i(c)%soil_id)%num_layers
-        print *, "debug: cell", itoa(c), "has", n_layers, "layers, uses soil code", itoa(cell_i(c)%soil_id)
         allocate(columns(8 + 3*n_layers)) ! 8 hardcoded columns + 3 for each layer
         col_idx = 1
 

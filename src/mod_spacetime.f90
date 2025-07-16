@@ -90,12 +90,19 @@ logical pure function is_leap(year) result(result)
 end function is_leap
 
 ! updates doy and year to use in the next day of simulation
-pure subroutine update_doy(doy, year)
+pure subroutine update_doy(doy, year, warming_up)
     integer, intent(inout) :: doy, year
+    logical, intent(in), optional :: warming_up
+    logical :: cycle_same_year
+    cycle_same_year = .false.
+    if (present(warming_up)) then
+        if (warming_up) cycle_same_year = .true.
+    end if
+
     doy = doy + 1
     if (doy == merge(367, 366, is_leap(year))) then
         doy = 1
-        year = year + 1
+        if (.not. cycle_same_year) year = year + 1
     end if
 end subroutine update_doy
 

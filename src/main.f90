@@ -1,11 +1,12 @@
 program main
-use mod_utility ! for some reason using "only: VERSION, ftoa, rk" doesn't compile, although mod_initialization works fine doing that. todo: investigate
-use mod_initialization, only: initialize_sim, soil_status, cell_info, print_parameters, print_initial_condition
+use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile, although other modules works fine doing that. todo: investigate
+use mod_initialization, only: initialize_sim, soil_status, cell_info, print_parameters, &
+                            & print_initial_condition, pad_data_for_warmup
 use mod_cropcoeff, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files
 use mod_weather, only: weather_time_series
-use mod_settings, only: arg, look_for_arguments, print_arguments_help
+use mod_settings, only: arg, look_for_arguments, print_arguments_help, options
 implicit none
 
     type(weather_time_series) :: weather_ts
@@ -47,8 +48,14 @@ implicit none
     ! Opens all output files needed for this simulation
     call prepare_output_files(cell_i)
 
+    ! Pads data for warmup period if needed
+    if (options%needs_warmup) call pad_data_for_warmup(weather_ts, crop_ts)
+
     if (arg%preview) call print_parameters()        ! prints most parameters on screen
     if (arg%verbose) call print_initial_condition() ! prints starting condition for control cells on screen
+
+    print *, ''
+    print *, "Simulation initialization complete."
 
     print *, ''
     print*, "======================================================================="
