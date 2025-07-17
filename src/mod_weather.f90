@@ -116,33 +116,33 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
 
     ! (a) Calculates atmospheric parameters
     T_ave=(T_max+T_min)/2.!
-    press_atm=101.3*((293-0.0065*alt_ws)/293)**5.26 ! atmospheric pressure at alt_ws m a.s.l. [kPa] !
-    gamma=0.665E-3*press_atm ! psycometric const [kPa °C-1]!
-    SVP_max=0.6108*EXP(17.27*T_max/(T_max+237.3)) ! saturation vapour pressure at T_max [kPa]!
-    SVP_min=0.6108*EXP(17.27*T_min/(T_min+237.3)) ! saturation vapour pressure at T_min [kPa]!
-    SVP_ave=(SVP_max+SVP_min)/2. ! daily average saturation vapour pressure [kPa]!
-    delta_T = 4098*(0.6108*EXP(17.27*T_ave/(T_ave+237.3))) ! numerator of slope of saturation vapour pressure curve
-    delta = delta_T/(T_ave+237.3)**2 ! slope of saturation vapour pressure curve [kPa °C-1]!
-    VP_act=(SVP_min*(HUM_max/100)+SVP_max*(HUM_min/100))/2. ! actual vapour pression [kPa]!
+    press_atm=101.3_rk*((293._rk-0.0065_rk*alt_ws)/293._rk)**5.26_rk ! atmospheric pressure at alt_ws m a.s.l. [kPa] !
+    gamma=0.665E-3_rk*press_atm ! psycometric const [kPa °C-1]!
+    SVP_max=0.6108_rk*EXP(17.27_rk*T_max/(T_max+237.3_rk)) ! saturation vapour pressure at T_max [kPa]!
+    SVP_min=0.6108_rk*EXP(17.27_rk*T_min/(T_min+237.3_rk)) ! saturation vapour pressure at T_min [kPa]!
+    SVP_ave=(SVP_max+SVP_min)/2._rk ! daily average saturation vapour pressure [kPa]!
+    delta_T = 4098._rk*(0.6108_rk*EXP(17.27_rk*T_ave/(T_ave+237.3_rk))) ! numerator of slope of saturation vapour pressure curve
+    delta = delta_T/(T_ave+237.3_rk)**2._rk ! slope of saturation vapour pressure curve [kPa °C-1]!
+    VP_act=(SVP_min*(HUM_max/100._rk)+SVP_max*(HUM_min/100))/2._rk ! actual vapour pression [kPa]!
 
     ! (b) Calculates net solar radiation
-    alat=pi/180*lat_ws ! latitude in radians
-    DR=1.+0.033*COS(2*pi*doy/365) ! inverse distance between Earth and Sun ! todo, %PS%: use 366 for leap years (after v2 testing)
-    DL=0.409*SIN((2*pi*doy/365)-1.39) ! solar declination                  ! todo, %PS%: use 366 for leap years (after v2 testing)
+    alat=pi/180._rk*lat_ws ! latitude in radians
+    DR=1._rk+0.033_rk*COS(2._rk*pi*doy/365) ! inverse distance between Earth and Sun ! todo, %PS%: use 366 for leap years (after v2 testing)
+    DL=0.409*SIN((2*pi*doy/365)-1.39_rk) ! solar declination                  ! todo, %PS%: use 366 for leap years (after v2 testing)
     omegaS=ACOS(-TAN(alat)*TAN(DL)) ! sunset hour angle
-    RA_T=24.0*60.0/pi*cost_sol*DR !
+    RA_T=24.0_rk*60.0_rk/pi*cost_sol*DR !
     RA=RA_T*(omegaS*SIN(alat)*SIN(DL)+COS(alat)*COS(DL)*SIN(omegaS)) ! extraterrestrial radiation [MJ m-2 day-1]!
-    RSO=((a_s+b_s)+2E-5*alt_ws)*RA ! clear-sky solar radiation at lat_ws [MJ m-2 h-1]
+    RSO=((a_s+b_s)+2E-5_rk*alt_ws)*RA ! clear-sky solar radiation at lat_ws [MJ m-2 h-1]
     RNS=(1-albedo)*Rad_sol ! net solar (shortwave) radiation [MJ m-2 day-1]!
-    RNL_T1=sigma*((T_max+273.16)**4+(T_min+273.16)**4)/2.!
-    RNL_T2=RNL_T1*(0.34-0.14*SQRT(VP_act))!
-    RNL=RNL_T2*(1.35*Rad_sol/RSO-0.35) ! net longwave radiation [MJ m-2 day-1]!
+    RNL_T1=sigma*((T_max+273.16_rk)**4+(T_min+273.16_rk)**4._rk)/2._rk!
+    RNL_T2=RNL_T1*(0.34_rk-0.14_rk*SQRT(VP_act))!
+    RNL=RNL_T2*(1.35_rk*Rad_sol/RSO-0.35_rk) ! net longwave radiation [MJ m-2 day-1]!
     RN=RNS-RNL ! net radiation [MJ m-2 day-1]
 
     ! (c) Calculates reference evapotranspiration
     W1=0.408*delta*RN ! G is small at daily scale 
-    W2=gamma*900/(T_ave+273.)*Wind_vel*(SVP_ave-VP_act)
-    W3=(delta+gamma*(1.+canopy_res*Wind_vel/208))
+    W2=gamma*900._rk/(T_ave+273._rk)*Wind_vel*(SVP_ave-VP_act)
+    W3=(delta+gamma*(1._rk+canopy_res*Wind_vel/208._rk))
     et0=(W1+W2)/W3
 
     ! corrects negative ET0 values

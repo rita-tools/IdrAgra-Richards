@@ -526,7 +526,7 @@ subroutine pad2d_real(arr, window)
     nrep = window / og_size
 
     if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d._rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
         print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
     end if
 
@@ -558,7 +558,7 @@ subroutine pad2d_int(arr, window)
     nrep = window / og_size
 
     if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d._rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
         print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
     end if
 

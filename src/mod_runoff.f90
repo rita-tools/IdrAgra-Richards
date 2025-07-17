@@ -29,7 +29,7 @@ pure function get_runoff(cn, h_rain) result(runoff)
     real(rk), intent(in) :: cn, h_rain
     real(rk) :: s, init_abs, runoff
 
-    s = 25.4 * (1000.0/cn - 10._rk)
+    s = 25.4 * (1000._rk/cn - 10._rk)
     init_abs = 0.2 * s
     if (h_rain <= init_abs) then
         runoff = 0.0
@@ -65,8 +65,8 @@ pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any be
     real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
-    cn3 = cn * exp(0.00673*(100._rk- cn))
-    cn_adj = ((cn3 - cn)/3._rk)*(1._rk- 2.0*exp(-13.86*slope)) + cn
+    cn3 = cn * exp(0.00673_rk*(100._rk- cn))
+    cn_adj = ((cn3 - cn)/3._rk)*(1._rk- 2._rk*exp(-13.86_rk*slope)) + cn
 end function adjust_by_slope
 
 ! Mirrors the IdrAgrav2 function. todo : after testing, change! Shouldn't this be taken into account by hydr. condition?
@@ -97,8 +97,8 @@ pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj)
         ! cn1 is to be used for dry soil (~wilting point) --> more infiltration
         ! cn3 is to be used for wet soil (~field capacity)--> less infiltration
         ! cn1 and cn3 values are obtained empirically, so that cn3 > cn > cn1:
-    cn1 = cn - ((20.0*(100._rk- cn))/(100._rk- cn + exp(2.533 - 0.0636*(100._rk- cn))))
-    cn3 = cn * exp(0.00673*(100._rk- cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.
+    cn1 = cn - ((20._rk*(100._rk- cn))/(100._rk- cn + exp(2.533_rk - 0.0636_rk*(100._rk- cn))))
+    cn3 = cn * exp(0.00673_rk*(100._rk - cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.
     t_ = h_ / soil_db(s_id)%thickness(1)
     t_wp = soil_db(s_id)%t_wp(1)
     t_fc = soil_db(s_id)%t_fc(1)

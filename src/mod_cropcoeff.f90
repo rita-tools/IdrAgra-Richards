@@ -707,7 +707,7 @@ function calcKcbCorrFact(RHmin, Wind, hc) result(kcbCorrFact)
         hc = 10
     end if
 
-    kcbCorrFact = (0.04 * (Wind - 2) - 0.004 * (RHmin - 45)) * (hc / 3) ** 0.3
+    kcbCorrFact = (0.04_rk * (Wind - 2._rk) - 0.004_rk * (RHmin - 45._rk)) * (hc / 3._rk) ** 0.3_rk
 end function
 
 end module mod_cropcoeff

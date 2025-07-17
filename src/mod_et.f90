@@ -51,8 +51,8 @@ end function get_wet_fraction
 pure function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
     real(rk), intent(in) :: wind, hum_min, height, kcb
     real(rk) :: Kc_max1, Kc_max2, kc_max
-    Kc_max1 = 1.2 + (0.04 * (wind - 2._rk) - 0.004 * (hum_min - 45._rk)) * ((height / 3._rk)**0.3)
-    Kc_max2 = kcb + 0.05
+    Kc_max1 = 1.2_rk + (0.04_rk * (wind - 2._rk) - 0.004_rk * (hum_min - 45._rk)) * ((height / 3._rk)**0.3_rk)
+    Kc_max2 = kcb + 0.05_rk
     kc_max = max(Kc_max1, Kc_max2)
 end function fao56_eq72
 
@@ -65,7 +65,7 @@ pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     f_covered = max(0._rk, min(1._rk, ((kcb - kc_min)/(kc_max - kc_min))**(1._rk+ 0.5*h))) ! FAO 56 eq. 76
                                                                                       ! Sometimes results are unrealistic (too low).
                                                                                       ! todo: verify goodness + alternatives.
-    f_exposed = 1._rk- f_covered
+    f_exposed = 1._rk - f_covered
 end function get_exposed_fraction
 
 pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
@@ -117,7 +117,7 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
     integer :: i
     logical, save :: warned = .false.
 
-    lyr(:)%k_expl = 0._rk! resets k_expl for all layers
+    lyr(:)%k_expl = 0.0 ! resets k_expl for all layers
     root_z = root_z_m * 1000._rk! m to mm
 
     if (root_z == 0._rk) then
