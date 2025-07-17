@@ -710,7 +710,8 @@ subroutine read_crop_file(parFilePath, crop)
             elseif (ncols == 5) then
                 !print *,'read row 5',trim(label)
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i)
+                read(val,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), &
+                                    & crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0
@@ -719,7 +720,8 @@ subroutine read_crop_file(parFilePath, crop)
             ELSEif (ncols == 6) then
                 !print *,'read row 6'
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i)
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                          & crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
@@ -727,27 +729,23 @@ subroutine read_crop_file(parFilePath, crop)
             ELSEif (ncols == 7) then
                 !print *,'read row 7'
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                          & crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 8) then
                 !print *,'read row 8'
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
-                                crop%cn_prog(i),&
-                                crop%fc_prog(i),&
-                                crop%r_stress(i)
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                          &crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i)
                 crop%ky_prog(i) = no_value
                 i=i+1
             ELSEif (ncols == 9) then
                 !print *,'read row 9'
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), crop%root_z_prog(i),&
-                                        crop%cn_prog(i),&
-                                        crop%fc_prog(i),&
-                                        crop%r_stress(i),&
-                                        crop%ky_prog(i)
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                          & crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i), crop%ky_prog(i)
                 i=i+1
             end if
         end if

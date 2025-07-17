@@ -23,7 +23,7 @@ pure function adjust_p(h_et0, kc_max, kcb, c_id) result(p)
                                      ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
                                      ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
                                      ! On the other hand, few does have an effect on the field's micro-climate. Todo: figure this out at last
-    p = max(0.1, min(0.8, crop_db(c_id)%p_raw + 0.04 * (5.0 - (h_e_pot + h_t_pot))))
+    p = max(0.1_rk, min(0.8_rk, crop_db(c_id)%p_raw + 0.04_rk * (5._rk- (h_e_pot + h_t_pot))))
 end function adjust_p
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
@@ -36,7 +36,7 @@ pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result
         fw_new = 1.0
     else if (h_rain > params%signif_rain .and. h_irr > 0) then
         ! weighted average, as suggested by FAO56
-        fw_new = ((h_rain - params%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2.0 !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+        fw_new = ((h_rain - params%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2._rk!todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
     else if (h_rain > params%signif_rain .and. h_irr == 0) then
         fw_new = 1.0
     else if (h_rain < params%signif_rain .and. h_irr > 0) then
@@ -51,7 +51,7 @@ end function get_wet_fraction
 pure function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
     real(rk), intent(in) :: wind, hum_min, height, kcb
     real(rk) :: Kc_max1, Kc_max2, kc_max
-    Kc_max1 = 1.2 + (0.04 * (wind - 2.0) - 0.004 * (hum_min - 45.0)) * ((height / 3.0)**0.3)
+    Kc_max1 = 1.2 + (0.04 * (wind - 2._rk) - 0.004 * (hum_min - 45._rk)) * ((height / 3._rk)**0.3)
     Kc_max2 = kcb + 0.05
     kc_max = max(Kc_max1, Kc_max2)
 end function fao56_eq72
@@ -62,10 +62,10 @@ pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     real(rk) :: f_exposed, kc_min, f_covered
     kc_min = params%kc_min
 
-    f_covered = max(0.0, min(1.0, ((kcb - kc_min)/(kc_max - kc_min))**(1.0 + 0.5*h))) ! FAO 56 eq. 76
+    f_covered = max(0._rk, min(1._rk, ((kcb - kc_min)/(kc_max - kc_min))**(1._rk+ 0.5*h))) ! FAO 56 eq. 76
                                                                                       ! Sometimes results are unrealistic (too low).
                                                                                       ! todo: verify goodness + alternatives.
-    f_exposed = 1.0 - f_covered
+    f_exposed = 1._rk- f_covered
 end function get_exposed_fraction
 
 pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
@@ -117,10 +117,10 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
     integer :: i
     logical, save :: warned = .false.
 
-    lyr(:)%k_expl = 0.0 ! resets k_expl for all layers
-    root_z = root_z_m * 1000.0 ! m to mm
+    lyr(:)%k_expl = 0._rk! resets k_expl for all layers
+    root_z = root_z_m * 1000._rk! m to mm
 
-    if (root_z == 0.0) then
+    if (root_z == 0._rk) then
         lyr(:)%et_frac = 0.0
         return ! exits early if no crop is growing
     end if
@@ -133,9 +133,9 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
     do i = 1, size(lyr)
         depth = depth + soil_db(s_id)%thickness(i)
         if (depth >= root_z) then
-            lyr(i)%k_expl = 1.0 - (depth - root_z) / soil_db(s_id)%thickness(i) ! partly explored layer
+            lyr(i)%k_expl = 1._rk- (depth - root_z) / soil_db(s_id)%thickness(i) ! partly explored layer
         else
-            lyr(i)%k_expl = 1.0                                                 ! fully explored layer(s)
+            lyr(i)%k_expl = 1._rk                                                ! fully explored layer(s)
         end if
         w(i) = get_weight(c_id, depth, soil_db(s_id)%thickness(i), lyr(i)%k_expl)
         sum_w = sum_w + w(i)
@@ -160,7 +160,7 @@ pure function get_weight(c_id, depth, thickness, k_expl) result(w)
     real(rk), intent(in) :: depth, thickness, k_expl
     integer, intent(in) :: c_id
     real(rk) :: w, avg_lay_depth
-    avg_lay_depth = depth - thickness / 2.0 ! depth of the layer's center. todo: change approach:
+    avg_lay_depth = depth - thickness / 2._rk! depth of the layer's center. todo: change approach:
                                             ! this works, but leads to unrealistic scenarios, like
                                             ! lyr(1)%et increasing when decreasing to lyr(2)%thickness (even if root is in lyr(3))
     w = exp(-crop_db(c_id)%root_distrib * sqrt(avg_lay_depth)) * thickness * k_expl

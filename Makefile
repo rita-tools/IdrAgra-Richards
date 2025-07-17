@@ -8,7 +8,12 @@ GIT_VERSION := $(shell git describe --abbrev=4 --dirty --always --tags)
 
 # Fortran compiler and flags
 FC = gfortran
-FFLAGS = -g -O0 #-Wall -fcheck=all #(useful for debugging)
+
+# For release:
+# FFLAGS = -g -O0 -Wall -fcheck=all #(useful for debugging)
+
+# For debugging:
+#FFLAGS = -Og -fimplicit-none  -Wall  -Wline-truncation  -Wcharacter-truncation  -Wsurprising  -Waliasing  -Wimplicit-interface  -Wunused-parameter  -fwhole-file  -fcheck=all  -std=f2008  -pedantic  -fbacktrace -ffree-form
 
 # List of file names, without extension, separated by space
 FILES = mod_utility mod_spacetime mod_settings mod_databases mod_weather mod_cropcoeff mod_cn_table mod_initialization mod_output mod_runoff mod_et mod_percolation mod_irrigation mod_solve_balance mod_sim_loop

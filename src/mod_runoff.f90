@@ -18,9 +18,9 @@ pure function calc_interception(h_above_canopy, lai, c_id) result(h_intercept)
     if (lai == 0 .or. h_above_canopy == 0) then
         h_intercept = 0.0
     else
-        f_covered = min(1.0, lai/3.0) ! todo: consider moving to an interception model that uses fao's f_covered formula (already calculated in get_exposed_fraction)
+        f_covered = min(1._rk, lai/3._rk) ! todo: consider moving to an interception model that uses fao's f_covered formula (already calculated in get_exposed_fraction)
         a = crop_db(c_id)%a_intercept
-        h_intercept = a * lai * (1.0 - (1.0 / (1.0 + ((f_covered * h_above_canopy) /(a * lai)))))
+        h_intercept = a * lai * (1._rk- (1._rk/ (1._rk+ ((f_covered * h_above_canopy) /(a * lai)))))
     end if
 end function
 
@@ -29,7 +29,7 @@ pure function get_runoff(cn, h_rain) result(runoff)
     real(rk), intent(in) :: cn, h_rain
     real(rk) :: s, init_abs, runoff
 
-    s = 25.4 * (1000.0/cn - 10.0)
+    s = 25.4 * (1000.0/cn - 10._rk)
     init_abs = 0.2 * s
     if (h_rain <= init_abs) then
         runoff = 0.0
@@ -65,8 +65,8 @@ pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any be
     real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
-    cn3 = cn * exp(0.00673*(100.0 - cn))
-    cn_adj = ((cn3 - cn)/3.0)*(1.0 - 2.0*exp(-13.86*slope)) + cn
+    cn3 = cn * exp(0.00673*(100._rk- cn))
+    cn_adj = ((cn3 - cn)/3._rk)*(1._rk- 2.0*exp(-13.86*slope)) + cn
 end function adjust_by_slope
 
 ! Mirrors the IdrAgrav2 function. todo : after testing, change! Shouldn't this be taken into account by hydr. condition?
@@ -75,14 +75,14 @@ pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     integer, intent(in) :: cn_residue
     real(rk) :: cn_adj
 
-    if (cn_input_pheno == 0.0) then
+    if (cn_input_pheno == 0._rk) then
         cn_adj = cn_residue ! soil cover = 0 (bare soil)
-    else if (cn_input_pheno == 1.0) then
+    else if (cn_input_pheno == 1._rk) then
         cn_adj = cn              ! soil cover = 1 (growing phase) ! currently manually silenced by setting cn_input_pheno = 1
-    else if (cn_input_pheno == 2.0) then ! soil cover = 2 (peak)
-        cn_adj = 2.0 * cn - cn_residue
+    else if (cn_input_pheno == 2._rk) then ! soil cover = 2 (peak)
+        cn_adj = 2._rk* cn - cn_residue
     else
-        cn_adj = 100.0 ! todo: this case should not happen, but since cn_pheno was changed from integer to real, it is needed for testing.
+        cn_adj = 100._rk! todo: this case should not happen, but since cn_pheno was changed from integer to real, it is needed for testing.
                        !       eventually move to a system that uses real numbers, so that cn_pheno can be treated in cropcoeff as lai or similar, with a continuous range.
     end if
 end function adjust_by_pheno
@@ -97,13 +97,13 @@ pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj)
         ! cn1 is to be used for dry soil (~wilting point) --> more infiltration
         ! cn3 is to be used for wet soil (~field capacity)--> less infiltration
         ! cn1 and cn3 values are obtained empirically, so that cn3 > cn > cn1:
-    cn1 = cn - ((20.0*(100.0 - cn))/(100.0 - cn + exp(2.533 - 0.0636*(100.0 - cn))))
-    cn3 = cn * exp(0.00673*(100.0 - cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.
+    cn1 = cn - ((20.0*(100._rk- cn))/(100._rk- cn + exp(2.533 - 0.0636*(100._rk- cn))))
+    cn3 = cn * exp(0.00673*(100._rk- cn)) ! not the same as cn3 used earlier. Here cn is slope-adjusted, and cn3 is too.
     t_ = h_ / soil_db(s_id)%thickness(1)
     t_wp = soil_db(s_id)%t_wp(1)
     t_fc = soil_db(s_id)%t_fc(1)
     t_sat = soil_db(s_id)%t_sat(1)
-    t_midway = t_wp + (2.0/3.0)*(t_fc - t_wp)
+    t_midway = t_wp + (2.0/3._rk)*(t_fc - t_wp)
 
     if (t_ <= t_wp) then
         cn_adj = cn1
@@ -112,9 +112,9 @@ pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj)
     else if (t_ < t_fc) then
         cn_adj = ((cn3 - cn)/(t_fc - t_midway))*(t_ - t_midway) + cn
     else if (t_ < t_sat) then
-        cn_adj = ((95.0 - cn3)/(t_sat - t_fc))*(t_ - t_fc) + cn3 ! when t_ = t_fc, cn_adj = cn3
+        cn_adj = ((95._rk- cn3)/(t_sat - t_fc))*(t_ - t_fc) + cn3 ! when t_ = t_fc, cn_adj = cn3
     else !if (t_ >= t_sat) then
-        cn_adj = 95.0 ! todo: change to 100? Note that for cn=90 and slope = 0.05, cn3 is already ~96, > 95
+        cn_adj = 95._rk! todo: change to 100? Note that for cn=90 and slope = 0.05, cn3 is already ~96, > 95
     end if 
 end function adjust_by_moisture
 

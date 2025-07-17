@@ -66,7 +66,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         end do cell_by_cell
 
         ! Saves outputs for the current day (if not in warmup period)
-        if (.not. warming_up) call pass_outputs(w_ts, soil, c, d, date, h_irr_day, cell)
+        if (.not. warming_up) call pass_outputs(w_ts, soil, d, date, h_irr_day, cell)
 
         call update_doy(doy, year, warming_up)
     end do day_by_day
@@ -76,11 +76,11 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 end subroutine execute_sim_loop
 
 ! Acts as a link between the simulation loop and the output module.
-subroutine pass_outputs(w_ts, soil, c, d, date, h_irr_day, cell)
+subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, cell)
     type(cell_info), intent(in) :: cell(:)
     type(weather_time_series), intent(in) :: w_ts
     type(soil_status), intent(in) :: soil(:)
-    integer, intent(in) :: d, c
+    integer, intent(in) :: d
     character(len=10), intent(in) :: date
     real(rk), intent(in) :: h_irr_day(:)
 

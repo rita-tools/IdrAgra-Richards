@@ -29,7 +29,9 @@ implicit none
     print *, "This is a work in progress, and might not work as expected."
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
 
-    if (VERSION == "unknown") print *, "Release version is unknown. If you compiled the code yourself, doublecheck the Makefile."
+    if (VERSION == "unknown") then
+        print *, "Release version is unknown. If you compiled the code yourself, doublecheck the Makefile."
+    end if
 
     ! Looks for command line arguments and stores them in global variable 'arg'
     call look_for_arguments()

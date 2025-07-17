@@ -227,7 +227,8 @@ subroutine read_settings_file(filename, opt, par, pth)
                 opt%separator = val(1:1) ! <-- safer option for a single character
             case('timestep')
                 read(val, *, iostat=ios) opt%time_step
-                if (opt%time_step /= 'daily' .and. opt%time_step /= 'weekly' .and. opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
+                if (opt%time_step /= 'daily' .and. opt%time_step /= 'weekly' .and. &
+                  & opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
                     print *, "Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
                             & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'"
                     stop

@@ -63,7 +63,7 @@ subroutine solve_cell_balance(h_rain, hum_min, wind, h_forecast, h_et0, &!<--wea
     end if
     h_intercept = calc_interception(h_rain + h_irr_above, lai, c_id)
     h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
-    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0.0)
+    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
 
     ! Calculates runoff of rain and/or irrigation
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_pheno)
@@ -111,7 +111,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     real(rk), save :: h_perc  ! "save" attribute allows to pass h_perc to next layer
     h_sat = soil_db(s_id)%t_sat(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
-    h_inf_pond = 0.0 ! resets infiltration from pond
+    h_inf_pond = 0._rk! resets infiltration from pond
     h_og  = lyr%h_                 ! h_ at the end of the previous time-step ("original").
     h_before_it = lyr%h_           ! Similar to h_og, but already includes infiltration and percolation from the previous layer.
                                    ! todo: find a way to avoid this variable, its messy
@@ -125,7 +125,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
     if (lyr_n == 1 .and. h_pond > 0) then
         h_pond = h_pond + h_rain + h_irr
-        h_perc = 0.0 ! resets percolation (todo: redundant?)
+        h_perc = 0._rk! resets percolation (todo: redundant?)
     else if (lyr_n == 1) then
         h_before_it = lyr%h_ + h_rain + h_irr ! This potentially causes moisture in the first layer to exceed saturation.
                                               ! This happens because CN is adjusted for moisture only at the beginning of the day.
@@ -141,7 +141,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
     h_old = lyr%h_  ! h_ obtained two iterations ago
     h_new = lyr%h_  ! h_ obtained after last iteration
-    h_    = lyr%h_  ! calculated after each iteration as ((h_new + h_old) / 2.0 + h_og) / 2.0
+    h_    = lyr%h_  ! calculated after each iteration as ((h_new + h_old) / 2._rk+ h_og) / 2.0
                     ! Balance components (e, t, perc, inf_pond) are calculated using this value,
                     ! , which represents the average moisture throughout the hour.
                     ! todo: try h_ = (lyr%h_ + h_before_it)/2
@@ -176,7 +176,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
         ! checks whether stable-state has been reached
         if (abs(h_new - h_old) > params%h_converg) then
             ! steady state not reached. Updating h_ to be used in the next iteration
-            lyr%h_ = ((h_new + h_old) / 2.0 + h_og) / 2.0 ! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
+            lyr%h_ = ((h_new + h_old) / 2._rk+ h_og) / 2._rk! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
 
             if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
@@ -211,7 +211,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     end if
 
     ! Updates outputs using the values obtained in the last iteration
-    if (lyr_n == 1) h_inf = merge(h_inf_pond, h_rain+h_irr, h_inf_pond > 0.0)
+    if (lyr_n == 1) h_inf = merge(h_inf_pond, h_rain+h_irr, h_inf_pond > 0._rk)
     h_pond = h_pond - h_inf_pond
     lyr%h_ = h_new
     lyr%h_t_24(hr) = h_t

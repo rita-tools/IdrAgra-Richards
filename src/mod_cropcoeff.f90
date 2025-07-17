@@ -68,15 +68,15 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         ! todo: verify if there are any missing values (here v4 fills again, but should be redundant as its done in computeCropSeq_v4)
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
-        gdd = gdd *       merge(1.0, 0.0, is_growing)
-        lai = lai *       merge(1.0, 0.0, is_growing)
-        hc = hc *         merge(1.0, 0.0, is_growing)
-        kcb = kcb *       merge(1.0, 0.0, is_growing)
-        sr = sr *         merge(1.0, 0.0, is_growing)
-        ky = ky *         merge(1.0, 0.0, is_growing)
-        cn = cn *         merge(1.0, 0.0, is_growing)
-        fc = fc *         merge(1.0, 0.0, is_growing)
-        r_stress=r_stress*merge(1.0, 0.0, is_growing)
+        gdd = gdd *       merge(1._rk, 0._rk, is_growing)
+        lai = lai *       merge(1._rk, 0._rk, is_growing)
+        hc = hc *         merge(1._rk, 0._rk, is_growing)
+        kcb = kcb *       merge(1._rk, 0._rk, is_growing)
+        sr = sr *         merge(1._rk, 0._rk, is_growing)
+        ky = ky *         merge(1._rk, 0._rk, is_growing)
+        cn = cn *         merge(1._rk, 0._rk, is_growing)
+        fc = fc *         merge(1._rk, 0._rk, is_growing)
+        r_stress=r_stress*merge(1._rk, 0._rk, is_growing)
 
         where (kcb < kc_min) kcb = kc_min ! %PS% added to avoid some problems in exposed fraction calculation. Consider changing logic elsewhere
 
@@ -332,7 +332,7 @@ function computeParamsDistro_v4(T_GDD_corr, GDDList, pValueList) result(parValue
         
         !infPoints(n)=gddTest(n)
         ! get ascendent points
-        idx = pack([(i,i=1,n)],infPoints == 1.0,[(0,i=1,n)])
+        idx = pack([(i,i=1,n)],infPoints == 1._rk,[(0,i=1,n)])
         do j=1,size(idx)
             if (idx(j) == 0) then
                 exit

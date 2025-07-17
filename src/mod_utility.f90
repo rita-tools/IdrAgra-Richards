@@ -10,11 +10,11 @@ public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_p
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
-!integer, parameter :: rk = real32 ! former 'kind(1.0)'
+!integer, parameter :: rk = real32 ! former 'kind(1._rk)'
 integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
-real(rk), parameter :: no_value = -9999.0 ! useful in merge() statements when arguments "must be the same type and kind"
+real(rk), parameter :: no_value = -9999._rk! useful in merge() statements when arguments "must be the same type and kind"
 real(rk), parameter :: pi = 3.1415926535897932384626433832795
 
 character(len=7) :: os
@@ -24,15 +24,11 @@ character(len=2) :: delimiter
 character(len=*), parameter :: VERSION = "unknown"
 
 interface add_padding
-    module procedure add_padding_int, add_padding_rk
-end interface
-
-interface swap_array
-    module procedure swap_array_int, swap_array_rk
+    module procedure add_padding_int, add_padding_real
 end interface
 
 interface pad2d
-    module procedure pad2d_int, pad2d_rk
+    module procedure pad2d_int, pad2d_real
 end interface
 
 contains
@@ -456,23 +452,6 @@ subroutine get_work_folder_name(folder_name)
     folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
 end subroutine get_work_folder_name
 
-subroutine swap_array_int(src, dest)
-    ! Swaps contents of src into dest, reallocating dest as needed
-    integer, allocatable, intent(in)  :: src(:)
-    integer, allocatable, intent(inout) :: dest(:)
-    if (allocated(dest)) deallocate(dest)
-    allocate(dest(size(src)))
-    dest = src
-end subroutine swap_array_int
-subroutine swap_array_rk(src, dest)
-    ! Swaps contents of src into dest, reallocating dest as needed
-    real(rk), allocatable, intent(in)  :: src(:)
-    real(rk), allocatable, intent(inout) :: dest(:)
-    if (allocated(dest)) deallocate(dest)
-    allocate(dest(size(src)))
-    dest = src
-end subroutine swap_array_rk
-
 ! e.g. add_padding([2,3,4,5], 2) returns [2,3,2,3,4,5,4,5] (or [2,3,2,3,4,5] if left_only)
 pure function add_padding_int(og_array, window, left_only) result (new_array)
     integer, dimension(:), intent(in) :: og_array
@@ -505,7 +484,7 @@ pure function add_padding_int(og_array, window, left_only) result (new_array)
     end if
 end function
 ! Equivalent to the above function, but for real numbers. Called through the "add_padding" interface.
-pure function add_padding_rk(og_array, window, left_only) result (new_array)
+pure function add_padding_real(og_array, window, left_only) result (new_array)
     real(rk), dimension(:), intent(in) :: og_array
     Integer, intent(in) :: window
     logical, intent(in), optional :: left_only
@@ -536,18 +515,18 @@ pure function add_padding_rk(og_array, window, left_only) result (new_array)
     end if
 end function
 
-subroutine pad2d_rk(arr, window)
+subroutine pad2d_real(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
-    real(rk), allocatable :: temp(:), newarr(:,:)
-    integer :: ncol, nrow, c, og_size, nrep, leftover, i, pos
+    real(rk), allocatable :: newarr(:,:)
+    integer :: ncol, nrow, c, og_size, nrep, i, pos
 
     ncol = size(arr,2)
     og_size = size(arr(:,1))
     nrep = window / og_size
 
     if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d_rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Warning: pad2d._rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
         print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
     end if
 
@@ -566,20 +545,20 @@ subroutine pad2d_rk(arr, window)
     end do
 
     call move_alloc(newarr, arr)
-end subroutine pad2d_rk
+end subroutine pad2d_real
 
 subroutine pad2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
-    integer, allocatable :: temp(:), newarr(:,:)
-    integer :: ncol, nrow, c, og_size, nrep, leftover, i, pos
+    integer, allocatable :: newarr(:,:)
+    integer :: ncol, nrow, c, og_size, nrep, i, pos
 
     ncol = size(arr,2)
     og_size = size(arr(:,1))
     nrep = window / og_size
 
     if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d_rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Warning: pad2d._rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
         print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
     end if
 

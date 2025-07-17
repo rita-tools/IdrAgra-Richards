@@ -146,7 +146,7 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     et0=(W1+W2)/W3
 
     ! corrects negative ET0 values
-    if (et0 < 0.0) et0 = 0.0
+    if (et0 < 0._rk) et0 = 0.0
 
 end function ET_reference
 

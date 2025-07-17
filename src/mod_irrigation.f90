@@ -36,7 +36,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
                 h_wp_lyr = soil_db(s_id)%t_wp(i) * soil_db(s_id)%thickness(i)
                 raw_lyr = (h_fc_lyr - h_wp_lyr) * p
                 h_threshold = h_threshold + (h_fc_lyr - raw_lyr * irr_db(method)%trigger) * lyr(i)%et_frac
-                h_irr_day = h_irr_day + max(0.0, (h_fc_lyr - lyr(i)%h_) / irr_db(method)%eff)
+                h_irr_day = h_irr_day + max(0._rk, (h_fc_lyr - lyr(i)%h_) / irr_db(method)%eff)
             end do
         case (4) ! "Scheduled" mode: date and amount of each irrigation event are read in input. Method efficiency and current soil moisture are ignored.
             ! todo: check behaviour if no irrigations are scheduled
@@ -45,7 +45,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
                 h_irr_day = irr_schedule%h_irr(schedule_num) ! uses the ordinal number to get h_irr_day for that irrigation event
                 h_threshold = 99999 ! --> irrigation is always triggered, regardless of h_mean
             else
-                h_threshold = 0.0   ! --> irrigation is never triggered, regardless of h_mean
+                h_threshold = 0._rk  ! --> irrigation is never triggered, regardless of h_mean
             end if
         case default !todo: implement more simulation modes
             print *, date, " - Warning: Invalid simulation mode (",trim(adjustl(itoa(options%sim_mode))),"). &
@@ -53,7 +53,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
             h_threshold = 0.0
     end select
 
-    if (h_mean >= h_threshold) h_irr_day = 0.0 ! Checks whether soil moisture is low enough to trigger the irrigation event
+    if (h_mean >= h_threshold) h_irr_day = 0._rk! Checks whether soil moisture is low enough to trigger the irrigation event
                                                ! if moisture IS NOT below the threshold, irrigation is not triggered --> h_irr_day is overwritten.
 end function
 
