@@ -1,3 +1,11 @@
+.PHONY: default all
+
+default:
+	$(MAKE) cleanall
+	$(MAKE) $(APPNAME) debug=$(debug)
+
+all: $(APPNAME)
+
 APPNAME = idragra_v3
 EXT = .f90
 SRCDIR = src
@@ -9,11 +17,11 @@ GIT_VERSION := $(shell git describe --abbrev=4 --dirty --always --tags)
 # Fortran compiler and flags
 FC = gfortran
 
-# For release:
-# FFLAGS = -g -O0 -Wall -fcheck=all #(useful for debugging)
-
-# For debugging:
-#FFLAGS = -Og -fimplicit-none  -Wall  -Wline-truncation  -Wcharacter-truncation  -Wsurprising  -Waliasing  -Wimplicit-interface  -Wunused-parameter  -fwhole-file  -fcheck=all  -std=f2008  -pedantic  -fbacktrace -ffree-form
+ifdef debug
+	FFLAGS = -Og -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Wsurprising -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all -std=f2008 -pedantic -fbacktrace -ffree-form
+else
+	FFLAGS = -g -O2 -Wall
+endif
 
 # List of file names, without extension, separated by space
 FILES = mod_utility mod_spacetime mod_settings mod_databases mod_weather mod_cropcoeff mod_cn_table mod_initialization mod_output mod_runoff mod_et mod_percolation mod_irrigation mod_solve_balance mod_sim_loop
@@ -47,8 +55,13 @@ endef
 $(foreach element,$(filter-out mod_utility,$(FILES)),\
   $(eval $(call make-o-rule,$(element))))
 
-all: $(APPNAME)
+release:
+	$(MAKE) cleanall
+	$(MAKE) all
 
+debug:
+	$(MAKE) cleanall
+	$(MAKE) all debug=1
 ##### Set the obj folder empty ####
 # Cleans complete project
 # Call as: make cleanall

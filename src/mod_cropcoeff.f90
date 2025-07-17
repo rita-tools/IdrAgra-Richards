@@ -606,6 +606,7 @@ subroutine vernalization(Tave, Tv_min, Tv_max, Vslope, Vstart, Vend, VFmin,VF) !
     end where
 
     ! Calculate sum of accumulated vernalization days
+    allocate(VDsum(size(Veff)))
     VDsum = cumsum(Veff) ! sum of the currently accumulated vernalization days
 
     ! Calculate  vernalization factor
