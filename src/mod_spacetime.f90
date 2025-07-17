@@ -2,7 +2,7 @@
 ! i.e. things that are either space- (geographic location) or time- related
 ! todo: consider splitting into mod_datetime and mod_geography
 module mod_spacetime
-use mod_utility, only: rk, pi
+use mod_utility, only: rk, pi, pause_and_stop
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
@@ -32,8 +32,8 @@ function parse_date(str, eu_date) result(dt)
     end if
 
     if (d > 31 .or. m > 12) then
-        print *, "Date ", str, " is incompatible with the chosen date format. Terminating..."
-        stop
+        print *, "Date ", str, " is incompatible with the chosen date format."
+        call pause_and_stop
     end if
 
     dt%day = d

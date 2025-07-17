@@ -1,5 +1,5 @@
 module mod_weather
-use mod_utility, only: rk, pi
+use mod_utility, only: rk, pi, pause_and_stop
 use mod_spacetime, only: date, update_doy
 use mod_settings, only: paths
 implicit none
@@ -47,8 +47,8 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
 
     open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name," in folder ", path,". Terminating..."
-        stop
+        print *, "Couldn't open file: ", file_name," in folder ", path,"."
+        call pause_and_stop
     end if
     read(unit, *) !skips a line (header)
 
@@ -58,8 +58,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
         read(unit, *, iostat=iostat) ts(i, :) ! copy the entire row of the file into row "i" of the array
         if (iostat /= 0) then
             print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period."
-            print *, "Terminating..."
-            stop
+            call pause_and_stop
         end if
     end do
     close (unit)

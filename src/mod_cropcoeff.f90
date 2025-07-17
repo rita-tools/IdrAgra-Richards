@@ -1,7 +1,8 @@
 !todo: eventually rename (mod_crop_ts?)
 module mod_cropcoeff
 use mod_databases, only: crop_properties_database, land_db, crop_db
-use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean
+use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean, &
+                     & pause_and_stop, itoa
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
 use mod_weather, only: weather_time_series
 implicit none
@@ -55,12 +56,22 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         ! Allows crop parameters to be called using the crop's position in the yearly rotation of this cell
         ! Note that this way of passing crop parameters is not consistent with the rest of the code,
         ! , but allowed to keep computeCropSeq_v4 (almost) unchanged from the original CropCoeff v4 code.
-        crops_n = size(land_db(land_ids(i))%crop_ids) ! number of crops for the year in the cell (i.e. usually 1 or 2)
-        allocate (crop_par(crops_n))
-        do ordinal = 1, crops_n
-            db_id = land_db(land_ids(i))%crop_ids(ordinal)
-            crop_par(ordinal) = crop_db(db_id)
-        end do
+        if (allocated(land_db(land_ids(i))%crop_ids)) then
+            crops_n = size(land_db(land_ids(i))%crop_ids)
+            allocate (crop_par(crops_n))
+            do ordinal = 1, crops_n
+                db_id = land_db(land_ids(i))%crop_ids(ordinal)
+                if (db_id < 1 .or. db_id > size(crop_db)) then
+                    print *, 'Invalid db_id: ', db_id
+                else
+                    crop_par(ordinal) = crop_db(db_id)
+                end if
+            end do
+        else
+            print *, 'Error - landuse with ID ', itoa(land_ids(i)), " does not have any crop_ids allocated &
+                     &(or doesn't exist). Please doublecheck the landuse database."
+            call pause_and_stop
+        end if
 
         call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
                               & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress                  )!<-- output
@@ -78,7 +89,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells,
         fc = fc *         merge(1._rk, 0._rk, is_growing)
         r_stress=r_stress*merge(1._rk, 0._rk, is_growing)
 
-        where (kcb < kc_min) kcb = kc_min ! %PS% added to avoid some problems in exposed fraction calculation. Consider changing logic elsewhere
+        where (kcb < kc_min) kcb = kc_min ! %PS% added to avoid some problems in exposed fraction calculation. todo: Consider changing logic elsewhere
 
         ! Removes the padding period
             ! These variables are currently used in the code
@@ -582,7 +593,7 @@ function repeat_par(a, n, cumulative) result(r)
 end function
 
 ! From cropCoeff v4.
-subroutine vernalization(Tave, Tv_min, Tv_max, Vslope, Vstart, Vend, VFmin,VF) ! todo: make this a function?
+subroutine vernalization(Tave, Tv_min, Tv_max, Vslope, Vstart, Vend, VFmin,VF)
     real(rk), dimension(:), Intent(in) :: Tave
     real(rk) :: Tv_min, Tv_max, VFmin, Vslope
     integer :: Vstart, Vend

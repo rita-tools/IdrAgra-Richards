@@ -1,6 +1,6 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & get_work_folder_name, itoa
+                     & get_work_folder_name, itoa, pause_and_stop
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -176,7 +176,7 @@ subroutine read_settings_file(filename, opt, par, pth)
     open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         print *, 'Cannot open file ', trim(filename), '. The specified file does not exist.'
-        stop
+        call pause_and_stop
     end if
 
     do while (ios == 0)
@@ -231,7 +231,7 @@ subroutine read_settings_file(filename, opt, par, pth)
                   & opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
                     print *, "Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
                             & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'"
-                    stop
+                    call pause_and_stop
                 end if
             case('needswarmup')
                 if (index(val, 'T') > 0 .or. index(val, 't') > 0) then

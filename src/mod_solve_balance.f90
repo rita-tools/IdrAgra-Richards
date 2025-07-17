@@ -2,7 +2,7 @@ module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_initialization, only: soil_layer_status
 use mod_settings, only: params, arg
-use mod_utility, only: rk, no_value, itoa, ftoa, proportion
+use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
 use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
                 & , get_exposed_fraction, adjust_p
 use mod_runoff, only: get_cn, get_runoff, calc_interception
@@ -205,8 +205,8 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
         else
             print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", ftoa(h_new - h_sat), "mm."
             print *, "This is NOT intended behaviour, since water flowing into deep layers should be limited by saturation. &
-                    & Please investigate the problem within the code. Simulation will terminate."
-            stop
+                    & Please investigate the problem within the code."
+            call pause_and_stop
         end if
     end if
 

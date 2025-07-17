@@ -1,6 +1,6 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d, pause_and_stop
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
@@ -135,8 +135,8 @@ subroutine import_cell_info(cell)
 
     open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
-        print *, "Couldn't open file: ", paths%cell_info, " in root folder. Terminating..."
-        stop
+        print *, "Couldn't open file: ", paths%cell_info, " in root folder."
+        call pause_and_stop
     end if
     max_cell_id = 0
     n_cells = 0
@@ -179,7 +179,7 @@ subroutine import_cell_info(cell)
 
     if (any(options%control_cells > size(cell))) then
         print *, 'Error: control cells IDs cannot be greater than the total number of cells (', size(cell), ').'
-        stop
+        call pause_and_stop
     end if
 
 end subroutine import_cell_info
@@ -190,7 +190,6 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     integer :: pad
 
     pad = options%warmup_days
-
     print *, 'Padding data for warmup period of', itoa(pad), 'days...'
 
     call pad2d(weather_ts%temp_max, pad)

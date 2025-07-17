@@ -5,7 +5,7 @@ use mod_cropcoeff, only: crop_time_series
 use mod_weather, only: weather_time_series
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: rk, itoa
+use mod_utility, only: rk, itoa, pause_and_stop
 use mod_output, only: write_outputs, write_control_cell_balance
 implicit none
 private
@@ -87,7 +87,7 @@ subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, cell)
     ! todo: implement time-steps. Possibly a system with "save" variables to store cumulative daily values to print monthly or yearly
     if (trim(options%time_step) /= "daily") then
         print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
-        stop
+        call pause_and_stop
     end if
 
     call write_control_cell_balance(d, date, soil(:), w_ts, h_irr_day)

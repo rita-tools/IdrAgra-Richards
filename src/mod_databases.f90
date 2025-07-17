@@ -6,7 +6,7 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line
+                     & parse_input_line, pause_and_stop
 use mod_spacetime, only: date
 use mod_settings, only: paths, options
 implicit none
@@ -153,8 +153,8 @@ subroutine import_soil_db(db)
 
     open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
+        print *, "Couldn't open file: ", file_name, " in folder ", path, "."
+        call pause_and_stop
     end if
 
     ! First pass: counts instances and allocates memory
@@ -243,8 +243,8 @@ subroutine import_landuse_db(db, crop_file_names)
     ! First pass: find max id and count unique crop file names
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, ". Terminating..."
-        stop
+        print *, "Couldn't open file: ", file_name, " in folder ", path, "."
+        call pause_and_stop
     end if
     read(unit, '(A)', iostat=ios) line ! skip header
     max_id = 0
@@ -327,8 +327,7 @@ subroutine import_landuse_db(db, crop_file_names)
                         else ! '_' not found in filename
                             print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
                             print *, "Also check crop references in the landuse database - they should match the crop filename."
-                            print *, "Program will terminate..."
-                            stop
+                            call pause_and_stop
                         end if
                         exit
                     end if
@@ -431,7 +430,7 @@ subroutine import_irr_db(db)
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
         print *, "Error opening irrigation methods master file: ", trim(full_path)
-        stop
+        call pause_and_stop
     end if
 
     ! Reads the names of irrigation method files and stores them in filelist()
@@ -456,7 +455,7 @@ subroutine import_irr_db(db)
     close(unit)
     if (n_methods == 0) then
         print *, "No irrigation method files found in master file."
-        stop
+        call pause_and_stop
     end if
 
     ! 2. Find max id for allocation
@@ -471,7 +470,7 @@ subroutine import_irr_db(db)
     end do
     if (max_id < 1) then
         print *, "No valid irrigation method IDs found."
-        stop
+        call pause_and_stop
     end if
 
     allocate(db(max_id))

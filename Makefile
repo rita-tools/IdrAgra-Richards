@@ -20,7 +20,7 @@ FC = gfortran
 ifdef debug
 	FFLAGS = -Og -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Wsurprising -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all -std=f2008 -pedantic -fbacktrace -ffree-form
 else
-	FFLAGS = -g -O2 -Wall
+	FFLAGS = -g -O0 -Wall
 endif
 
 # List of file names, without extension, separated by space

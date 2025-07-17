@@ -6,7 +6,7 @@ private
 public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d
+        & pad2d, pause_and_stop
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -459,6 +459,9 @@ pure function add_padding_int(og_array, window, left_only) result (new_array)
     logical, intent(in), optional :: left_only
     integer, dimension(:), allocatable :: new_array
     integer :: og_size, new_size, win
+
+    ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
+    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present 
     logical :: only_left
     only_left = .false.
     if (present(left_only)) then
@@ -490,6 +493,9 @@ pure function add_padding_real(og_array, window, left_only) result (new_array)
     logical, intent(in), optional :: left_only
     real(rk), dimension(:), allocatable :: new_array
     integer :: og_size, new_size, win
+
+    ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
+    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present 
     logical :: only_left
     only_left = .false.
     if (present(left_only)) then
@@ -579,4 +585,9 @@ subroutine pad2d_int(arr, window)
     call move_alloc(newarr, arr)
 end subroutine pad2d_int
 
+subroutine pause_and_stop()
+    print *, 'Terminating program. Press Enter to close...'
+    read(*, '(A)')  ! Wait for user input
+    stop
+end subroutine pause_and_stop
 end module mod_utility
