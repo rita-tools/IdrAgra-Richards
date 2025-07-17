@@ -190,10 +190,6 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     integer :: pad
 
     pad = options%warmup_days
-    if (pad > options%sim_length) then
-        print *, 'Error: warmup days', itoa(pad), 'cannot be greater than simulation length', itoa(options%sim_length)
-        stop
-    end if
 
     print *, 'Padding data for warmup period of', itoa(pad), 'days...'
 

@@ -54,7 +54,7 @@ NeedsWarmup = T
 	# if T, specify: 
 	# WarmupYears: number of full years to run before the actual start of the simulation.
 	#	       Warmup years use the first year's weather and other data, copied.
-	WarmupYears = 1
+	WarmupYears = 30
 
 	# if F, specify:
 	# InitConditionFile: Name of the file which stores the initial moisture condition for each cell.

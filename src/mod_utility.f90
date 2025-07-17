@@ -540,30 +540,63 @@ subroutine pad2d_rk(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     real(rk), allocatable :: temp(:), newarr(:,:)
-    integer :: ncol, nrow, c
+    integer :: ncol, nrow, c, og_size, nrep, leftover, i, pos
+
     ncol = size(arr,2)
-    temp = add_padding(arr(:,1), window, left_only=.true.)
-    nrow = size(temp)
+    og_size = size(arr(:,1))
+    nrep = window / og_size
+
+    if (mod(window, og_size) /= 0) then
+        print *, 'Warning: pad2d_rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
+    end if
+
+    nrow = og_size * (nrep + 1)
     allocate(newarr(nrow, ncol))
-    newarr(:,1) = temp
-    do c = 2, ncol
-        newarr(:,c) = add_padding(arr(:,c), window, left_only=.true.)
+
+    do c = 1, ncol
+        pos = 1
+        ! Repeat the original data nrep times at the beginning
+        do i = 1, nrep
+            newarr(pos:pos+og_size-1, c) = arr(:,c)
+            pos = pos + og_size
+        end do
+        ! Copy the original data for the "real" period
+        newarr(pos:pos+og_size-1, c) = arr(:,c)
     end do
+
     call move_alloc(newarr, arr)
 end subroutine pad2d_rk
+
 subroutine pad2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     integer, allocatable :: temp(:), newarr(:,:)
-    integer :: ncol, nrow, c
+    integer :: ncol, nrow, c, og_size, nrep, leftover, i, pos
+
     ncol = size(arr,2)
-    temp = add_padding(arr(:,1), window, left_only=.true.)
-    nrow = size(temp)
+    og_size = size(arr(:,1))
+    nrep = window / og_size
+
+    if (mod(window, og_size) /= 0) then
+        print *, 'Warning: pad2d_rk - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
+        print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
+    end if
+
+    nrow = og_size * (nrep + 1)
     allocate(newarr(nrow, ncol))
-    newarr(:,1) = temp
-    do c = 2, ncol
-        newarr(:,c) = add_padding(arr(:,c), window, left_only=.true.)
+
+    do c = 1, ncol
+        pos = 1
+        ! Repeat the original data nrep times at the beginning
+        do i = 1, nrep
+            newarr(pos:pos+og_size-1, c) = arr(:,c)
+            pos = pos + og_size
+        end do
+        ! Copy the original data for the "real" period
+        newarr(pos:pos+og_size-1, c) = arr(:,c)
     end do
+
     call move_alloc(newarr, arr)
 end subroutine pad2d_int
 
