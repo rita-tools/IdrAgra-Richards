@@ -1,3 +1,4 @@
+Linea di commento
 fld1	fld2	fld3	fld4	fld5	fld6
 1.65	1.65	1.65	-0.96	-0.96	-0.96
 0.11	0.11	0.11	-0.25	-0.25	-0.25

@@ -185,6 +185,8 @@ subroutine read_settings_file(filename, opt, par, pth)
         line_n = line_n + 1
 
         call parse_input_line(line, label, val, comment)
+        label = trim(adjustl(label))
+        val = trim(adjustl(val))
         if (label == '' .or. val == '') cycle
 
         select case (label)
@@ -240,6 +242,7 @@ subroutine read_settings_file(filename, opt, par, pth)
                     opt%needs_warmup = .false.
                 end if
             case('warmupyears')
+                if (.not. opt%needs_warmup) cycle
                 read(val, *, iostat=ios) opt%warmup_years
 
             ! ########## Parameters ##########

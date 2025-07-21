@@ -6,9 +6,9 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop
+                     & parse_input_line, pause_and_stop, open_input_file
 use mod_spacetime, only: date
-use mod_settings, only: paths, options
+use mod_settings, only: paths, options, arg
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
@@ -143,22 +143,12 @@ subroutine import_soil_db(db)
     integer, allocatable :: id_list(:), n_layers(:)
     integer :: soil_id, layer, soil
     real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
-    character(len=256) :: path
-    character(len=32) :: file_name
-    character(len=288) :: full_path
+    character(len=512) :: full_path
 
-    path = paths%soil_fold
-    file_name = paths%soil_db
-    full_path = trim(path)//trim(file_name)
-
-    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, "."
-        call pause_and_stop
-    end if
+    full_path = trim(paths%soil_fold)//trim(paths%soil_db)
+    call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: counts instances and allocates memory
-    read(unit, *)    ! Skip header
     allocate(id_list(9999), n_layers(9999))
     n_layers = 0
     do
@@ -193,7 +183,7 @@ subroutine import_soil_db(db)
     end do
 
     rewind(unit) ! Second pass: stores data
-    read(unit, *) ! Skip header
+    read(unit, *); read(unit, *) ! Skips comment and header
     do
         read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
         if (iostat /= 0) exit
@@ -226,9 +216,7 @@ end subroutine import_soil_db
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
     character(len=32), allocatable, intent(out) :: crop_file_names(:)
-    character(len=256) :: path
-    character(len=32) :: file_name
-    character(len=288) :: full_path
+    character(len=512) :: full_path
     integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
     character(len=256) :: line, clean_line
     character(len=32) :: tokens(20) ! assuming max 20 fields per line
@@ -236,17 +224,10 @@ subroutine import_landuse_db(db, crop_file_names)
     character(len=256), allocatable :: temp_crop_files(:)
     integer :: found
 
-    path = paths%land_fold
-    file_name = paths%land_db
-    full_path = trim(path)//trim(file_name)
+    full_path = trim(paths%land_fold)//trim(paths%land_db)
+    call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: find max id and count unique crop file names
-    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, "Couldn't open file: ", file_name, " in folder ", path, "."
-        call pause_and_stop
-    end if
-    read(unit, '(A)', iostat=ios) line ! skip header
     max_id = 0
     nfiles = 0
     allocate(temp_crop_files(99))
@@ -284,10 +265,11 @@ subroutine import_landuse_db(db, crop_file_names)
 
     allocate(db(0:max_id))
     db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
-    rewind(unit)
-    ! Second pass: fill db and store crop indices
 
-    read(unit, '(A)', iostat=ios) line ! skip header
+    ! Second pass: fill db and store crop indices
+    rewind(unit)
+    read(unit, *); read(unit, *) ! Skips comment and header
+
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit

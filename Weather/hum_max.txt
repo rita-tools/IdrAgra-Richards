@@ -1,3 +1,4 @@
+Linea di commento
 fld1	fld2	fld3	fld4	fld5	fld6
 100	100	100	100	100	100
 100	100	100	100	100	100

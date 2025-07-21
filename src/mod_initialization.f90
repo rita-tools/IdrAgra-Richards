@@ -1,6 +1,7 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d, pause_and_stop
+use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d, pause_and_stop, &
+                     & open_input_file, split_into_tokens, clean_whitespace
 use mod_cn_table, only: write_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
@@ -8,10 +9,10 @@ use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: options, params, paths, read_user_options, arg
 implicit none
 private
-public :: initialize_sim, options, cell_info, soil_status, soil_layer_status, irr_schedule &
+public :: initialize_sim, options, cell_information, soil_status, soil_layer_status, irr_schedule &
         & , print_initial_condition, print_parameters, pad_data_for_warmup
 
-type cell_info
+type cell_information
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
     integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id
     integer :: district_id              ! not yet implemented. todo.
@@ -50,7 +51,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(weather_time_series), intent(out) :: weather_ts
     type(crop_time_series), intent(out) :: crop_ts
     type(soil_status), allocatable, intent(out) :: soil(:)
-    type(cell_info), allocatable, intent(out) :: cell(:)
+    type(cell_information), allocatable, intent(out) :: cell(:)
     character(len=32) :: options_file
 
     if (arg%custom_filename) then
@@ -88,14 +89,14 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
     call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
                  & cell(:)%latitude, cell(:)%altitude, params%canopy_res, weather_ts)
-    print *, 'Succesfully imported Weather time series.'
+    print *, 'Weather time series succesfully imported!'
 
     ! builds crop time series (LAI, kcb...) for each cell
     print *, ''
     print *, 'Creating crop time series...'
     call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
                          & , options%tot_cells, options%sim_length, params%kc_min, crop_ts)
-    print *, 'Succesfully created crop time series (i.e., cropcoeff succesfully run).'
+    print *, 'Crop time series succesfully created (i.e., cropcoeff succesfully run)!'
     crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove after
 
     ! creates the global variable cn_table
@@ -103,31 +104,92 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
 
     ! sets starting conditions for each cell
     print *, ''
-    print *, 'Setting initial moisture conditions...'
-    call set_default(soil, cell)
+    print *, 'Setting initial moisture condition...'
+    call set_initial_moisture_condition(soil, cell)
+    print *, 'Initial moisture condition succesfully set!'
 
 end subroutine initialize_sim ! --> goes back to main.f90
 
-subroutine set_default(soil_stat, cell) ! todo: a lot of variables are not initialized here. Consider doing it
+! Initializes the soil_stat variable for each cell, according to user options
+subroutine set_initial_moisture_condition(soil_stat, cell_info)
     type(soil_status), allocatable, intent(out) :: soil_stat(:)
-    type(cell_info), intent(in) :: cell(:)
-    integer :: j, i, id
+    type(cell_information), intent(in) :: cell_info(:)
+    real(rk), dimension(9) :: theta
+    character(len=512) :: path
+    character(len=170) :: line
+    character(len=16), dimension(10) :: tokens
+    integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens
+    logical :: first_iteration = .true.
+
     allocate(soil_stat(options%tot_cells))
-    do j = 1, options%tot_cells
-        id = cell(j)%soil_id
-        soil_stat(j)%h_pond = 0.0
-        soil_stat(j)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
-        allocate(soil_stat(j)%lyr(soil_db(id)%num_layers))
-        do i = 1, size(soil_stat(j)%lyr)
-            soil_stat(j)%lyr(i)%h_ = soil_db(id)%thickness(i) * soil_db(id)%t_fc(i)
+    c = 0
+    do while (c < options%tot_cells) ! alternative to do c=1, options%tot_cells to allow c=c-1 within loop
+        c = c + 1
+        
+
+        soil_stat(c)%h_pond = 0.0
+        soil_stat(c)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
+
+        if (options%needs_warmup .or. paths%init_condition == '') then ! <-- default condition
+
+            if (first_iteration) then
+                print *, 'Setting default values for initial moisture condition.'
+                first_iteration = .false.
+            end if
+
+            s_id = cell_info(c)%soil_id
+            n_layers = soil_db(s_id)%num_layers
+            do i = 1, n_layers
+                theta(i) = soil_db(s_id)%t_fc(i)
+            end do
+            cell_n = c
+
+        else                                                        ! <-- custom condition
+
+            if (first_iteration) then
+                path = trim(paths%soil_fold)//trim(paths%init_condition)
+                print *, 'Importing custom initial condition from file: ', trim(path)
+                first_iteration = .false.
+                call open_input_file(path, arg%reckless, unit)
+            end if
+
+            read(unit, '(A)', iostat=ios) line
+            if (ios /= 0) then
+                print *, 'Error - reached end of file ', paths%init_condition, ' before reading all cells.'
+                print *, '        Verify that the file has the correct number of entries (', itoa(options%tot_cells), ').'
+                call pause_and_stop ! todo: another possibility is to fill the remaining cells with default values
+            end if
+
+            call clean_whitespace(line)
+            call split_into_tokens(line, tokens, n_tokens)
+            read(tokens(1), *) cell_n
+            if (cell_n > options%tot_cells) then
+                print *, 'Warning - initial condition file references cell ', itoa(cell_n), ", which is higher than"
+                print *, '          the total cell number (', itoa(options%tot_cells), ').'
+                c = c - 1
+                cycle
+            end if
+
+            read(tokens(2:n_tokens), *) theta(1:n_tokens-1)
+            theta(n_tokens:9) = no_value
+
+            s_id = cell_info(cell_n)%soil_id
+            n_layers = soil_db(s_id)%num_layers
+            if (n_layers /= n_tokens-1) then
+                print *, 'Warning - in cell', itoa(cell_n), "the number of entries in InitConditionFile (", itoa(n_tokens-1), ")"
+                print *, "          doesn't match the layers number in the soil database (", itoa(n_layers), ').'
+            end if
+        end if
+
+        allocate(soil_stat(cell_n)%lyr(n_layers))
+        do i = 1, n_layers
+            soil_stat(cell_n)%lyr(i)%h_ = soil_db(s_id)%thickness(i) * theta(i)
         end do
     end do
-    print *, 'Default soil status succesfully set!'
-    print *, '(each layer at its field capacity, with', ftoa(soil_stat(1)%h_pond), 'mm of ponding on top)'
-end subroutine set_default
+end subroutine set_initial_moisture_condition
 
 subroutine import_cell_info(cell)
-    type(cell_info), allocatable, intent(out) :: cell(:)
+    type(cell_information), allocatable, intent(out) :: cell(:)
     integer :: cell_id, soil_id, district_id, landuse_id, irr_method
     integer :: unit, iostat, i, max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude

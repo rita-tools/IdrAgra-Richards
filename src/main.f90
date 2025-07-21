@@ -1,6 +1,6 @@
 program main
 use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile, although other modules works fine doing that. todo: investigate
-use mod_initialization, only: initialize_sim, soil_status, cell_info, print_parameters, &
+use mod_initialization, only: initialize_sim, soil_status, cell_information, print_parameters, &
                             & print_initial_condition, pad_data_for_warmup
 use mod_cropcoeff, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
@@ -12,7 +12,7 @@ implicit none
     type(weather_time_series) :: weather_ts
     type(crop_time_series) :: crop_ts
     type(soil_status), allocatable :: soil_st(:)
-    type(cell_info), allocatable :: cell_i(:)
+    type(cell_information), allocatable :: cell_i(:)
     integer :: start, end, rate
     real(rk) :: time
 
@@ -35,7 +35,6 @@ implicit none
 
     ! Looks for command line arguments and stores them in global variable 'arg'
     call look_for_arguments()
-
     if (arg%help) call print_arguments_help
 
     print *, ''
@@ -66,7 +65,7 @@ implicit none
     print*, "======================================================================="
     print *, ''
 
-    ! Actually runs the simulation + prints output files, which are kept open throughout the simulation
+    ! Actually runs the simulation + fills output files
     call execute_sim_loop(weather_ts, crop_ts, soil_st, cell_i)
 
     print *, ''
@@ -75,17 +74,16 @@ implicit none
     print*, "======================================================================="
     print *, ''
 
-    ! Prints final condition on screen
-    call print_final_condition(soil_st)
+    ! Prints final condition for selected cells on screen
+    if (.not. arg%succint) call print_final_condition(soil_st)
 
     ! Prints execution time
     print *, ''
     call system_clock(end, count_rate=rate)
     time = real(end - start, kind = rk)/real(rate, kind = rk)
-
     if (time <= 100)             print *, "Program execution complete! It took", ftoa(time),      "seconds."
-    if (time>100 .and. time<5000)print *, "Program execution complete! It took", ftoa(time/60),   "minutes."
-    if (time >= 5000)            print *, "Program execution complete! It took", ftoa(time/3600), "hours."
+    if (time>100 .and. time<6000)print *, "Program execution complete! It took", ftoa(time/60),   "minutes."
+    if (time >= 6000)            print *, "Program execution complete! It took", ftoa(time/3600), "hours."
     if (time < 0) print *, "There's something wrong with the system clock! The simulation is fine, though."
 
 end program main

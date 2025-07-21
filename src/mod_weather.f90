@@ -1,7 +1,7 @@
 module mod_weather
-use mod_utility, only: rk, pi, pause_and_stop
+use mod_utility, only: rk, pi, pause_and_stop, open_input_file
 use mod_spacetime, only: date, update_doy
-use mod_settings, only: paths
+use mod_settings, only: paths, arg
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0
@@ -43,14 +43,9 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     real(rk), allocatable :: ts (:,:)
     integer :: unit, iostat, i
     character(256) :: full_path
-    full_path = trim(path)//trim(file_name)
 
-    open (newunit=unit, file=full_path, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        print *, "Couldn't open file: ", file_name," in folder ", path,"."
-        call pause_and_stop
-    end if
-    read(unit, *) !skips a line (header)
+    full_path = trim(path)//trim(file_name)
+    call open_input_file(full_path, arg%reckless, unit)
 
     allocate(ts(sim_length, tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
 

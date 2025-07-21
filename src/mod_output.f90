@@ -1,5 +1,5 @@
 module mod_output
-use mod_initialization, only: soil_status, cell_info
+use mod_initialization, only: soil_status, cell_information
 use mod_settings, only: options, paths, arg
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
@@ -34,7 +34,7 @@ subroutine print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_p
 end subroutine print_iterations_log
 
 subroutine prepare_output_files(cell_i)
-    type(cell_info), intent(in) :: cell_i(:)
+    type(cell_information), intent(in) :: cell_i(:)
     integer :: i
     print *, ''
     print *, 'Preparing output files...'
@@ -61,7 +61,7 @@ end subroutine prepare_output_files
 ! Fills the file() variable with column names and file names.
 ! Currently hardcoded, but could be read from a database in the future. Todo?
 subroutine read_output_info(cell_i, f)
-    type(cell_info), intent(in) :: cell_i(:)
+    type(cell_information), intent(in) :: cell_i(:)
     type(output_file), allocatable, intent(out) :: f(:)
     integer :: c, n_layers, j, col_idx, i
     character(len=16), allocatable :: columns(:)
@@ -221,7 +221,7 @@ subroutine write_outputs(dos, date, soil, cell, weather, h_irr_day)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type (weather_time_series), intent(in) :: weather
-    type (cell_info), intent(in) :: cell(:)
+    type (cell_information), intent(in) :: cell(:)
     type(soil_status), intent(in) :: soil(:)
     real(rk), intent(in) :: h_irr_day(:)
     real(rk) :: h, pond, perc, irr, inf, e, t, rain

@@ -6,7 +6,7 @@ private
 public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -364,7 +364,7 @@ end subroutine split_into_tokens
 
 ! Extracts label, value and comment from a line structured as "lab = val # comment"
 ! Correctly deals with spaces and tabs, as well as lines that are blank, comment-only or without comment.
-pure subroutine parse_input_line(line, lab, val, comment)
+ subroutine parse_input_line(line, lab, val, comment)
     character(len=*), intent(in) :: line
     character(len=32), intent(out) :: lab
     character(len=256), intent(out) :: val, comment
@@ -373,10 +373,7 @@ pure subroutine parse_input_line(line, lab, val, comment)
     integer :: split
     lab = ''; val = ''; comment = ''
     string = line
-    string = trim(string)
-
-    ! Replaces all tabs with normal spaces
-    call replace_char(string, achar(9),' ')
+    call clean_whitespace(string)
 
     ! Skips line if it's empty
     if (string == '') return
@@ -407,6 +404,19 @@ pure subroutine parse_input_line(line, lab, val, comment)
     val = trim(adjustl(val))
 
 end subroutine parse_input_line
+
+pure subroutine clean_whitespace(string)
+    character(len=*), intent(inout) :: string
+
+    ! Replaces all tabs and non-breaking spaces with normal spaces
+    call replace_char(string, achar(9),   ' ')
+    call replace_char(string, achar(160), ' ')
+    call replace_char(string, achar(194), ' ')
+
+    ! Removes leading and trailing normal spaces
+    string = trim(adjustl(string))
+
+end subroutine clean_whitespace
 
 subroutine count_string_elements(str, n)
     character(len=*), intent(in) :: str
@@ -590,4 +600,125 @@ subroutine pause_and_stop()
     read(*, '(A)')  ! Wait for user input
     stop
 end subroutine pause_and_stop
+
+subroutine open_input_file(path, reckless, unit)
+    character(len=*), intent(in) :: path
+    logical, intent(in) :: reckless      ! if .true., skips checks on file structure. .false. by default; modified in command line
+    integer, intent(out) :: unit
+    integer :: i, ios
+    logical :: exists
+    character(len=1028), dimension(3) :: line
+    character(len=10), dimension(3) :: line_type
+
+    inquire(file=path, exist=exists)
+    if (.not. exists) then
+        print *, 'Error - Input file not found at ', trim(path), '. Is this path correct?'
+        call pause_and_stop()
+    end if
+
+    open(newunit=unit, file=path, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, "Error - Input file: ", trim(path), " exists but can't be opened."
+        call pause_and_stop()
+    end if
+
+    ! Skips the first two lines (comment and header)
+    read(unit,'(A)',iostat=ios) line(1)
+    read(unit,'(A)',iostat=ios) line(2)
+    if (ios /= 0) then
+        print *, "Error - Can't read the first two lines in input file: ", trim(path)
+        call pause_and_stop()
+    end if
+
+    if (reckless) return ! Leaves the subroutine without checking the file's structure
+
+!   vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv optional checks vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+
+    rewind(unit=unit)
+    do i = 1, 3 ! Assumes a standard structure of the first three lines: comment --> header --> data
+        read(unit,'(A)') line(i)
+        call clean_whitespace(line(i))
+        call classify_input_line(line(i), line_type(i))
+    end do
+
+    if (line_type(1) == 'data') then
+        print *, 'Error - first line in input file ', trim(path), ' appears to contain numerical data:'
+        print *, '       ', trim(line(1))
+        print *, '        Please ensure the first line contains a comment (can be left blank).'
+        print *, '        In case this is in fact a comment (i.e. not data), you can either:'
+        print *, '        1. Modify it, making it look more like a text string;'
+        print *, '        2. Use the -reckless (-r) argument to ignore input files checks (not recommended).'
+        call pause_and_stop()
+    end if
+    if (line_type(2) == 'data') then
+        print *, 'Error - second line in input file ', trim(path), ' appears to contain numerical data:'
+        print *, '       ', trim(line(2))
+        print *, '        Please ensure the second line contains the header (fist line should be a comment).'
+        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call pause_and_stop()
+    end if
+    if (line_type(2) == 'empty') then
+        print *, 'Error - second line in input file ', trim(path), ' appears to be empty:'
+        print *, '       ', trim(line(2))
+        print *, '        Please ensure the second line contains the header (fist line should be a comment).'
+        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call pause_and_stop()
+    end if
+    if (line_type(3) /= 'data') then
+        print *, 'Error - third line in input file ', trim(path), " doesn't seem to contain numerical data:"
+        print *, '       ', trim(line(3))
+        print *, '        this line should be the first line of data (first is comment; second is header).'
+        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call pause_and_stop()
+    end if
+
+    print *, "Succesfully opened file ", trim(path), ", whose format seems correct (first 3 lines)"
+    ! Prepare file for reading data (cursor at line 3)
+    rewind(unit)
+    read(unit,'(A)',iostat=ios) line(1)
+    read(unit,'(A)',iostat=ios) line(2)
+
+end subroutine open_input_file
+
+! classify a line into "string", "data", or "empty"
+! Used when opening input files to check the correctness of their structure.
+subroutine classify_input_line(line, line_type)
+    character(len=*), intent(in) :: line
+    character(len=10), intent(out) :: line_type
+    character(len=100) :: line_temp
+    character(len=100), allocatable :: tokens(:)
+    integer :: i, ios, nfields, numeric_tokens
+    real :: a_real_number
+
+    numeric_tokens = 0
+    line_temp = line
+
+    call replace_char(line_temp,',',' ')
+    call replace_char(line_temp,';',' ')
+
+    if (line_temp == '') then
+        line_type = 'empty'
+        return
+    end if
+
+    allocate(tokens(100)) ! arbitrary "big enough" size
+    tokens = ''           ! Initialize tokens to empty strings
+    call split_into_tokens(line_temp, tokens, nfields)
+
+    ! Tries to read each token as a real number to decide if it's numeric or not
+    do i = 1, nfields
+        read(tokens(i), *, iostat=ios) a_real_number
+        if (ios == 0) numeric_tokens = numeric_tokens + 1
+    end do
+
+    ! Classifies the line depending on the number of numeric tokens
+    if (nfields == 0) then
+        line_type = 'empty'
+    else if (numeric_tokens >= nfields-1) then ! -1: small buffer, some input files (e.g. landuse_db.txt as of july 2025) contains a string along numerical data
+        line_type = 'data'
+    else
+        line_type = 'string'
+    end if
+end subroutine classify_input_line
+
 end module mod_utility
