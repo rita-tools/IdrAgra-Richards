@@ -15,7 +15,7 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
 real(rk), parameter :: no_value = -9999._rk! useful in merge() statements when arguments "must be the same type and kind"
-real(rk), parameter :: pi = 3.1415926535897932384626433832795
+real(rk), parameter :: pi = acos(-1._rk)
 
 character(len=7) :: os
 character(len=2) :: delimiter
@@ -336,25 +336,32 @@ subroutine split_into_tokens(line, tokens, nfields)
     character(len=*), intent(in) :: line
     character(len=*), dimension(:), intent(out) :: tokens
     integer, intent(out) :: nfields
+
+    character(len=len(line)) :: temp_line
     integer :: p1, p2, ntok, llen
-    llen = len_trim(line)
+
+    ! Make a local copy and clean it
+    temp_line = line
+    call clean_whitespace(temp_line)
+
+    llen = len_trim(temp_line)
     ntok = 0
     p1 = 1
     do
         ! Skip leading spaces
-        do while (p1 <= llen .and. line(p1:p1) == ' ')
+        do while (p1 <= llen .and. temp_line(p1:p1) == ' ')
             p1 = p1 + 1
         end do
         if (p1 > llen) exit
         ! Find next space
-        p2 = index(line(p1:), ' ')
+        p2 = index(temp_line(p1:), ' ')
         if (p2 == 0) then
             ntok = ntok + 1
-            tokens(ntok) = adjustl(line(p1:llen))
+            tokens(ntok) = adjustl(temp_line(p1:llen))
             exit
         else
             ntok = ntok + 1
-            tokens(ntok) = adjustl(line(p1:p1+p2-2))
+            tokens(ntok) = adjustl(temp_line(p1:p1+p2-2))
             p1 = p1 + p2 - 1
         end if
         if (ntok >= size(tokens)) exit
@@ -409,9 +416,10 @@ pure subroutine clean_whitespace(string)
     character(len=*), intent(inout) :: string
 
     ! Replaces all tabs and non-breaking spaces with normal spaces
-    call replace_char(string, achar(9),   ' ')
-    call replace_char(string, achar(160), ' ')
-    call replace_char(string, achar(194), ' ')
+    call replace_char(string, char(9),   ' ')
+    call replace_char(string, char(160), ' ')
+    call replace_char(string, char(194), ' ')
+    string = remove_rep_char(string, ' ')
 
     ! Removes leading and trailing normal spaces
     string = trim(adjustl(string))
@@ -427,7 +435,7 @@ subroutine count_string_elements(str, n)
     temp = str
 
     ! Replace commas and tabs with spaces
-    call replace_char(temp, achar(9), ' ')
+    call replace_char(temp, char(9), ' ')
     call replace_char(temp, ',', ' ')
 
     ! Count elements

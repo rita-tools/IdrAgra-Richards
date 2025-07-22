@@ -10,7 +10,7 @@ type parameters
     real(rk) :: brooks_fit  ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
     real(rk) :: kc_min      ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
     real(rk) :: signif_rain ! FAO56 recommends 3-4 mm
-    real(rk) :: canopy_res  ! todo: replace with co2 concentration
+    real(rk) :: canopy_res_fixd  ! todo: replace with co2 concentration
     integer :: n_iterations ! max number of soil balance iterations for each layer
     real(rk):: h_converg    ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days      ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should it include current day?
@@ -42,6 +42,7 @@ type file_paths
     character(len=32) :: no_crop          ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
     character(len=32) :: irr_methods_list ! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
     character(len=32) :: init_condition   ! Name of the initial condition file (located in soil_fold)
+    character(len=32) :: co2_conc         ! Name of the co2 concentration file (located in weath_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -57,6 +58,7 @@ type simulation_options
     character(len=16) :: time_step           ! time step for printing outputs - daily, weekly, monthly, yearly.
     logical :: needs_warmup                  ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
     integer :: warmup_years = 0              ! number of warmup years to run before starting the actual simulation.
+    logical :: is_canopy_res_fixed           ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
 
     ! calculated at runtime
     integer :: sim_length
@@ -242,8 +244,14 @@ subroutine read_settings_file(filename, opt, par, pth)
                     opt%needs_warmup = .false.
                 end if
             case('warmupyears')
-                if (.not. opt%needs_warmup) cycle
+                if (.not. opt%needs_warmup) cycle ! keeps warmup_years = 0
                 read(val, *, iostat=ios) opt%warmup_years
+            case('fixedcanopyres')
+                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
+                    opt%is_canopy_res_fixed = .true.
+                else
+                    opt%is_canopy_res_fixed = .false.
+                end if
 
             ! ########## Parameters ##########
             case ('maxiterations')
@@ -259,7 +267,7 @@ subroutine read_settings_file(filename, opt, par, pth)
             case ('significantrain')
                 read(val, *, iostat=ios) par%signif_rain
             case ('canopyresistance')
-                read(val, *, iostat=ios) par%canopy_res
+                read(val, *, iostat=ios) par%canopy_res_fixd
             case ('randsowdayswind')
                 read(val, *, iostat=ios) par%rand_sow_days
 
@@ -308,6 +316,8 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%no_crop
             case ('initconditionfile')
                 read(val, *, iostat=ios) pth%init_condition
+            case ('co2concfile')
+                read(val, *, iostat=ios) pth%co2_conc
             case default
         end select
     end do

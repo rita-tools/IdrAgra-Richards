@@ -88,7 +88,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Importing weather time series...'
     call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
     call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
-                 & cell(:)%latitude, cell(:)%altitude, params%canopy_res, weather_ts)
+                 & cell(:)%latitude, cell(:)%altitude, weather_ts)
     print *, 'Weather time series succesfully imported!'
 
     ! builds crop time series (LAI, kcb...) for each cell
@@ -160,7 +160,6 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
                 call pause_and_stop ! todo: another possibility is to fill the remaining cells with default values
             end if
 
-            call clean_whitespace(line)
             call split_into_tokens(line, tokens, n_tokens)
             read(tokens(1), *) cell_n
             if (cell_n > options%tot_cells) then

@@ -46,7 +46,7 @@ RandSowDaysWind = 0
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 ControlCells = 2 1 4
 
-# NeedsWarmup: switch, external setting of initial soil moisture condition [T F] (T=true, F= false)
+# NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
  	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
  	# NeedsWarmup = F --> initial moisture condition read from external file
 NeedsWarmup = F
@@ -61,7 +61,16 @@ NeedsWarmup = F
  	#		     Located in the SoilPath directory.
  	#		     If left blank, all soil layers are set to field capacity.
  	InitConditionFile = initial_condition.txt
- 
+
+FixedCanopyRes: switch, choose how to set the canopy resistance parameter [T F] (T=true, F= false)
+ 	# FixedCanopyRes = T --> use a fixed value for canopy resistance (see parameters below)
+	# FixedCanopyRes = F --> calculate yearly based on co2 concentration (needs additional file)
+FixedCanopyres = F
+
+	# if F, specify:
+ 	# CO2ConcFile: Name of the file which stores the co2 concentration for each year.
+ 	#		     Located in the weather directory.
+ 	CO2ConcFile = CO2_conc.txt
 
 ########## Parameters ##########
 
