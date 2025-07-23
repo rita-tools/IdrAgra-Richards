@@ -7,7 +7,6 @@ private
 public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg
 
 type parameters
-    real(rk) :: brooks_fit  ! todo: actually depends on soil parameters - eventually move to soil_db, or calculate on the go
     real(rk) :: kc_min      ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
     real(rk) :: signif_rain ! FAO56 recommends 3-4 mm
     real(rk) :: canopy_res_fixd  ! todo: replace with co2 concentration
@@ -260,8 +259,6 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read(val, *, iostat=ios) par%h_converg
             case ('forecastdays')
                 read(val, *, iostat=ios) par%fc_days
-            case ('brookspercolfit')
-                read(val, *, iostat=ios) par%brooks_fit
             case ('kc_min')
                 read(val, *, iostat=ios) par%kc_min
             case ('significantrain')

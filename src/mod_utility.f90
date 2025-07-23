@@ -6,7 +6,7 @@ private
 public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace, no_value_i
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -15,6 +15,7 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
 real(rk), parameter :: no_value = -9999._rk! useful in merge() statements when arguments "must be the same type and kind"
+integer, parameter :: no_value_i = -9999
 real(rk), parameter :: pi = acos(-1._rk)
 
 character(len=7) :: os

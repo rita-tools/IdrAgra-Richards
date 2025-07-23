@@ -6,7 +6,7 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file
+                     & parse_input_line, pause_and_stop, open_input_file, no_value_i
 use mod_spacetime, only: date
 use mod_settings, only: paths, options, arg
 implicit none
@@ -26,6 +26,7 @@ type soil_properties_database
     real(rk), allocatable :: t_fc(:)      ! volumetric water content (-) at field capacity. Size is equal to the number of layers.
     real(rk), allocatable :: t_wp(:)      ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
     real(rk), allocatable :: t_res(:)     ! residual volumetric water content (-). Size is equal to the number of layers.
+    real(rk), allocatable :: n_brooks(:)  ! fitting parameter for the percolation model. Read in input or calculated at runtime if = *
 end type
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
 
@@ -51,7 +52,7 @@ type landuse_properties_database
     ! , ... i.e. anything that is 'static' and not related to a specific crop.
     ! While this sort of information could also fit in the "cell_info" type, its tidier to have it here, and avoids too many repetitions.
 end type
-type(landuse_properties_database), allocatable :: land_db(:) ! GLOBAL VARIABLE! Example call: is_farm = landuse_db(landuse_id)%is_farm
+type(landuse_properties_database), allocatable :: land_db(:) ! GLOBAL VARIABLE! Example call: is_urban = landuse_db(landuse_id)%is_urban
 
 type crop_properties_database
     character(len=64) :: name
@@ -137,42 +138,48 @@ subroutine import_databases()
 
 end subroutine import_databases
 
+! Imports soil information from a .txt database. The resulting db is indexed according to soil_id.
+! Allows soils in different orders and missing IDs (although the memory for those soils is still allocated)
 subroutine import_soil_db(db)
     type(soil_properties_database), allocatable, intent(out) :: db(:)
-    integer :: unit, iostat, i, num_soils = 0
+    integer :: unit, ios, i, num_profiles = 0
     integer, allocatable :: id_list(:), n_layers(:)
-    integer :: soil_id, layer, soil
-    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res
-    character(len=512) :: full_path
+    integer :: soil_id, layer, profile_pos, n_tokens
+    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res, n_brooks
+    character(len=512) :: full_path, line
+    character(len=32) :: tokens(32)
 
     full_path = trim(paths%soil_fold)//trim(paths%soil_db)
     call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: counts instances and allocates memory
     allocate(id_list(9999), n_layers(9999))
-    n_layers = 0
+    n_layers(:) = 0
     do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        read(tokens(1), *) soil_id
+
+        profile_pos = -1
+        do i = 1, num_profiles
+            if (soil_id == id_list(i)) then ! New layer in an already-seen profile
+                profile_pos = i
                 exit
             end if
         end do
-        if (soil == no_value) then  ! New soil_id found
-            num_soils = num_soils + 1
-            id_list(num_soils) = soil_id
-            n_layers(num_soils) = 1
+        if (profile_pos == -1) then         ! New profile found
+            num_profiles = num_profiles + 1
+            id_list(num_profiles) = soil_id
+            n_layers(num_profiles) = 1
         else
-            n_layers(soil) = n_layers(soil) + 1
+            n_layers(profile_pos) = n_layers(profile_pos) + 1
         end if
     end do
 
-    allocate(db(num_soils))
+    allocate(db(num_profiles))
     db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
-    do i = 1, num_soils
+    do i = 1, num_profiles
         db(i)%num_layers = n_layers(i)
         allocate(db(i)%thickness(n_layers(i)))
         allocate(db(i)%k_sat(n_layers(i)))
@@ -180,34 +187,38 @@ subroutine import_soil_db(db)
         allocate(db(i)%t_fc(n_layers(i)))
         allocate(db(i)%t_wp(n_layers(i)))
         allocate(db(i)%t_res(n_layers(i)))
+        allocate(db(i)%n_brooks(n_layers(i)))
     end do
 
     rewind(unit) ! Second pass: stores data
     read(unit, *); read(unit, *) ! Skips comment and header
     do
-        read(unit, *, iostat=iostat) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res
-        if (iostat /= 0) exit
-
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        read(tokens(1:9), *) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res, n_brooks
         db(soil_id)%id = soil_id
+
         ! Find corresponding soil index (matching order in `id_list(:)`)
-        soil = no_value
-        do i = 1, num_soils
-            if (id_list(i) == soil_id) then
-                soil = i
+        profile_pos = -1
+        do i = 1, num_profiles
+            if (soil_id == id_list(i)) then
+                profile_pos = i
                 exit
             end if
         end do
-        
-        if (soil /= no_value .and. layer <= db(soil)%num_layers) then
-            db(soil)%thickness(layer) = thickness
-            db(soil)%k_sat(layer)  = ksat
-            db(soil)%t_sat(layer) = t_sat
-            db(soil)%t_fc(layer)  = t_fc
-            db(soil)%t_wp(layer)  = t_wp
-            db(soil)%t_res(layer) = t_res
+
+        if (profile_pos /= -1 .and. layer <= db(profile_pos)%num_layers) then
+            db(profile_pos)%thickness(layer) = thickness
+            db(profile_pos)%k_sat(layer)     = ksat
+            db(profile_pos)%t_sat(layer)     = t_sat
+            db(profile_pos)%t_fc(layer)      = t_fc
+            db(profile_pos)%t_wp(layer)      = t_wp
+            db(profile_pos)%t_res(layer)     = t_res
+            db(profile_pos)%n_brooks(layer)  = n_brooks
         end if
     end do
-    do i = 1, num_soils
+    do i = 1, num_profiles
         db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
     deallocate(id_list, n_layers)
@@ -216,9 +227,8 @@ end subroutine import_soil_db
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
     character(len=32), allocatable, intent(out) :: crop_file_names(:)
-    character(len=512) :: full_path
+    character(len=512) :: full_path, line
     integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
-    character(len=256) :: line, clean_line
     character(len=32) :: tokens(20) ! assuming max 20 fields per line
     logical :: is_urb, is_wild
     character(len=256), allocatable :: temp_crop_files(:)
@@ -234,9 +244,7 @@ subroutine import_landuse_db(db, crop_file_names)
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
-        call replace_char(line, char(9), ' ')
-        clean_line = remove_rep_char(line, ' ')
-        call split_into_tokens(clean_line, tokens, nfields)
+        call split_into_tokens(line, tokens, nfields)
         id = atoi(tokens(1))
         if (id > max_id) max_id = id
         ! Collect unique crop file names (fields 4 and up)
@@ -273,9 +281,7 @@ subroutine import_landuse_db(db, crop_file_names)
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
-        call replace_char(line, char(9), ' ')
-        clean_line = remove_rep_char(line, ' ')
-        call split_into_tokens(clean_line, tokens, nfields)
+        call split_into_tokens(line, tokens, nfields)
         id = atoi(tokens(1))
         if (id < 0 .or. id > max_id) cycle
 

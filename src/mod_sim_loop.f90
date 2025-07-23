@@ -16,7 +16,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     type(weather_time_series), intent(in) :: w_ts ! weather time series, containing all weather data for the simulation period
     type(crop_time_series), intent(in) :: c_ts    ! crop time series, containing all phenological data for the simulation period
     type(soil_status), intent(inout) :: soil(:)   ! current soil status
-    type(cell_information), intent(in) :: cell(:)        ! cell information (basic info + ids to look up databases)
+    type(cell_information), intent(in) :: cell(:) ! cell information (basic info + ids to look up databases)
 
     integer :: d, c, doy, year
     real(rk) :: h_forecast
