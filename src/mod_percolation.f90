@@ -11,7 +11,7 @@ contains
 pure function percolate(h_, id, ly) result(h_perc)
     real(rk), intent(in) :: h_
     integer, intent(in) :: id, ly
-    real(rk) :: h_perc, t_, thickness, t_sat, t_res, k_sat
+    real(rk) :: h_perc, t_, thickness, t_sat, t_res, k_sat, n_brooks
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)

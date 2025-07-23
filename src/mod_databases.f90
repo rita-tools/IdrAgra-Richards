@@ -6,7 +6,7 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, no_value_i
+                     & parse_input_line, pause_and_stop, open_input_file, assign_token
 use mod_spacetime, only: date
 use mod_settings, only: paths, options, arg
 implicit none
@@ -145,7 +145,6 @@ subroutine import_soil_db(db)
     integer :: unit, ios, i, num_profiles = 0
     integer, allocatable :: id_list(:), n_layers(:)
     integer :: soil_id, layer, profile_pos, n_tokens
-    real(rk) :: thickness, ksat, t_sat, t_fc, t_wp, t_res, n_brooks
     character(len=512) :: full_path, line
     character(len=32) :: tokens(32)
 
@@ -161,14 +160,8 @@ subroutine import_soil_db(db)
         call split_into_tokens(line, tokens, n_tokens)
         read(tokens(1), *) soil_id
 
-        profile_pos = -1
-        do i = 1, num_profiles
-            if (soil_id == id_list(i)) then ! New layer in an already-seen profile
-                profile_pos = i
-                exit
-            end if
-        end do
-        if (profile_pos == -1) then         ! New profile found
+        profile_pos = findloc(id_list(1:num_profiles), soil_id, dim=1)
+        if (profile_pos == 0) then         ! New profile found
             num_profiles = num_profiles + 1
             id_list(num_profiles) = soil_id
             n_layers(num_profiles) = 1
@@ -176,7 +169,6 @@ subroutine import_soil_db(db)
             n_layers(profile_pos) = n_layers(profile_pos) + 1
         end if
     end do
-
     allocate(db(num_profiles))
     db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
     do i = 1, num_profiles
@@ -192,71 +184,58 @@ subroutine import_soil_db(db)
 
     rewind(unit) ! Second pass: stores data
     read(unit, *); read(unit, *) ! Skips comment and header
+
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, n_tokens)
-        read(tokens(1:9), *) soil_id, layer, thickness, ksat, t_sat, t_fc, t_wp, t_res, n_brooks
-        db(soil_id)%id = soil_id
-
-        ! Find corresponding soil index (matching order in `id_list(:)`)
-        profile_pos = -1
-        do i = 1, num_profiles
-            if (soil_id == id_list(i)) then
-                profile_pos = i
-                exit
-            end if
-        end do
-
-        if (profile_pos /= -1 .and. layer <= db(profile_pos)%num_layers) then
-            db(profile_pos)%thickness(layer) = thickness
-            db(profile_pos)%k_sat(layer)     = ksat
-            db(profile_pos)%t_sat(layer)     = t_sat
-            db(profile_pos)%t_fc(layer)      = t_fc
-            db(profile_pos)%t_wp(layer)      = t_wp
-            db(profile_pos)%t_res(layer)     = t_res
-            db(profile_pos)%n_brooks(layer)  = n_brooks
-        end if
+        call assign_token(tokens(1), soil_id); db(soil_id)%id = soil_id
+        call assign_token(tokens(2), layer)
+        call assign_token(tokens(3), db(soil_id)%thickness(layer))
+        call assign_token(tokens(4), db(soil_id)%k_sat(layer))
+        call assign_token(tokens(5), db(soil_id)%t_sat(layer))
+        call assign_token(tokens(6), db(soil_id)%t_fc(layer))
+        call assign_token(tokens(7), db(soil_id)%t_wp(layer))
+        call assign_token(tokens(8), db(soil_id)%t_res(layer))
+        call assign_token(tokens(9), db(soil_id)%n_brooks(layer))
     end do
+
     do i = 1, num_profiles
         db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
-    deallocate(id_list, n_layers)
+    close(unit)
 end subroutine import_soil_db
 
 subroutine import_landuse_db(db, crop_file_names)
     type(landuse_properties_database), allocatable, intent(out) :: db(:)
     character(len=32), allocatable, intent(out) :: crop_file_names(:)
+
     character(len=512) :: full_path, line
-    integer :: unit, ios, id, max_id, n_crops, j, nfields, i, nfiles, p, file_num
-    character(len=32) :: tokens(20) ! assuming max 20 fields per line
-    logical :: is_urb, is_wild
+    character(len=32) :: tokens(20)
     character(len=256), allocatable :: temp_crop_files(:)
-    integer :: found
+    integer :: unit, ios, id, max_id, nfields
+    integer :: i, j, p, nfiles, file_num, n_crops, found
+    logical :: is_urb, is_wild
 
     full_path = trim(paths%land_fold)//trim(paths%land_db)
     call open_input_file(full_path, arg%reckless, unit)
 
-    ! First pass: find max id and count unique crop file names
+    ! First pass: determine max ID and collect unique crop file names
     max_id = 0
     nfiles = 0
     allocate(temp_crop_files(99))
+
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, nfields)
-        id = atoi(tokens(1))
+
+        call assign_token(tokens(1), id)
         if (id > max_id) max_id = id
-        ! Collect unique crop file names (fields 4 and up)
+
         do j = 4, nfields
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*' ) then
-                found = 0
-                do i = 1, nfiles
-                    if (trim(temp_crop_files(i)) == trim(tokens(j))) then
-                        found = 1
-                        exit
-                    end if
-                end do
+            if (trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0) then
+                found = findloc(temp_crop_files(1:nfiles), trim(tokens(j)), dim=1)
                 if (found == 0) then
                     nfiles = nfiles + 1
                     temp_crop_files(nfiles) = trim(tokens(j))
@@ -272,59 +251,55 @@ subroutine import_landuse_db(db, crop_file_names)
     deallocate(temp_crop_files)
 
     allocate(db(0:max_id))
-    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
+    db(:)%id = 0
 
-    ! Second pass: fill db and store crop indices
+    ! Second pass: assign values
     rewind(unit)
-    read(unit, *); read(unit, *) ! Skips comment and header
+    read(unit, *); read(unit, *) ! skip comment and header
 
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, nfields)
-        id = atoi(tokens(1))
+
+        call assign_token(tokens(1), id)
         if (id < 0 .or. id > max_id) cycle
 
-        is_urb  = atol(tokens(2))
-        is_wild = atol(tokens(3))
+        call assign_token(tokens(2), is_urb)
+        call assign_token(tokens(3), is_wild)
 
-        ! Count crops (fields 4 and up, non-empty and not '*')
-        n_crops = 0
-        do j = 4, nfields
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') n_crops = n_crops + 1
-        end do
+        ! Count valid crops
+        n_crops = count([(trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0, j = 4, nfields)])
+
         if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
         allocate(db(id)%crop_ids(n_crops))
 
         n_crops = 0
-        do j = 4, nfields ! from crop_1 to crop_n
-            if (len_trim(tokens(j)) > 0 .and. trim(tokens(j)) /= '*') then
+        do j = 4, nfields
+            if (trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0) then
                 n_crops = n_crops + 1
-                ! Find index in crop_file_names
-                do i = 1, size(crop_file_names)
-                    if (trim(crop_file_names(i)) == trim(tokens(j))) then
-                        ! Extract the file number (numeric prefix before '_')
-                        p = scan(crop_file_names(i), '_')
-                        if (p > 1) then
-                            read(crop_file_names(i)(:p-1), *, iostat=ios) file_num
-                            if (ios == 0) then
-                                db(id)%crop_ids(n_crops) = file_num
-                            else
-                                db(id)%crop_ids(n_crops) = -1 ! or handle error
-                            end if
-                        else ! '_' not found in filename
-                            print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
-                            print *, "Also check crop references in the landuse database - they should match the crop filename."
-                            call pause_and_stop
+
+                found = findloc(crop_file_names, trim(tokens(j)), dim=1)
+                if (found /= 0) then
+                    p = scan(crop_file_names(found), '_')
+                    if (p > 1) then
+                        read(crop_file_names(found)(:p-1), *, iostat=ios) file_num
+                        if (ios == 0) then
+                            db(id)%crop_ids(n_crops) = file_num
+                        else
+                            db(id)%crop_ids(n_crops) = -1 ! fallback for parsing error
                         end if
-                        exit
+                    else ! "_" not found in filename
+                        print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
+                        print *, "Also check crop references in the landuse database - they should match the crop filename."
+                        call pause_and_stop
                     end if
-                end do
+                end if
             end if
         end do
-        db(id)%is_wild = is_wild
+        db(id)%id       = id
         db(id)%is_urban = is_urb
-        db(id)%id = id
+        db(id)%is_wild  = is_wild
     end do
     close(unit)
 end subroutine import_landuse_db

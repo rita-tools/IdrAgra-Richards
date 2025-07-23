@@ -6,7 +6,7 @@ private
 public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace, no_value_i
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_token
 
 ! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
@@ -30,6 +30,10 @@ end interface
 
 interface pad2d
     module procedure pad2d_int, pad2d_real
+end interface
+
+interface assign_token
+    module procedure assign_token_int, assign_token_real, assign_token_bool
 end interface
 
 contains
@@ -358,17 +362,67 @@ subroutine split_into_tokens(line, tokens, nfields)
         p2 = index(temp_line(p1:), ' ')
         if (p2 == 0) then
             ntok = ntok + 1
-            tokens(ntok) = adjustl(temp_line(p1:llen))
+            tokens(ntok) = trim(adjustl(temp_line(p1:llen)))
             exit
         else
             ntok = ntok + 1
-            tokens(ntok) = adjustl(temp_line(p1:p1+p2-2))
+            tokens(ntok) = trim(adjustl(temp_line(p1:p1+p2-2)))
             p1 = p1 + p2 - 1
         end if
         if (ntok >= size(tokens)) exit
     end do
     nfields = ntok
 end subroutine split_into_tokens
+
+subroutine assign_token_real(token, destination)
+    character(*), intent(in) :: token
+    real(rk), intent(out) :: destination
+    integer :: ios
+
+    if (trim(token) == '*') then
+        destination = no_value
+    else
+        read(token, *, iostat=ios) destination
+        if (ios /= 0) then
+            print *, 'Warning - Trying to read "',token,'" as a real number, which it is not.', no_value,'will be used instead'
+            destination = no_value
+        end if
+    end if
+end subroutine assign_token_real
+
+subroutine assign_token_int(token, destination)
+    character(*), intent(in) :: token
+    integer, intent(out) :: destination
+    integer :: ios
+
+    if (trim(token) == '*') then
+        destination = no_value_i
+    else
+        read(token, *, iostat=ios) destination
+        if (ios /= 0) then
+            print *, 'Warning - Trying to read "',token,'" as an integer, which it is not.', no_value_i,'will be used instead'
+            destination = no_value
+        end if
+    end if
+end subroutine assign_token_int
+
+subroutine assign_token_bool(token, destination)
+    character(*), intent(in) :: token
+    logical, intent(out) :: destination
+    integer :: ios
+
+    if (trim(token) == '*') then
+        destination = .false.
+    else
+        read(token, *, iostat=ios) destination
+        if (ios /= 0) then
+            if (trim(token) == '0' .or. token(1:1) == 'F') destination = .false.
+            if (trim(token) == '1' .or. token(1:1) == 'T') destination = .true.
+            print *, 'Warning - Trying to read "',token,'" as a logical value, which it is not. False will be used instead'
+            destination = .false.
+        end if
+    end if
+end subroutine assign_token_bool
 
 ! Extracts label, value and comment from a line structured as "lab = val # comment"
 ! Correctly deals with spaces and tabs, as well as lines that are blank, comment-only or without comment.
