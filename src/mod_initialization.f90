@@ -86,18 +86,16 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! reads weather data from input files and calculates weather_ts%et0
     print *, ''
     print *, 'Importing weather time series...'
-    call read_weather_ts(options%sim_length, options%tot_cells, weather_ts)
-    call calc_et0(options%tot_cells, options%sim_length, options%start_date, &
-                 & cell(:)%latitude, cell(:)%altitude, weather_ts)
+    call read_weather_ts(weather_ts)
+    call calc_et0(cell(:)%latitude, cell(:)%altitude, weather_ts)
     print *, 'Weather time series succesfully imported!'
 
     ! builds crop time series (LAI, kcb...) for each cell
     print *, ''
     print *, 'Creating crop time series...'
-    call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, options%start_date &
-                         & , options%tot_cells, options%sim_length, params%kc_min, crop_ts)
+    call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, crop_ts)
     print *, 'Crop time series succesfully created (i.e., cropcoeff succesfully run)!'
-    crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove after
+    crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove afterwards
 
     ! creates the global variable cn_table
     call write_cn_table() ! todo: eventually read from file, to allow user edits
@@ -125,8 +123,6 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
     c = 0
     do while (c < options%tot_cells) ! alternative to do c=1, options%tot_cells to allow c=c-1 within loop
         c = c + 1
-        
-
         soil_stat(c)%h_pond = 0.0
         soil_stat(c)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
 

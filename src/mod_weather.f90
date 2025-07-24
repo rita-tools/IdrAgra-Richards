@@ -20,9 +20,12 @@ end type
 
 contains
 
-subroutine read_weather_ts(sim_length, tot_cells, weather_ts)
-    integer, intent(in) :: sim_length, tot_cells
+subroutine read_weather_ts(weather_ts)
     type(weather_time_series), intent(out) :: weather_ts
+    integer :: sim_length, tot_cells
+
+    sim_length = options%sim_length
+    tot_cells = options%tot_cells
 
     weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max)
     weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min)
@@ -59,9 +62,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     close (unit)
 end function import_time_series
 
-subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, weather)
-    type (date), intent(in) :: start_date
-    integer, intent(in) :: tot_cells, sim_length
+subroutine calc_et0(latitude, altitude, weather)
     real(rk), intent(in) :: latitude(:), altitude(:)
     type (weather_time_series), intent(inout) :: weather
 
@@ -70,15 +71,15 @@ subroutine calc_et0(tot_cells, sim_length, start_date, latitude, altitude, weath
     integer :: c, d, doy, year
 
     call calc_canopy_res(canopy_res)
-    allocate(weather%et0(sim_length, tot_cells))
+    allocate(weather%et0(options%sim_length, options%tot_cells))
 
-    cell_by_cell: do c = 1, tot_cells
-        doy = start_date%doy
-        year = start_date%year
+    cell_by_cell: do c = 1, options%tot_cells
+        doy = options%start_date%doy
+        year = options%start_date%year
         lat = latitude(c)
         alt = altitude(c)
 
-        day_by_day: do d = 1, sim_length
+        day_by_day: do d = 1, options%sim_length
             temp_max = weather%temp_max(d, c)
             temp_min = weather%temp_min(d, c)
             hum_max = weather%hum_max(d, c)

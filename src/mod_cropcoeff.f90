@@ -5,6 +5,7 @@ use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, f
                      & pause_and_stop, itoa
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
 use mod_weather, only: weather_time_series
+use mod_settings, only: options, params
 implicit none
 private
 public :: launch_cropcoeff, crop_time_series
@@ -20,21 +21,26 @@ end type
 
 contains
 
-subroutine launch_cropcoeff (weather, land_ids, latitude, start_date, tot_cells, sim_length, kc_min, crop_ts)
+subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     integer, intent(in) :: land_ids(:)
-    real(rk), intent(in) :: latitude(:), kc_min
-    type(date), intent(in) :: start_date
-    integer, intent(in) :: tot_cells, sim_length
+    real(rk), intent(in) :: latitude(:)
     type(weather_time_series), intent(in) :: weather ! structure: weather%variable(dos, cell)
     type(crop_time_series), intent(out) :: crop_ts
 
+    type(date) :: start_date
+    real(rk) :: kc_min
     real(rk), allocatable :: temp_max(:), temp_min(:), hum_min(:), wind(:)
     real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
     integer, allocatable :: id(:)
     logical, allocatable :: is_growing(:)
-    integer :: pad, mov_mean_width = 5, i, ordinal, db_id, crops_n ! todo: actually read window and mov_mean_width from somewhere
+    integer :: pad, mov_mean_width = 5, i, ordinal, db_id, crops_n, tot_cells, sim_length ! todo: actually read window and mov_mean_width from somewhere
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
+
+    tot_cells = options%tot_cells
+    sim_length = options%sim_length
+    start_date = options%start_date
+    kc_min = params%kc_min
 
     pad = merge(366, 365, is_leap(start_date%year))
     allocate (temp_max(sim_length + 2*pad), temp_min(sim_length + 2*pad), hum_min(sim_length + 2*pad), wind(sim_length + 2*pad))
