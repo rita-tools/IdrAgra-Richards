@@ -1,5 +1,6 @@
 module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
+use mod_getcwd, only: get_cwd
 implicit none
 private
 
@@ -518,8 +519,8 @@ end subroutine count_string_elements
 
 subroutine get_work_folder_name(folder_name)
     character(len=*), intent(out) :: folder_name
-    character(len=512) :: path
-    call getcwd(path)
+    character(len=1024) :: path
+    path = get_cwd()
     ! Remove trailing slash if present
     if (path(len_trim(path):len_trim(path)) == delimiter) then
         path = path(1:len_trim(path)-1)

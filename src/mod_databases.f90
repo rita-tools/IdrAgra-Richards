@@ -793,7 +793,7 @@ subroutine fill_missing_n_brooks(db)
         end do
     end do
     if (arg%verbose) then
-        print *,
+        print *, ''
         print *, 'out of the total', itoa(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
         print *, itoa(tot-x), 'were read in input, while', itoa(x), 'were calculated by the model (due to missing input data).'
     end if
