@@ -2,7 +2,7 @@ module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
 use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace
-use mod_cn_table, only: write_cn_table
+use mod_cn_table, only: import_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
@@ -98,7 +98,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove afterwards
 
     ! creates the global variable cn_table
-    call write_cn_table() ! todo: eventually read from file, to allow user edits
+    call import_cn_table() ! todo: eventually read from file, to allow user edits
 
     ! sets starting conditions for each cell
     print *, ''

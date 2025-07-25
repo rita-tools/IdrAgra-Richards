@@ -416,8 +416,13 @@ subroutine assign_token_bool(token, destination)
     else
         read(token, *, iostat=ios) destination
         if (ios /= 0) then
-            if (trim(token) == '0' .or. token(1:1) == 'F') destination = .false.
-            if (trim(token) == '1' .or. token(1:1) == 'T') destination = .true.
+            if (trim(token) == '0' .or. token(1:1) == 'F') then
+                destination = .false.
+                return
+            else if (trim(token) == '1' .or. token(1:1) == 'T') then
+                destination = .true.
+                return
+            end if
             print *, 'Warning - Trying to read "',token,'" as a logical value, which it is not. False will be used instead'
             destination = .false.
         end if
@@ -735,7 +740,7 @@ subroutine open_input_file(path, reckless, unit)
         call pause_and_stop()
     end if
 
-    print *, "Succesfully opened file ", trim(path), ", whose format seems correct (first 3 lines)"
+    print *, "Succesfully opened file ", trim(path), ", whose format seems correct."
     ! Prepare file for reading data (cursor at line 3)
     rewind(unit)
     read(unit,'(A)',iostat=ios) line(1)

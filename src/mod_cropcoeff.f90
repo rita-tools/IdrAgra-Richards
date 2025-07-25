@@ -419,7 +419,7 @@ end function
 subroutine calculateDoY(startDate, nOfDays, nOfDay)
     type(date), intent(in) :: startDate
     integer, intent(in) :: nOfDays
-    integer, dimension(:), ALLOCATABLE :: nOfDay
+    integer, dimension(:), allocatable :: nOfDay
     integer :: i, nOfFirstDay, year
 
     allocate(nOfDay(nOfDays))
@@ -508,9 +508,9 @@ end function find_sow_dates
 ! From cropCoeff v4.
 function find_harvest_dates(DoY, maxHarvestDate, sowIndex) result(maxHarvestIndex)
     ! find max harvest date in doy
-    INTEGER, dimension(:), intent(in) :: DoY, sowIndex
-    INTEGER, intent(in) :: maxHarvestDate
-    INTEGER, dimension(:), allocatable :: rows, maxHarvestIndex
+    integer, dimension(:), intent(in) :: DoY, sowIndex
+    integer, intent(in) :: maxHarvestDate
+    integer, dimension(:), allocatable :: rows, maxHarvestIndex
     integer :: i, j, n
     ! select all potential harvest days (the number is the same that respects the condition)
     rows = pack([(i,i=1,size(DoY))], DoY==maxHarvestDate,[(0,i=1,size(DoY))])

@@ -21,7 +21,7 @@ type soil_properties_database
     integer :: num_layers                 ! number of layers in the profile.
     integer :: cn_group                   ! used in CN table. A=1, B=2, C=3, D=4.
     real(rk), allocatable :: thickness(:) ! thickness of the layer (mm). Size is equal to the number of layers.
-    real(rk), allocatable :: k_sat(:)     ! volumetric water content (-) at saturation. Size is equal to the number of layers.
+    real(rk), allocatable :: k_sat(:)     ! saturated hydraulic conductivity (mm/h). Size is equal to the number of layers.
     real(rk), allocatable :: t_sat(:)     ! volumetric water content (-) at saturation. Size is equal to the number of layers.
     real(rk), allocatable :: t_fc(:)      ! volumetric water content (-) at field capacity. Size is equal to the number of layers.
     real(rk), allocatable :: t_wp(:)      ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
@@ -107,6 +107,12 @@ type crop_properties_database
 end type
 type(crop_properties_database), allocatable :: crop_db(:) ! GLOBAL VARIABLE! Example call: p_raw = crop_db(crop_id)%p_raw
 
+type layer_info_for_HSG
+    real(rk) :: top_depth
+    real(rk) :: k_sat
+    real(rk) :: h_w_tab ! (mm; water table's seasonal high)
+end type
+
 contains
 
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
@@ -118,25 +124,41 @@ subroutine import_databases()
     call import_soil_db(soil_db)
     db_entries = count(soil_db(:)%id > 0)
     print *, "Imported parameters for", itoa(db_entries), "soil profiles"
+    call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
+    call fill_missing_n_brooks(soil_db)
+    call calc_hydr_soil_group(soil_db)
 
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)
     db_entries = count(land_db(:)%id > 0)
     print *, "Imported parameters for", itoa(db_entries), "landuse classes"
+    call warn_abt_missing_ids(size(land_db), db_entries, "landuse")
 
     ! Import crop database
     call import_crop_db(crop_file_names, crop_db)
     db_entries = count(crop_db(:)%id > 0)
     print *, "Imported parameters for", itoa(db_entries), "crops"
+    call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
 
     ! Import irrigation database (if irrigation is needed)
     if (options%sim_mode /= 0) then
         call import_irr_db(irr_db)
         db_entries = count(irr_db(:)%id > 0)
         print *, "Imported parameters for", itoa(db_entries), "irrigation methods"
+        call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
     end if
-
 end subroutine import_databases
+
+! User is warned if entries < size(db_size), unless db_size is too small to matter (verbose mode overrides this restriction)
+subroutine warn_abt_missing_ids(db_size, db_entries, name)
+    integer, intent(in) :: db_size, db_entries
+    character(len=*), intent(in) :: name
+    if (db_entries == db_size .or. (db_size < 99 .and. .not. arg%verbose)) return ! --> doesn't warn
+    print *, 'Warning - It appears that the ',trim(name),' database contains missing IDs (i.e. not all IDs are consecutive).'
+    print *, '          this is not a problem, but might slow the model down if there are many (>100) missing IDs.'
+    print *, '          There are', itoa(db_entries), 'actual entries, but memory is allocated for', itoa(db_size), 'entries.'
+    print *, "          Consider modifying entries' ids to start from 1 and be consecutive."
+end subroutine warn_abt_missing_ids
 
 ! Imports soil information from a .txt database. The resulting db is indexed according to soil_id.
 ! Allows soils in different orders and missing IDs (although the memory for those soils is still allocated)
@@ -198,10 +220,6 @@ subroutine import_soil_db(db)
         call assign_token(tokens(7), db(soil_id)%t_wp(layer))
         call assign_token(tokens(8), db(soil_id)%t_res(layer))
         call assign_token(tokens(9), db(soil_id)%n_brooks(layer))
-    end do
-
-    do i = 1, num_profiles
-        db(i)%cn_group = 2 ! todo: add calculation, or read from file
     end do
     close(unit)
 end subroutine import_soil_db
@@ -522,8 +540,7 @@ subroutine read_irr_method_file(filename, irr)
     close(unit)
 end subroutine read_irr_method_file
 
-! read_crop parameters file (from cropcoeffv4; former read_crop_par)
-! Reads from the file "cropname.tab" info to initialize an element of the array "crops"
+! Reads from the file "cropname.tab" info to initialize an element of the array "crops" (from cropcoeffv4; former read_crop_par)
 subroutine read_crop_file(parFilePath, crop)
     character(len=*), intent(in) :: parFilePath
     type(crop_properties_database), intent(inout) :: crop
@@ -733,7 +750,7 @@ subroutine read_crop_file(parFilePath, crop)
     crop%ky_prog = fillMissingL(crop%ky_prog, crop%gdd_prog)
     crop%fc_prog = fillMissingL(crop%fc_prog, crop%gdd_prog)
     crop%r_stress = fillMissingL(crop%r_stress) ! use linear because plant stress resistance can gradually change according to the maturity
-    
+
     ! adjust CN
     do i=1, size(crop%kcb_prog)
         if (crop%cn_prog(i) == no_value) then
@@ -754,8 +771,123 @@ subroutine read_crop_file(parFilePath, crop)
     end do
 
     ! cover fraction also follows a special approach (unlike lai, height etc which use GDD)
-    ! In this case,
 
 end subroutine read_crop_file
 
+subroutine fill_missing_n_brooks(db)
+    type(soil_properties_database), intent(inout) :: db(:)
+    real(rk) :: k_sat, t_sat, t_fc, t_res
+    integer :: p, l, x = 0, tot = 0
+    !if (any(soil_db%n_brooks(:) == no_value, dim=1))  todo decide whether to add a check or run the loops anyway (consider how db(:)%n_brooks(:) can't be computed)
+    do p = 1, size(db)
+        if (db(p)%id == 0) cycle ! Empty entry (remember that size(db) can be higher than the actual number of profiles)
+        do l = 1, db(p)%num_layers
+            tot = tot + 1
+            if (db(p)%n_brooks(l) /= no_value) cycle
+            k_sat = db(p)%k_sat(l)
+            t_sat = db(p)%t_sat(l)
+            t_fc =  db(p)%t_fc(l)
+            t_res = db(p)%t_res(l)
+            db(p)%n_brooks(l) = log(0.2_rk / (10._rk * 24._rk * k_sat)) / log( (t_fc - t_res) / (t_sat - t_res))
+            x = x + 1
+        end do
+    end do
+    if (arg%verbose) then
+        print *,
+        print *, 'out of the total', itoa(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
+        print *, itoa(tot-x), 'were read in input, while', itoa(x), 'were calculated by the model (due to missing input data).'
+    end if
+end subroutine fill_missing_n_brooks
+
+subroutine calc_hydr_soil_group(db)
+    type(soil_properties_database), intent(inout) :: db(:)
+    real(rk), parameter :: min_val = 0.01 ! beware the units! This is 0.01 μm/s
+    real(rk), parameter :: u = 3600._rk/1000._rk ! Unit conversion to mm/h (i.e. actual_min_val = min_val*u)
+    real(rk) :: cum_depth, imp_depth, h_w_tab, max_d, min_ksat, thr_1=0, thr_2=0, thr_3=0
+    type(layer_info_for_HSG), allocatable :: lyr_data(:)
+    integer :: p, l, imp_lyr, min_lyr, n_layers
+
+    do p = 1, size(db)
+        if (db(p)%id == 0) cycle ! Skips any empty entry (remember that size(db) can be higher than the actual number of profiles)
+
+        ! Fills the lyr_data array
+        n_layers = db(p)%num_layers
+        allocate(lyr_data(0:n_layers))
+        lyr_data(0)%top_depth = huge(0._rk); lyr_data(0)%k_sat = 0
+        lyr_data(:)%h_w_tab = no_value ! todo: actually pass the water table values, then chose how to deal with dual SHG values for wet soils
+        cum_depth = 0
+        do l = 1, n_layers
+            lyr_data(l)%top_depth = cum_depth
+            lyr_data(l)%k_sat = db(p)%k_sat(l)
+            cum_depth = cum_depth + db(p)%thickness(l)
+        end do
+
+        ! Finds the uppermost impermeable layer (i.e. first layer where k_sat < min_val)
+        imp_lyr = 0
+        do l = 1, n_layers
+            if (lyr_data(l)%k_sat < min_val*u) then
+                imp_lyr = l
+                exit
+            end if
+        end do
+
+        ! Finds the least-permeable layer (not necessarily == imp_lyr)
+        min_lyr = minloc(lyr_data(1:)%k_sat, dim=1)
+
+        imp_depth = lyr_data(imp_lyr)%top_depth
+        h_w_tab = merge(huge(0._rk), lyr_data(imp_lyr)%h_w_tab, lyr_data(imp_lyr)%h_w_tab == no_value)
+
+        if (imp_depth < 500._rk)                                   then
+            db(p)%cn_group = 4 ! class "D"
+            deallocate(lyr_data)
+            cycle
+        else if (imp_depth >= 500._rk .and. imp_depth <= 1000._rk) then
+            if (h_w_tab < 600._rk)       then
+                max_d = 600._rk
+                thr_1 = 40._rk*u; thr_2 = 10._rk*u; thr_3 = 1._rk*u
+            else if (h_w_tab >= 600._rk) then
+                max_d = 500._rk
+                thr_1 = 40._rk*u; thr_2 = 10._rk*u; thr_3 = 1._rk*u
+            end if
+        else if (imp_depth > 1000._rk)                             then ! this is the case also if min_lyr = 0 (due to imp_depth = huge)
+            if (h_w_tab < 600._rk)                             then
+                max_d = 1000._rk
+                thr_1 = 10._rk*u; thr_2 = 4._rk*u; thr_3 = 0.4_rk*u
+            else if (h_w_tab>=600._rk .and. h_w_tab<=1000._rk) then
+                max_d = 500._rk
+                thr_1 = 40._rk*u; thr_2 = 10._rk*u; thr_3 = 1._rk*u
+            else if (h_w_tab > 1000._rk)                       then
+                max_d = 1000._rk
+                thr_1 = 10._rk*u; thr_2 = 4._rk*u; thr_3 = 0.4_rk*u
+            end if
+        end if
+
+        min_ksat = min_ksat_within_depth(lyr_data, max_d)
+        if (min_ksat >  thr_1)                        db(p)%cn_group = 1 ! class "A"
+        if (min_ksat <= thr_1 .and. min_ksat > thr_2) db(p)%cn_group = 2 ! class "B"
+        if (min_ksat <= thr_2 .and. min_ksat > thr_3) db(p)%cn_group = 3 ! class "C"
+        if (min_ksat <= thr_3)                        db(p)%cn_group = 4 ! class "D"
+
+        print *, "Soil profile", db(p)%id, "has CN group", db(p)%cn_group, "with minimum k_sat of", min_ksat, "mm/h"
+        deallocate(lyr_data)
+    end do
+end subroutine
+
+pure function min_ksat_within_depth(lyr_data, max_depth) result(min_k_sat)
+    type(layer_info_for_HSG), intent(in) :: lyr_data(:)
+    real(rk), intent(in) :: max_depth
+    real(rk) :: min_k_sat
+    integer :: i
+    min_k_sat = huge(0._rk) ! Initialize to a large value
+
+    do i = 1, size(lyr_data)
+        if (lyr_data(i)%top_depth <= max_depth) then
+            if (i == 1) then
+                min_k_sat = lyr_data(i)%k_sat
+            else
+                min_k_sat = min(min_k_sat, lyr_data(i)%k_sat)
+            end if
+        end if
+    end do
+end function
 end module mod_databases
