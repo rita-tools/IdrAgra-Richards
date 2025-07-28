@@ -32,7 +32,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
     integer, allocatable :: id(:)
     logical, allocatable :: is_growing(:)
-    integer :: pad, i, ordinal, db_id, crops_n, tot_cells, sim_length ! todo: actually read window and mov_mean_width from somewhere
+    integer :: pad, i, ordinal, db_id, crops_n, tot_cells, sim_length
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
 

@@ -1,6 +1,6 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, ftoa, itoa, no_value, atoi, get_os_information, pad2d, pause_and_stop, &
+use mod_utility, only: rk, ftoa, itoa, no_value, get_os_information, pad2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace
 use mod_cn_table, only: import_cn_table
 use mod_databases, only: import_databases, soil_db

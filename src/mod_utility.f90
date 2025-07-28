@@ -4,10 +4,10 @@ use mod_getcwd, only: get_cwd
 implicit none
 private
 
-public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
+public :: VERSION, rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_token
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -32,8 +32,8 @@ interface pad2d
     module procedure pad2d_int, pad2d_real
 end interface
 
-interface assign_token
-    module procedure assign_token_int, assign_token_real, assign_token_bool
+interface assign_value
+    module procedure assign_value_int, assign_value_real, assign_value_bool
 end interface
 
 contains
@@ -64,34 +64,6 @@ pure function ftoa(value) result(string)
     write(dummy, '(G10.4)') value
     string = ' ' // trim(adjustl(dummy)) // ' '
 end function ftoa
-
-! string (A) to integer (I) conversion
-pure function atoi(str) result(a)
-    integer :: a
-    character(*), intent(in) :: str
-    read(str,*) a
-end function atoi
-
-! string (A) to real (F) conversion
-pure function atof(str) result(a)
-    real(rk) :: a
-    character(*), intent(in) :: str
-    read(str,*) a
-end function atof
-
-! string (A) to logical (L) conversion
-! Note: input must be '1' or '0', not 'true' or 'false'.
-pure function atol(str) result(a)
-    integer :: dummy
-    logical :: a
-    character(*), intent(in) :: str
-    dummy = atoi(str)
-    if (dummy<=0) then
-        a = .false.
-    else
-        a = .true.
-    end if
-end function atol
 
 pure function lower_case(str) result(out)
     character(len=*), intent(in) :: str
@@ -374,7 +346,7 @@ subroutine split_into_tokens(line, tokens, nfields)
     nfields = ntok
 end subroutine split_into_tokens
 
-subroutine assign_token_real(token, destination)
+subroutine assign_value_real(token, destination)
     character(*), intent(in) :: token
     real(rk), intent(out) :: destination
     integer :: ios
@@ -388,9 +360,9 @@ subroutine assign_token_real(token, destination)
             destination = no_value
         end if
     end if
-end subroutine assign_token_real
+end subroutine assign_value_real
 
-subroutine assign_token_int(token, destination)
+subroutine assign_value_int(token, destination)
     character(*), intent(in) :: token
     integer, intent(out) :: destination
     integer :: ios
@@ -404,9 +376,9 @@ subroutine assign_token_int(token, destination)
             destination = no_value
         end if
     end if
-end subroutine assign_token_int
+end subroutine assign_value_int
 
-subroutine assign_token_bool(token, destination)
+subroutine assign_value_bool(token, destination)
     character(*), intent(in) :: token
     logical, intent(out) :: destination
     integer :: ios
@@ -427,7 +399,7 @@ subroutine assign_token_bool(token, destination)
             destination = .false.
         end if
     end if
-end subroutine assign_token_bool
+end subroutine assign_value_bool
 
 ! Extracts label, value and comment from a line structured as "lab = val # comment"
 ! Correctly deals with spaces and tabs, as well as lines that are blank, comment-only or without comment.

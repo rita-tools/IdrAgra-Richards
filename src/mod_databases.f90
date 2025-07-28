@@ -1,19 +1,14 @@
-! This module will hold 1)types, 2)global variables and 3)file-reading procedures
-! that are related to databases (soil_db, crop_db, irr_db).
-! Procedures will be as close as possible to original ones (cropcoeff v4, idragra v2),
-! , to allow for parallel testing with v2.
-! todo: implement!
 module mod_databases
-use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, atoi, atof, atol, &
+use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_token
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value
 use mod_spacetime, only: date
 use mod_settings, only: paths, options, arg
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
 
-! todo: make sure that all database entries are ordered so that their id is the same as their position in the array
+! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
 type soil_properties_database
@@ -81,7 +76,7 @@ type crop_properties_database
     real(rk) :: vern_fact_start
     integer :: vern_start_days
     integer :: vern_end_days
-    real(rk) :: vern_slope      ! todo: verify whether this should be an integer (as in cropcoefv4 code) or real (as suggested by input files)
+    real(rk) :: vern_slope
 
     integer :: photo_class   ! impact of photoperiod [0=Day-neutral plants, 1=Long-day plants, 2=Short-day plants]
     real(rk) :: photo_min_hrs ! day length threshold below (above) which no accumulation of physiological time occurs for long-day (short-day) crops
@@ -211,15 +206,15 @@ subroutine import_soil_db(db)
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, n_tokens)
-        call assign_token(tokens(1), soil_id); db(soil_id)%id = soil_id
-        call assign_token(tokens(2), layer)
-        call assign_token(tokens(3), db(soil_id)%thickness(layer))
-        call assign_token(tokens(4), db(soil_id)%k_sat(layer))
-        call assign_token(tokens(5), db(soil_id)%t_sat(layer))
-        call assign_token(tokens(6), db(soil_id)%t_fc(layer))
-        call assign_token(tokens(7), db(soil_id)%t_wp(layer))
-        call assign_token(tokens(8), db(soil_id)%t_res(layer))
-        call assign_token(tokens(9), db(soil_id)%n_brooks(layer))
+        call assign_value(tokens(1), soil_id); db(soil_id)%id = soil_id
+        call assign_value(tokens(2), layer)
+        call assign_value(tokens(3), db(soil_id)%thickness(layer))
+        call assign_value(tokens(4), db(soil_id)%k_sat(layer))
+        call assign_value(tokens(5), db(soil_id)%t_sat(layer))
+        call assign_value(tokens(6), db(soil_id)%t_fc(layer))
+        call assign_value(tokens(7), db(soil_id)%t_wp(layer))
+        call assign_value(tokens(8), db(soil_id)%t_res(layer))
+        call assign_value(tokens(9), db(soil_id)%n_brooks(layer))
     end do
     close(unit)
 end subroutine import_soil_db
@@ -248,7 +243,7 @@ subroutine import_landuse_db(db, crop_file_names)
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, nfields)
 
-        call assign_token(tokens(1), id)
+        call assign_value(tokens(1), id)
         if (id > max_id) max_id = id
 
         do j = 4, nfields
@@ -280,11 +275,11 @@ subroutine import_landuse_db(db, crop_file_names)
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, nfields)
 
-        call assign_token(tokens(1), id)
+        call assign_value(tokens(1), id)
         if (id < 0 .or. id > max_id) cycle
 
-        call assign_token(tokens(2), is_urb)
-        call assign_token(tokens(3), is_wild)
+        call assign_value(tokens(2), is_urb)
+        call assign_value(tokens(3), is_wild)
 
         ! Count valid crops
         n_crops = count([(trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0, j = 4, nfields)])
@@ -511,22 +506,22 @@ subroutine read_irr_method_file(filename, irr)
         ! If label can be read as an integer (i.e. iostat=0),
         ! , it's assumed to represent an hour in irrigation run time
         read (label, *, iostat=is_hour) hour
-        if (is_hour == 0 .and. hour >= 1 .and. hour <= 24) then ! todo: make sure that iostat =/ 0 doesn't cause issues
+        if (is_hour == 0 .and. hour >= 1 .and. hour <= 24) then
             read (val, *, iostat=is_hour) irr%irr_hours(hour)
             cycle
         end if
 
         select case (label)
             case('id')
-                read(val, *, iostat=ios) irr%id
+                call assign_value(val, irr%id)
             case('fw')
-                read(val, *, iostat=ios) irr%fw
+                call assign_value(val, irr%fw)
             case('k_stress')
-                read(val, *, iostat=ios) irr%trigger
+                call assign_value(val, irr%trigger)
             case('eff')
-                read(val, *, iostat=ios) irr%eff
+                call assign_value(val, irr%eff)
             case('qadaq')
-                irr%h_fixed = atof(val)
+                call assign_value(val, irr%h_fixed)
             case('interceptionflag')
                 if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
                     irr%above_canopy = .true.
@@ -540,12 +535,12 @@ subroutine read_irr_method_file(filename, irr)
     close(unit)
 end subroutine read_irr_method_file
 
-! Reads from the file "cropname.tab" info to initialize an element of the array "crops" (from cropcoeffv4; former read_crop_par)
+! Reads from the file "cropname.tab" info to initialize an element of the array "crops" (edited from cropcoeffv4; former read_crop_par)
 subroutine read_crop_file(parFilePath, crop)
     character(len=*), intent(in) :: parFilePath
     type(crop_properties_database), intent(inout) :: crop
 
-    integer :: i, unit, ios, ie ! To iter and check for errors
+    integer :: i, unit, ios
     character(len=512) :: line
     character(len=256) :: val, comment
     character(len=32) :: label
@@ -582,122 +577,114 @@ subroutine read_crop_file(parFilePath, crop)
             if (label == '') cycle
 
             ! check end of table
-            if  (label == 'endtable') then
+            if (label == 'endtable') then
                 ! stop reading table
                 ncols=-1
             end if
 
-            if (ncols==-1) then ! todo: can the write() approach be used instead (see mod_settings)?
+            if (ncols==-1) then
                 select case (label)
                     case('sowingdate_min')
-                        crop%sow_date_min = atoi(val)
+                        call assign_value(val, crop%sow_date_min)
                     case('sowingdelay_max')
-                        crop%sow_delay_max = atoi(val)
+                        call assign_value(val, crop%sow_delay_max)
                     case('harvestdate_max')
-                        crop%harv_date_max = atoi(val)
+                        call assign_value(val, crop%harv_date_max)
                     case('harvnum_max')
-                        crop%harv_n_max = atoi(val)
+                        call assign_value(val, crop%harv_n_max)
                     case('cropsoverlap')
-                        crop%crops_overlap = atoi(val)
+                        call assign_value(val, crop%crops_overlap)
                     case('tsowing')
-                        crop%sow_temp = atof(val)
+                        call assign_value(val, crop%sow_temp)
                     case('tdaybase')
-                        crop%temp_base = atof(val)
+                        call assign_value(val, crop%temp_base)
                     case('tcutoff')
-                        crop%temp_cutoff = atof(val)
+                        call assign_value(val, crop%temp_cutoff)
                     case('vern')
-                        crop%does_vern = atol(val)
+                        call assign_value(val, crop%does_vern)
                     case('tv_min')
-                        crop%vern_min_temp = atof(val)
+                        call assign_value(val, crop%vern_min_temp)
                     case('tv_max')
-                        crop%vern_max_temp = atof(val)
+                        call assign_value(val, crop%vern_max_temp)
                     case('vfmin')
-                        crop%vern_fact_start = atof(val)
+                        call assign_value(val, crop%vern_fact_start)
                     case('vstart')
-                        crop%vern_start_days = atoi(val)
+                        call assign_value(val, crop%vern_start_days)
                     case('vend')
-                        crop%vern_end_days = atoi(val)
+                        call assign_value(val, crop%vern_end_days)
                     case('vslope')
-                        crop%vern_slope = atof(val)
+                        call assign_value(val, crop%vern_slope)
                     case('ph_r')
-                        crop%photo_class = atoi(val)
+                        call assign_value(val, crop%photo_class)
                     case('daylength_if')
-                        crop%photo_min_hrs = atof(val)
+                        call assign_value(val, crop%photo_min_hrs)
                     case('daylength_ins')
-                        crop%photo_max_hrs = atof(val)
+                        call assign_value(val, crop%photo_max_hrs)
                     case('wp')
-                        crop%wat_prod = atof(val)
+                        call assign_value(val, crop%wat_prod)
                     case('fsink')
-                        crop%k_sink = atof(val)
+                        call assign_value(val, crop%k_sink)
                     case('tcrit_hs')
-                        crop%temp_crit = atof(val)
+                        call assign_value(val, crop%temp_crit)
                     case('tlim_hs')
-                        crop%temp_lim = atof(val)
+                        call assign_value(val, crop%temp_lim)
                     case('hi')
-                        crop%hi = atof(val)
+                        call assign_value(val, crop%hi)
                     case('kyt')
-                        crop%kyT = atof(val)
+                        call assign_value(val, crop%kyT)
                     case('ky1')
-                        crop%ky1 = atof(val)
+                        call assign_value(val, crop%ky1)
                     case('ky2')
-                        crop%ky2 = atof(val)
+                        call assign_value(val, crop%ky2)
                     case('ky3')
-                        crop%ky3 = atof(val)
+                        call assign_value(val, crop%ky3)
                     case('ky4')
-                        crop%ky4 = atof(val)
+                        call assign_value(val, crop%ky4)
                     case('praw')
-                        val = trim(replace_str(val,'*',trim(ftoa(no_value))))
-                        read(val,*,iostat=ie) crop%p_raw
+                        call assign_value(val, crop%p_raw)
                     case('ainterception')
-                        crop%a_intercept = atof(val)
+                        call assign_value(val, crop%a_intercept)
                     case('cl_cn')
-                        crop%cn_class = atoi(val)
+                        call assign_value(val, crop%cn_class)
                     case('irrigation')
-                        crop%is_irrig = atol(val)
+                        call assign_value(val, crop%is_irrig)
                     case('adj_flag')
-                        crop%kcb_needs_adj = atol(val)
-                    case('root_distrib') ! <------------- v3 addition!
-                        crop%root_distrib = atof(val)
+                        call assign_value(val, crop%kcb_needs_adj)
+                    case('root_distrib')
+                        call assign_value(val, crop%root_distrib)
+
+                    ! Starts reading a table with "ncols" number of columns
                     case('gdd kcb lai hc sr')
-                        ! start reading 5xcols table
-                        ncols = 5
-                        i=1
+                        ncols = 5; i = 1
                     case('gdd kcb lai hc sr cn')
-                        ! start reading 6xcols table
-                        ncols = 6
-                        i=1
+                        ncols = 6; i = 1
                     case('gdd kcb lai hc sr cn fc')
-                        ! start reading 7xcols table
-                        ncols = 7
-                        i=1
+                        ncols = 7; i = 1
                     case('gdd kcb lai hc sr cn fc r_stress')
-                        ! start reading 8xcols table
-                        ncols = 8
-                        i=1
+                        ncols = 8; i = 1
                     case('gdd kcb lai hc sr cn fc r_stress ky')
-                        ! start reading 9xcols table
-                        ncols = 9
-                        i=1
-                    CASE('endtable')
-                        i=i-1 ! update row counter
+                        ncols = 9; i = 1
+
+                    ! Stops reading table
+                    case('endtable')
+                        i=i-1
                         ncols = -1
-                    CASE('')
-                        write (val, "(I2)") line_n
-                    CASE DEFAULT
-                        print *, "WARNING: Unrecognized variable in crop file", parFilePath,": ",label
+
+                    case default
+                        print *, "Warning - Unrecognized variable in crop file", parFilePath, ": ", label
                 end select
-            elseif (ncols == 5) then
-                !print *,'read row 5',trim(label)
+
+            ! Reading table...
+            else if (ncols == 5) then
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
-                read(val,*,iostat=ie) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), &
-                                    & crop%height_prog(i), crop%root_z_prog(i)
+                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), &
+                          & crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
-            ELSEif (ncols == 6) then
-                !print *,'read row 6'
+            else if (ncols == 6) then
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i)
@@ -705,23 +692,20 @@ subroutine read_crop_file(parFilePath, crop)
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
-            ELSEif (ncols == 7) then
-                !print *,'read row 7'
+            else if (ncols == 7) then
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
-            ELSEif (ncols == 8) then
-                !print *,'read row 8'
+            else if (ncols == 8) then
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           &crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i)
                 crop%ky_prog(i) = no_value
                 i=i+1
-            ELSEif (ncols == 9) then
-                !print *,'read row 9'
+            else if (ncols == 9) then
                 val = trim(replace_str(label,'*',trim(ftoa(no_value))))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i), crop%ky_prog(i)
@@ -732,24 +716,24 @@ subroutine read_crop_file(parFilePath, crop)
     close(unit)
 
     ! resize parameters array
-    call resize_array(crop%gdd_prog,i)
-    call resize_array(crop%kcb_prog,i)
-    call resize_array(crop%lai_prog,i)
+    call resize_array(crop%gdd_prog,   i)
+    call resize_array(crop%kcb_prog,   i)
+    call resize_array(crop%lai_prog,   i)
     call resize_array(crop%height_prog,i)
     call resize_array(crop%root_z_prog,i)
-    call resize_array(crop%ky_prog,i)
-    call resize_array(crop%cn_prog,i)
-    call resize_array(crop%fc_prog,i)
-    call resize_array(crop%r_stress,i)
+    call resize_array(crop%ky_prog,    i)
+    call resize_array(crop%cn_prog,    i)
+    call resize_array(crop%fc_prog,    i)
+    call resize_array(crop%r_stress,   i)
 
     ! replace nodata with interpolated values
-    crop%kcb_prog = fillMissingL(crop%kcb_prog, crop%gdd_prog)
-    crop%lai_prog = fillMissingL(crop%lai_prog, crop%gdd_prog)
+    crop%kcb_prog    = fillMissingL(crop%kcb_prog, crop%gdd_prog)
+    crop%lai_prog    = fillMissingL(crop%lai_prog, crop%gdd_prog)
     crop%height_prog = fillMissingL(crop%height_prog, crop%gdd_prog)
     crop%root_z_prog = fillMissingL(crop%root_z_prog, crop%gdd_prog)
-    crop%ky_prog = fillMissingL(crop%ky_prog, crop%gdd_prog)
-    crop%fc_prog = fillMissingL(crop%fc_prog, crop%gdd_prog)
-    crop%r_stress = fillMissingL(crop%r_stress) ! use linear because plant stress resistance can gradually change according to the maturity
+    crop%ky_prog     = fillMissingL(crop%ky_prog, crop%gdd_prog)
+    crop%fc_prog     = fillMissingL(crop%fc_prog, crop%gdd_prog)
+    crop%r_stress    = fillMissingL(crop%r_stress) ! use linear because plant stress resistance can gradually change according to the maturity
 
     ! adjust CN
     do i=1, size(crop%kcb_prog)
@@ -868,7 +852,6 @@ subroutine calc_hydr_soil_group(db)
         if (min_ksat <= thr_2 .and. min_ksat > thr_3) db(p)%cn_group = 3 ! class "C"
         if (min_ksat <= thr_3)                        db(p)%cn_group = 4 ! class "D"
 
-        print *, "Soil profile", db(p)%id, "has CN group", db(p)%cn_group, "with minimum k_sat of", min_ksat, "mm/h"
         deallocate(lyr_data)
     end do
 end subroutine

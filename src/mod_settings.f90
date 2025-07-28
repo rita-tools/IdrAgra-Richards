@@ -1,6 +1,6 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & get_work_folder_name, itoa, pause_and_stop
+                     & get_work_folder_name, itoa, pause_and_stop, assign_value
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -196,11 +196,7 @@ subroutine read_settings_file(filename, opt, par, pth)
 
             ! ########## Options ##########
             case('eu_date')
-                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
-                    opt%eu_date = .true.
-                else
-                    opt%eu_date = .false.
-                end if
+                call assign_value(val, opt%eu_date)
                 ! re-reads the entire file after setting the date format
                 ! (this ensures that dates are read in the correct format even if eu_date is at the bottom of the file)
                 if (.not. eu_flag_set) then
@@ -208,7 +204,7 @@ subroutine read_settings_file(filename, opt, par, pth)
                     rewind(unit); line_n = 0
                 end if
             case('mode')
-                read(val, *, iostat=ios) opt%sim_mode
+                call assign_value(val, opt%sim_mode)
             case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string, opt%eu_date)
@@ -228,7 +224,6 @@ subroutine read_settings_file(filename, opt, par, pth)
             case('projectname')
                 read(val, *, iostat=ios) opt%proj_name
             case('csvseparator')
-               !read(val, *, iostat=ios) opt%separator
                 opt%separator = val(1:1) ! <-- safer option for a single character
             case('timestep')
                 read(val, *, iostat=ios) opt%time_step
@@ -239,40 +234,32 @@ subroutine read_settings_file(filename, opt, par, pth)
                     call pause_and_stop
                 end if
             case('needswarmup')
-                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
-                    opt%needs_warmup = .true.
-                else
-                    opt%needs_warmup = .false.
-                end if
+                call assign_value(val, opt%needs_warmup)
             case('warmupyears')
                 if (.not. opt%needs_warmup) cycle ! keeps warmup_years = 0
-                read(val, *, iostat=ios) opt%warmup_years
+                call assign_value(val, opt%warmup_years)
             case('fixedcanopyres')
-                if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
-                    opt%is_canopy_res_fixed = .true.
-                else
-                    opt%is_canopy_res_fixed = .false.
-                end if
+                call assign_value(val, opt%is_canopy_res_fixed)
 
             ! ########## Parameters ##########)
             case('maxiterations')
-                read(val, *, iostat=ios) par%n_iterations
+                call assign_value(val, par%n_iterations)
             case('iterationsconverg')
-                read(val, *, iostat=ios) par%h_converg
+                call assign_value(val, par%h_converg)
             case('forecastdays')
-                read(val, *, iostat=ios) par%fc_days
+                call assign_value(val, par%fc_days)
             case('kc_min')
-                read(val, *, iostat=ios) par%kc_min
+                call assign_value(val, par%kc_min)
             case('significantrain')
-                read(val, *, iostat=ios) par%signif_rain
+                call assign_value(val, par%signif_rain)
             case('canopyresistance')
-                read(val, *, iostat=ios) par%canopy_res_fixd
+                call assign_value(val, par%canopy_res_fixd)
             case('cropcoeffwindow')
-                read(val, *, iostat=ios) par%cropcoeff_padding
+                call assign_value(val, par%cropcoeff_padding)
             case('cropcoeffmovmean')
-                read(val, *, iostat=ios) par%cropcoeff_mov_mean
+                call assign_value(val, par%cropcoeff_mov_mean)
             case('randsowdayswind')
-                read(val, *, iostat=ios) par%rand_sow_days
+                call assign_value(val, par%rand_sow_days)
 
             ! ########## Paths ##########
             case('outputpath')
