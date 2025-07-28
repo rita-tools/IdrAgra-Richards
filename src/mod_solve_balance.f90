@@ -181,10 +181,10 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
             if (i == params%n_iterations) then
-                print *, date, ", hour", itoa(hr), " - Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
-                print *, "                   did not reach stable state after", itoa(i), "iterations."
-                print *, "                   Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
-                print *, "                   Acceptable difference:", ftoa(params%h_converg), "mm."
+                print *, date, ", hour", itoa(hr), "- Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
+                print *, "                     did not reach stable state after", itoa(i), "iterations."
+                print *, "                     Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
+                print *, "                     Acceptable difference:", ftoa(params%h_converg), "mm."
             end if
             h_old = h_new
             ! --> new iteration! (unless i > params%n_iterations)

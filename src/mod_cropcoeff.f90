@@ -1,4 +1,3 @@
-!todo: eventually rename (mod_crop_ts?)
 module mod_cropcoeff
 use mod_databases, only: crop_properties_database, land_db, crop_db
 use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean, &
@@ -33,7 +32,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     real(rk), allocatable :: gdd(:), lai(:), hc(:), kcb(:), sr(:), ky(:), cn(:), fc(:), r_stress(:)
     integer, allocatable :: id(:)
     logical, allocatable :: is_growing(:)
-    integer :: pad, mov_mean_width = 5, i, ordinal, db_id, crops_n, tot_cells, sim_length ! todo: actually read window and mov_mean_width from somewhere
+    integer :: pad, i, ordinal, db_id, crops_n, tot_cells, sim_length ! todo: actually read window and mov_mean_width from somewhere
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
 
@@ -42,7 +41,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     start_date = options%start_date
     kc_min = params%kc_min
 
-    pad = merge(366, 365, is_leap(start_date%year))
+    pad = params%cropcoeff_padding
     allocate (temp_max(sim_length + 2*pad), temp_min(sim_length + 2*pad), hum_min(sim_length + 2*pad), wind(sim_length + 2*pad))
     allocate (crop_ts%root_z(sim_length, tot_cells), crop_ts%kcb(sim_length, tot_cells), crop_ts%id(sim_length, tot_cells),     &
             & crop_ts%height(sim_length, tot_cells), crop_ts%lai(sim_length, tot_cells), crop_ts%cn_pheno(sim_length, tot_cells))
@@ -74,15 +73,15 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
                 end if
             end do
         else
-            print *, 'Error - landuse with ID ', itoa(land_ids(i)), " does not have any crop_ids allocated &
-                     &(or doesn't exist). Please doublecheck the landuse database."
+            print *, 'Error - landuse with ID ', itoa(land_ids(i)), " doesn't have any crop_ids allocated"
+            print *, "        (or doesn't exist). Please doublecheck the landuse database."
             call pause_and_stop
         end if
 
-        call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
-                              & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress                  )!<-- output
+        call computeCropSeq_v4(latitude(i), st_dt, temp_max, temp_min, hum_min, wind, crop_par &!<-- input
+                              & , id, gdd, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress  )!<-- output
 
-        ! todo: verify if there are any missing values (here v4 fills again, but should be redundant as its done in computeCropSeq_v4)
+        ! todo: verify if there are any missing values (here v4 fills again, but should be redundant since its done in computeCropSeq_v4)
 
         ! Makes sure all data is 0 when crop is not growing - todo: check if this is needed
         gdd = gdd *       merge(1._rk, 0._rk, is_growing)
@@ -117,7 +116,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
         ! the remaining ones are to be read in input. E.g. if lai/fc/height is inferred from satellite data...
 
         deallocate(crop_par) ! its size (n of crops for the year in this cell) changes each loop, so it makes sense to deallocate manually.
-                             ! on the other hand, time series keep the same size so they are deallocated automatically at the end of the subroutine.
+                             ! contrarily, time series keep the same size, so we let them deallocate automatically at the end of the subroutine.
     end do
 end subroutine ! --> back to mod_initialization!
 
@@ -125,12 +124,11 @@ end subroutine ! --> back to mod_initialization!
 !   1- Uses weather+crop_par to determine crop sowing+harvest dates throughout the years
 !   2- Calculates GDD accumulation
 !   3- Uses GDD to write crop time series (populates crop_ts%kcb, crop_ts%lai, ...)
-subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, mov_mean_width, crop_par &!<-- input
+subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, wind, crop_par &!<-- input
                            & , cropsOverYear, T_GDD_corr, is_growing, lai, hc, kcb, sr, ky, cn, fc, r_stress   )!<-- output
     real(rk), intent(in) :: latitude
     type(date), intent(in) :: start_date
     real(rk), intent(in), dimension(:) :: temp_max, temp_min, hum_min, wind
-    integer, intent(in) :: mov_mean_width
     type(crop_properties_database), intent(in), dimension(:) :: crop_par
     integer, intent(out), dimension(:), allocatable :: cropsOverYear
     logical, intent(out), dimension(:), allocatable:: is_growing
@@ -157,7 +155,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
     ! calculates temperature moving mean
     Tave = 0.5 * (temp_max + temp_min)
-    Tave = get_moving_mean(Tave, mov_mean_width)
+    Tave = get_moving_mean(Tave, params%cropcoeff_mov_mean)
 
     ! calculate daylength
     dlh = get_daylight_hrs(DoY, latitude)
@@ -192,7 +190,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             end if
 
             if (e>nOfDays) then
-                print *, 'MaxHarvestIndex greater than maximum number of days'
+                print *, 'Warning - MaxHarvestIndex greater than maximum number of days'
                 e=nOfDays
             end if
             ! TODO: check when s<e

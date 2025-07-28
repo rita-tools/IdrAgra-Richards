@@ -9,9 +9,8 @@ public :: VERSION, rk, no_value, itoa, ftoa, atoi, atof, atol, proportion, add_p
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
         & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_token
 
-! NOTE! Make sure to "make cleanall" after changing precision.
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
-!integer, parameter :: rk = real32 ! former 'kind(1._rk)'
+!integer, parameter :: rk = real32 ! former 'kind(1.0)'
 integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 

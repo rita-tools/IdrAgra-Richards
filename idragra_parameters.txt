@@ -39,9 +39,6 @@ EndIrrSeason   = 12/31/2020
  	# CapillaryFlag = F --> capillary rise not simulated
 CapillaryFlag = F
 
-# RandSowDaysWind: number of days of window for sowing date randomization
-RandSowDaysWind = 0
-
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 ControlCells = 2 1 4
@@ -71,6 +68,21 @@ FixedCanopyres = F
  	# CO2ConcFile: Name of the file which stores the co2 concentration for each year.
  	#		     Located in the weather directory.
  	CO2ConcFile = CO2_conc.txt
+
+########## CropCoeff parameters ##########
+
+#CropCoeffWindow: crop time series are generated starting from this many days before the simulation, and then are
+#                 cut back to the original simulation period. This allows to start the simulation with crops in place.
+#		  recommended value: 366
+CropCoeffWindow = 366
+
+#CropCoeffMovMean: number of days before and after each day to include in average temperature calculation
+# 		   recommended value: 2 (--> 5 total days are used: 2+1+2) 
+CropCoeffMovMean = 2
+
+# RandSowDaysWind: number of days of window for sowing date randomization [[currently unused(July 2025)]]
+RandSowDaysWind = 0
+
 
 ########## Parameters ##########
 

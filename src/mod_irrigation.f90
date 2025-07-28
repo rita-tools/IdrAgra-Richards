@@ -28,9 +28,9 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
     !   1) h_threshold: if soil water content drops below this value, irrigation is triggered
     !   2) h_irr_day: in the case irrigation is triggered, this value represents the daily irrigation amount
     select case (options%sim_mode)
-        case (0) ! "No-irrigation" mode
+        case(0) ! "No-irrigation" mode
             h_threshold = 0.0
-        case (2) ! "Need" mode: restores field capacity when a certain fraction of RAW is depleted
+        case(2) ! "Need" mode: restores field capacity when a certain fraction of RAW is depleted
             do i = 1, size(lyr)
                 h_fc_lyr = soil_db(s_id)%t_fc(i) * soil_db(s_id)%thickness(i)
                 h_wp_lyr = soil_db(s_id)%t_wp(i) * soil_db(s_id)%thickness(i)
@@ -38,7 +38,7 @@ function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day
                 h_threshold = h_threshold + (h_fc_lyr - raw_lyr * irr_db(method)%trigger) * lyr(i)%et_frac
                 h_irr_day = h_irr_day + max(0._rk, (h_fc_lyr - lyr(i)%h_) / irr_db(method)%eff)
             end do
-        case (4) ! "Scheduled" mode: date and amount of each irrigation event are read in input. Method efficiency and current soil moisture are ignored.
+        case(4) ! "Scheduled" mode: date and amount of each irrigation event are read in input. Method efficiency and current soil moisture are ignored.
             ! todo: check behaviour if no irrigations are scheduled
             schedule_num = findloc(irr_schedule%dates, date, dim=1) ! retrieves the ordinal number of the scheduled irrigation
             if (schedule_num /= 0) then

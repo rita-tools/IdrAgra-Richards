@@ -7,18 +7,20 @@ private
 public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg
 
 type parameters
-    real(rk) :: kc_min      ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
-    real(rk) :: signif_rain ! FAO56 recommends 3-4 mm
-    real(rk) :: canopy_res_fixd  ! todo: replace with co2 concentration
-    integer :: n_iterations ! max number of soil balance iterations for each layer
-    real(rk):: h_converg    ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
-    integer :: fc_days      ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should it include current day?
-    integer :: rand_sow_days! number of days of window for sowing date randomization
+    real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
+    real(rk) :: signif_rain      ! FAO56 recommends 3-4 mm
+    real(rk) :: canopy_res_fixd  ! Canopy resistance value used if is_canopy_res_fixed
+    integer :: n_iterations      ! max number of soil balance iterations for each layer
+    real(rk):: h_converg         ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
+    integer :: fc_days           ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter? Also should it include current day?
+    integer :: cropcoeff_padding !
+    integer :: cropcoeff_mov_mean!
+    integer :: rand_sow_days     ! number of days of window for sowing date randomization
 end type
 type(parameters) :: params          !GLOBAL VARIABLE!
 
 type file_paths
-    character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file is located)
+    character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file and the input folders are located)
     character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
     character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
     character(len=128) :: crop_fold  ! Path to the crop input folder       (from wd)
@@ -34,30 +36,30 @@ type file_paths
     character(len=32) :: temp_min ! min temperature filename (located in weath_fold)
     character(len=32) :: wind     ! wind speed filename (located in weath_fold)
 
-    character(len=32) :: soil_db        ! Name of the soil profiles database file (located in soil_fold)
-    character(len=32) :: land_db        ! Name of the landuse database file (located in land_fold)
-    character(len=32) :: cell_info      ! Name of the file in which information for each simulation cell is found (located in the wd)
+    character(len=32) :: soil_db  ! Name of the soil profiles database file (located in soil_fold)
+    character(len=32) :: land_db  ! Name of the landuse database file (located in land_fold)
+    character(len=32) :: cell_info! Name of the file in which information for each simulation cell is found (located in the wd)
 
-    character(len=32) :: no_crop          ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
-    character(len=32) :: irr_methods_list ! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
-    character(len=32) :: init_condition   ! Name of the initial condition file (located in soil_fold)
-    character(len=32) :: co2_conc         ! Name of the co2 concentration file (located in weath_fold)
+    character(len=32) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
+    character(len=32) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
+    character(len=32) :: init_condition  ! Name of the initial condition file (located in soil_fold)
+    character(len=32) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
 type simulation_options
     ! read in input
-    character(len=32) :: proj_name           ! name of the project 
-    integer :: sim_mode                      ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: eu_date                       ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy) ! todo: consider implementing ISO 8601 format (yyyy-mm-dd) instead
-    type(date) :: start_date, end_date       ! simulation start and end dates
-    type(date) :: irr_s_start, irr_s_end     ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
-    integer, allocatable :: control_cells(:) ! IDs of control cells. Additional outputs are printed for these cells.
-    character(len=1) :: separator            ! separator to use in .csv files - e.g. , ;
-    character(len=16) :: time_step           ! time step for printing outputs - daily, weekly, monthly, yearly.
-    logical :: needs_warmup                  ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
-    integer :: warmup_years = 0              ! number of warmup years to run before starting the actual simulation.
-    logical :: is_canopy_res_fixed           ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
+    character(len=32) :: proj_name          ! name of the project 
+    integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
+    logical :: eu_date                      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy) ! todo: consider implementing ISO 8601 format (yyyy-mm-dd) instead
+    type(date) :: start_date, end_date      ! simulation start and end dates
+    type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
+    integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
+    character(len=1) :: separator           ! separator to use in .csv files - e.g. , ;
+    character(len=16) :: time_step          ! time step for printing outputs - daily, weekly, monthly, yearly.
+    logical :: needs_warmup                 ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
+    integer :: warmup_years = 0             ! number of warmup years to run before starting the actual simulation.
+    logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
 
     ! calculated at runtime
     integer :: sim_length
@@ -72,7 +74,7 @@ type command_line_arguments
     logical :: help            ! Prints information regarding possible arguments on startup
     logical :: preview         ! Prints all parameters on screen after finishing initialization
     logical :: reckless        ! Overwrites output directory without asking the user for confirmation
-    logical :: custom_filename ! Uses arg%options_file instead of "idragra_parameters.txt"
+    logical :: custom_filename ! Reads arg%options_file instead of "idragra_parameters.txt"
     character(len=32) :: options_file
 end type
 type(command_line_arguments) :: arg !GLOBAL VARIABLE!
@@ -95,17 +97,17 @@ subroutine look_for_arguments()
         if (argument(1:1) /= '-') cycle
         argument = lower_case(argument)
         select case(argument)
-            case ('-verbose', '-v')
+            case('-verbose', '-v')
                 arg%verbose = .true.
-            case ('-summary', '-succint', '-s')
+            case('-summary', '-succint', '-s')
                 arg%succint = .true.
-            case ('-help', '-h')
+            case('-help', '-h')
                 arg%help = .true.
-            case ('-preview', '-parameters', '-p')
+            case('-preview', '-parameters', '-p')
                 arg%preview = .true.
-            case ('-reckless', '-r')
+            case('-reckless', '-r')
                 arg%reckless = .true.
-            case ('-filename', '-f')
+            case('-filename', '-f')
                 call get_command_argument(i+1, argument)
                 arg%custom_filename = .true.
                 arg%options_file = argument
@@ -131,7 +133,7 @@ subroutine print_arguments_help()
     print *, '-v, -verbose: "debug mode"; prints extra information on screen and in output'
     print *, '-s, -succint: prints minimal outputs, i.e. only those related to irrigation'
     print *, '-r, -reckless: overwrites output directory without asking the user for confirmation'
-    print *, '-f, -filename <parameters> : uses file <parameters> instead of idragra_parameters.txt'
+    print *, '-f, -filename <parameters> : reads file <parameters> instead of idragra_parameters.txt'
     print *, "-----------------------------------------------------------------------"
     print *, "Press any key to continue the simulation."; read *
 end subroutine print_arguments_help
@@ -193,7 +195,7 @@ subroutine read_settings_file(filename, opt, par, pth)
         select case (label)
 
             ! ########## Options ##########
-            case ('eu_date')
+            case('eu_date')
                 if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
                     opt%eu_date = .true.
                 else
@@ -205,18 +207,18 @@ subroutine read_settings_file(filename, opt, par, pth)
                     eu_flag_set = .true.
                     rewind(unit); line_n = 0
                 end if
-            case ('mode')
+            case('mode')
                 read(val, *, iostat=ios) opt%sim_mode
-            case ('startdate')
+            case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string, opt%eu_date)
-            case ('enddate')
+            case('enddate')
                 date_string = trim(val)
                 opt%end_date = parse_date(date_string, opt%eu_date)
-            case ('startirrseason')
+            case('startirrseason')
                 date_string = trim(val)
                 opt%irr_s_start = parse_date(date_string, opt%eu_date)
-            case ('endirrseason')
+            case('endirrseason')
                 date_string = trim(val)
                 opt%irr_s_end = parse_date(date_string, opt%eu_date)
             case('controlcells')
@@ -252,68 +254,72 @@ subroutine read_settings_file(filename, opt, par, pth)
                     opt%is_canopy_res_fixed = .false.
                 end if
 
-            ! ########## Parameters ##########
-            case ('maxiterations')
+            ! ########## Parameters ##########)
+            case('maxiterations')
                 read(val, *, iostat=ios) par%n_iterations
-            case ('iterationsconverg')
+            case('iterationsconverg')
                 read(val, *, iostat=ios) par%h_converg
-            case ('forecastdays')
+            case('forecastdays')
                 read(val, *, iostat=ios) par%fc_days
-            case ('kc_min')
+            case('kc_min')
                 read(val, *, iostat=ios) par%kc_min
-            case ('significantrain')
+            case('significantrain')
                 read(val, *, iostat=ios) par%signif_rain
-            case ('canopyresistance')
+            case('canopyresistance')
                 read(val, *, iostat=ios) par%canopy_res_fixd
-            case ('randsowdayswind')
+            case('cropcoeffwindow')
+                read(val, *, iostat=ios) par%cropcoeff_padding
+            case('cropcoeffmovmean')
+                read(val, *, iostat=ios) par%cropcoeff_mov_mean
+            case('randsowdayswind')
                 read(val, *, iostat=ios) par%rand_sow_days
 
             ! ########## Paths ##########
-            case ('outputpath')
+            case('outputpath')
                 read(val, *, iostat=ios) pth%out_fold
                 pth%out_fold = replace_str(pth%out_fold, "\\", delimiter)
-            case ('soilpath')
+            case('soilpath')
                 read(val, *, iostat=ios) pth%soil_fold
                 pth%soil_fold = replace_str(pth%soil_fold, "\\", delimiter)
-            case ('croppath','cropspath')
+            case('croppath','cropspath')
                 read(val, *, iostat=ios) pth%crop_fold
                 pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
-            case ('irrigationpath')
+            case('irrigationpath')
                 read(val, *, iostat=ios) pth%irr_fold
                 pth%irr_fold = replace_str(pth%irr_fold, "\\", delimiter)
-            case ('landusepath')
+            case('landusepath')
                 read(val, *, iostat=ios) pth%land_fold
                 pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)
-            case ('weatherpath')
+            case('weatherpath')
                 read(val, *, iostat=ios) pth%weath_fold
                 pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
-            case ('soildb')
+            case('soildb')
                 read(val, *, iostat=ios) pth%soil_db
-            case ('landdb')
+            case('landdb')
                 read(val, *, iostat=ios) pth%land_db
-            case ('cellinfo')
+            case('cellinfo')
                 read(val, *, iostat=ios) pth%cell_info
-            case ('maxhumidity')
+            case('maxhumidity')
                 read(val, *, iostat=ios) pth%hum_max
-            case ('minhumidity')
+            case('minhumidity')
                 read(val, *, iostat=ios) pth%hum_min
-            case ('radiation')
+            case('radiation')
                 read(val, *, iostat=ios) pth%rad
-            case ('rain')
+            case('rain')
                 read(val, *, iostat=ios) pth%rain
-            case ('maxtemperature')
+            case('maxtemperature')
                 read(val, *, iostat=ios) pth%temp_max
-            case ('mintemperature')
+            case('mintemperature')
                 read(val, *, iostat=ios) pth%temp_min
-            case ('windspeed')
+            case('windspeed')
                 read(val, *, iostat=ios) pth%wind
-            case ('irrmethfilename')
+            case('irrmethfilename')
                 read(val, *, iostat=ios) pth%irr_methods_list
-            case ('nocrop')
+            case('nocrop')
                 read(val, *, iostat=ios) pth%no_crop
-            case ('initconditionfile')
+            case('initconditionfile')
                 read(val, *, iostat=ios) pth%init_condition
-            case ('co2concfile')
+            case('co2concfile')
                 read(val, *, iostat=ios) pth%co2_conc
             case default
         end select
