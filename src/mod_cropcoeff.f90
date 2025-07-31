@@ -5,9 +5,10 @@ use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, f
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
 use mod_weather, only: weather_time_series
 use mod_settings, only: options, params
+use mod_decision_tables, only: consult_dtbl
 implicit none
 private
-public :: launch_cropcoeff, crop_time_series
+public :: launch_cropcoeff, crop_time_series, update_daily_pheno
 
 type crop_time_series ! (day of simulation, cell)
     integer, allocatable :: id (:,:)
@@ -19,6 +20,125 @@ type crop_time_series ! (day of simulation, cell)
 end type
 
 contains
+
+subroutine update_daily_pheno(temp_max, temp_min, hum_min, wind, h_forecast,           &!<--weather
+                            & c_id, gdd, root_z, kcb, lai, height, cn_pheno, is_growing, &!<--crop
+                            & s_id, h_pond, h_lyr                                            )!<--soil
+    real(rk), intent(in) :: temp_max, temp_min, hum_min, wind, h_forecast, h_pond
+    logical, intent(in) :: is_growing
+    real(rk), intent(in) :: h_lyr(:)
+    integer, intent(inout) :: c_id
+    real(rk), intent(inout) :: gdd, root_z, kcb, lai, height, cn_pheno
+
+    real(rk) :: gdd_day, vern_k = 1, photo_k = 1
+    logical :: harvesting, sowing
+    integer :: n_id
+    real(rk), dimension(10) :: dtbl_arguments(:) = no_value
+
+    if (is_growing) then
+        ! Crop is present --> decides whether to harvest the crop or not
+
+        dtbl_arguments = [crop_db(c_id)%harv_date_max,
+                          gdd, h_forecast,
+                          h_pond,
+                          h_lyr(1)                  ]
+        call consult_dtbl('harvest', dtbl_arguments, harvesting, c_id=c_id, s_id=s_id)
+        if (harvesting) then
+            call calculate_yield() ??
+            c_id = 0; gdd = 0, root_z = 0, kcb = 0, lai = 0, height = 0, cn_pheno = 0, is_growing = .false.
+            return ! soil is now bare --> no further updates are needed today
+        end if
+    else
+        ! No crop --> decides whether to sow the next one or not
+        n_id = ????? ! ID of the next crop (new_id, next_id)
+        dtbl_arguments = [real(crop_db(n_id)%sow_date_min, kind=rk),
+                          real(crop_db(n_id)%sow_delay_max, kind=rk),
+                          h_pond,
+                          h_lyr(1)                                   ]
+        call consult_dtbl('sow', dtbl_arguments, sowing, c_id=c_id, s_id=s_id)
+        if (sowing) then
+            c_id = n_id
+            gdd = 0
+            ...
+        else
+            return ! soil remains bare --> no further updates are needed today
+        end if
+    end if
+
+    ! For certain crops, checks and updates vernalization and/or photoperiod status
+    if (crop_par(c_id)%does_vern)        call check_vernalization(vern_k)
+    if (crop_par(c_id)%photo_class /= 0) call check_photoperiod(photo_k)
+
+    ! Updates GDD
+    gdd_day = calc_gdd(temp_max, temp_min, crop_db(c_id)%temp_base, crop_db(c_id)%temp_cutoff)
+    gdd = gdd + (gdd_day * vern_k * photo_k)
+
+    ! Uses the new GDD value to determine new kcb, LAI, height, root_z, ...
+    lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
+    kcb    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kcb_prog(:))
+    height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
+    root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    ! todo: add special cases for other variables (e.g. cn_pheno) if their table is present in crop_db, e.g.:
+    ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
+
+end subroutine update_daily_pheno
+
+! Snyder, R. (1985). Hand calculating degree days. Agricultural and Forest Meteorology, 35(1–4), 353–358. https://doi.org/10.1016/0168-1923(85)90095-4
+pure function calc_gdd(t_max, t_min, t_base, t_cutoff) result(gdd)
+    real(rk), intent(in) :: t_max, t_min
+    real(rk), intent(in) :: t_base, t_cutoff
+    real(rk) :: gdd, t_mean, gdd_low, gdd_up, amp, theta, phi
+
+    gdd_low = 0; gdd_up = 0
+    t_mean = 0.5 * (t_max + t_min)
+    amp =    0.5 * (t_max - t_min) ! amplitude of the assumed sine wave that models the daily temperature curve
+
+    if (t_min >= t_base .and. t_max <= t_cutoff) then
+        gdd_low = t_mean - t_base
+    else if (t_min < t_base .and. t_max <= t_cutoff .and. t_max > t_base) then
+        theta = asin((t_base - t_mean) / amp)
+        gdd_low = ((t_mean - t_base) * (pi / 2 - theta) + amp * cos(theta)) / pi
+    else if (t_min >= t_base .and. t_max > t_cutoff .and. t_min < t_cutoff) then
+        phi = asin((t_cutoff - t_mean) / amp)
+        gdd_low = t_mean - t_base
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp * cos(phi)) / pi
+    else if (t_min < t_base .and. t_max > t_cutoff) then 
+        theta = asin((t_base - t_mean) / amp)
+        phi = asin((t_cutoff - t_mean) / amp)
+        gdd_low = ((t_mean - t_base) * (pi / 2 - theta) + amp * cos(theta)) / pi
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp * cos(phi)) / pi
+    else if (t_min >= t_cutoff) then
+        gdd_low = t_cutoff - t_base
+    end if ! if t_max < t_base, gdd is 0 (low and up remain == 0)
+
+    gdd = gdd_low - gdd_up
+end function calc_gdd
+
+pure function interpolate_progression(gdd, gdd_prog, var_prog) result(var)
+    real(rk), intent(in) :: gdd
+    real(rk), dimension(:), intent(in) :: gdd_prog, var_prog
+    real(rk) :: var
+    integer :: i
+
+    ! Handle edge cases
+    if (gdd <= gdd_prog(1)) then
+        var = var_prog(1)
+        return
+    else if (gdd >= gdd_prog(size(gdd_prog))) then
+        var = var_prog(size(var_prog))
+        return
+    end if
+
+    ! Find the interval for interpolation
+    do i = 1, size(gdd_prog)-1
+        if (gdd >= gdd_prog(i) .and. gdd < gdd_prog(i+1)) then ! correct interval found --> interpolate between i and i+1
+            var = var_prog(i) + (var_prog(i+1) - var_prog(i)) * (gdd - gdd_prog(i)) / (gdd_prog(i+1) - gdd_prog(i))
+            return
+        end if
+    end do
+end function interpolate_progression
+
+!-----------------------------------------------------------------------------------------------
 
 subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     integer, intent(in) :: land_ids(:)
@@ -256,7 +376,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
                 GDD_cum_sub =maxGDD
             end where
 
-            rows =  findloc(GDD_cum_sub, maxGDD)
+            rows = findloc(GDD_cum_sub, maxGDD)
             if (size(rows)>0) then
                 harvestGDDIdx = rows(1)
                 if (harvestGDDIdx>0) GDD_cum_sub(harvestGDDIdx+1:) = 0. ! after harvest (maxGDD obtained), set GDD to zero
@@ -528,48 +648,48 @@ function find_harvest_dates(DoY, maxHarvestDate, sowIndex) result(maxHarvestInde
 end function
 
 ! From cropCoeff v4.
-subroutine calculateGDD(Tmax, Tmin, Tdaybase, Tcutoff,T_GDD)
-    real(rk), dimension(:), Intent(in) :: Tmax, Tmin
-    real(rk), intent(in) :: Tdaybase, Tcutoff
-    real(rk), dimension(:), allocatable, Intent(OUT) :: T_GDD
-    real(rk), dimension(lbound(Tmax,dim=1):ubound(Tmax,dim=1)) :: Tave, T_GDD_low, T_GDD_up, W, theta2, phi3, theta4, phi4
-    logical, dimension(lbound(Tmax,dim=1):ubound(Tmax,dim=1)) :: i1, i2, i3, i4, i5
+subroutine calculateGDD(t_max, t_min, t_base, t_cutoff,gdd)
+    real(rk), dimension(:), Intent(in) :: t_max, t_min
+    real(rk), intent(in) :: t_base, t_cutoff
+    real(rk), dimension(:), allocatable, Intent(OUT) :: gdd
+    real(rk), dimension(lbound(t_max,dim=1):ubound(t_max,dim=1)) :: t_mean, gdd_low, gdd_up, amp, theta, phi, theta, phi
+    logical, dimension(lbound(t_max,dim=1):ubound(t_max,dim=1)) :: i1, i2, i3, i4, i5
 
     ! New version: sine wave
-    Tave = 0.5*(Tmax+Tmin)
-    T_GDD_low=0
-    T_GDD_up = 0
-    W = 0.5*(Tmax - Tmin)
-    i1 = (Tmin >= Tdaybase).and.(Tmax <= Tcutoff)
-    i2 = (Tmin < Tdaybase).and.(Tmax <= Tcutoff).and.(Tmax > Tdaybase)
-    i3 = (Tmin >= Tdaybase).and.(Tmax > Tcutoff).and.(Tmin < Tcutoff)
-    i4 = (Tmin < Tdaybase).and.(Tmax > Tcutoff)
-    i5 = (Tmin >= Tcutoff)
+    t_mean = 0.5*(t_max+t_min)
+    gdd_low=0
+    gdd_up = 0
+    amp = 0.5*(t_max - t_min)
+    i1 = (t_min >= t_base).and.(t_max <= t_cutoff)
+    i2 = (t_min < t_base).and.(t_max <= t_cutoff).and.(t_max > t_base)
+    i3 = (t_min >= t_base).and.(t_max > t_cutoff).and.(t_min < t_cutoff)
+    i4 = (t_min < t_base).and.(t_max > t_cutoff)
+    i5 = (t_min >= t_cutoff)
     ! i6: both Tmax and Tmin are < Tcutoff -> no heat units accumulation (matrix already initialized to zero)
 
     where (i1)
-        T_GDD_low = Tave - Tdaybase
+        gdd_low = t_mean - t_base
     end where
     where (i2)
-        theta2 = asin((Tdaybase - Tave)/ W)
-        T_GDD_low = ((Tave - Tdaybase)* (pi / 2 - theta2) + W* cos(theta2))/ pi
+        theta = asin((t_base - t_mean)/ amp)
+        gdd_low = ((t_mean - t_base)* (pi / 2 - theta) + amp* cos(theta))/ pi
     end where
     where(i3)
-        phi3 = asin((Tcutoff - Tave) / W)
-        T_GDD_low = Tave - Tdaybase
-        T_GDD_up = ((Tave - Tcutoff) * (pi / 2 - phi3) + W* cos(phi3))/ pi
+        phi = asin((t_cutoff - t_mean) / amp)
+        gdd_low = t_mean - t_base
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp* cos(phi))/ pi
     end where
     where(i4)
-        theta4 = asin((Tdaybase - Tave)/ W)
-        phi4 = asin((Tcutoff - Tave)/ W)
-        T_GDD_low = ((Tave - Tdaybase)* (pi / 2 - theta4) + W* cos(theta4))/ pi
-        T_GDD_up = ((Tave - Tcutoff) * (pi / 2 - phi4) + W* cos(phi4))/ pi
+        theta = asin((t_base - t_mean)/ amp)
+        phi = asin((t_cutoff - t_mean)/ amp)
+        gdd_low = ((t_mean - t_base)* (pi / 2 - theta) + amp* cos(theta))/ pi
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp* cos(phi))/ pi
     end where
     where(i5)
-        T_GDD_low = Tcutoff - Tdaybase
+        gdd_low = t_cutoff - t_base
     end where
 
-    T_GDD = T_GDD_low - T_GDD_up
+    gdd = gdd_low - gdd_up
 end subroutine
 
 ! From cropCoeff v4.

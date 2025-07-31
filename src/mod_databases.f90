@@ -70,7 +70,7 @@ type crop_properties_database
     real(rk) :: temp_base
     real(rk) :: temp_cutoff
 
-    logical :: does_vern        ! if .true., the crop responds to vernalization (and following parameters are relevant)
+    logical :: does_vern        ! if .true., the crop responds to vernalization (making following parameters relevant)
     real(rk) :: vern_min_temp
     real(rk) :: vern_max_temp
     real(rk) :: vern_fact_start
@@ -90,6 +90,7 @@ type crop_properties_database
     real(rk) :: kyt                ! water stress coefficient overall
     real(rk) :: ky1, ky2, ky3, ky4 ! water stress coefficients at ini, dev, mid, end stages
 
+    ! Todo: make it so that all _prog variables have the same size and correctly fill missing (*) values (interpolate them)
     real(rk), allocatable :: gdd_prog(:)    ! GDD thresholds used to simulate lai, kcb, height and root depth progression.
     real(rk), allocatable :: lai_prog(:)    ! lai values (m/m) at each GDD threshold
     real(rk), allocatable :: kcb_prog(:)    ! kcb values at each GDD threshold

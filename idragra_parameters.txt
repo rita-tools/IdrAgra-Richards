@@ -80,9 +80,8 @@ CropCoeffWindow = 366
 # 		   recommended value: 2 (--> 5 total days are used: 2+1+2) 
 CropCoeffMovMean = 2
 
-# RandSowDaysWind: number of days of window for sowing date randomization [[currently unused(July 2025)]]
+# RandSowDaysWind: number of days of window for sowing date randomization [[currently unused(July 2025)!]]
 RandSowDaysWind = 0
-
 
 ########## Parameters ##########
 

@@ -3,8 +3,8 @@ use mod_databases, only: soil_db, crop_db, irr_db
 use mod_initialization, only: soil_layer_status
 use mod_settings, only: params, arg
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
-use mod_et, only: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
-                & , get_exposed_fraction, adjust_p
+use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
+                & get_exposed_fraction, adjust_p, fao56_eq72, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain

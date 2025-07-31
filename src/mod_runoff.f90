@@ -50,7 +50,7 @@ end function get_runoff
     ! gets the CN value from the table
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
-    condition = 3 ! todo: condition is read in input as hydr_cond in v2 (geodata). Ask if the value is actually changed in big simulations or is constant (i.e. silenced).
+    condition = 1 ! this value is usually kept constant at 1 (i.e. silenced); influence of phenology is actualy taken into account using kcb by idragrav2
     cn = real(cn_table(group, class, condition), kind = rk)
 
     ! adjusts the tabulated value depending on local conditions
@@ -59,7 +59,7 @@ end function get_runoff
     cn_adj = adjust_by_moisture(cn_adj, s_id, h_)
 end function get_cn
 
-! Adjusts cn depending on the slope of the cell. 
+! Adjusts cn depending on the slope of the cell.
 ! This approach is implemented in EPIC, and is also suggested in the SWAT manual.
 pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird 
     real(rk), intent(in) :: cn
@@ -83,7 +83,7 @@ pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
         cn_adj = 2._rk* cn - cn_residue
     else
         cn_adj = 100._rk! todo: this case should not happen, but since cn_pheno was changed from integer to real, it is needed for testing.
-                       !       eventually move to a system that uses real numbers, so that cn_pheno can be treated in cropcoeff as lai or similar, with a continuous range.
+                        !       eventually move to a system that uses real numbers, so that cn_pheno can be treated in cropcoeff as lai or similar, with a continuous range.
     end if
 end function adjust_by_pheno
 

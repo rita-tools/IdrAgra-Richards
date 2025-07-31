@@ -8,10 +8,10 @@ public :: percolate
 contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-pure function percolate(h_, id, ly) result(h_perc)
-    real(rk), intent(in) :: h_
+pure function percolate(h_lyr, id, ly) result(h_perc)
+    real(rk), intent(in) :: h_lyr
     integer, intent(in) :: id, ly
-    real(rk) :: h_perc, t_, thickness, t_sat, t_res, k_sat, n_brooks
+    real(rk) :: h_perc, t_lyr, thickness, t_sat, t_res, k_sat, n_brooks
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)
@@ -19,14 +19,14 @@ pure function percolate(h_, id, ly) result(h_perc)
     k_sat = soil_db(id)%k_sat(ly)
     n_brooks = soil_db(id)%n_brooks(ly)
 
-    t_ = h_ / thickness
+    t_lyr = h_lyr / thickness
 
-    if (t_ <= t_res) then
+    if (t_lyr <= t_res) then
         h_perc = 0.0
-    else if (t_ >= t_sat) then
+    else if (t_lyr >= t_sat) then
         h_perc = k_sat
     else
-        h_perc = k_sat * ((t_ - t_res) / (t_sat - t_res))**n_brooks
+        h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks
     end if
 end function percolate
 
