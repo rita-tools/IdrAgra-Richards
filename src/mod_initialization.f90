@@ -7,6 +7,7 @@ use mod_databases, only: import_databases, soil_db
 use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: options, params, paths, read_user_options, arg
+use mod_decision_tables, only: import_decision_tables
 implicit none
 private
 public :: initialize_sim, options, cell_information, soil_status, soil_layer_status, irr_schedule &
@@ -106,6 +107,11 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call set_initial_moisture_condition(soil, cell)
     print *, 'Initial moisture condition succesfully set!'
 
+    ! Reads the decision tables' files
+    print *, ''
+    print *, 'Importing decision tables...'
+    call import_decision_tables(paths%decision_table)
+    print *, 'Decision tables succesfully imported!'
 end subroutine initialize_sim ! --> goes back to main.f90
 
 ! Initializes the soil_stat variable for each cell, according to user options

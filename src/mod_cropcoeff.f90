@@ -5,7 +5,7 @@ use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, f
 use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
 use mod_weather, only: weather_time_series
 use mod_settings, only: options, params
-use mod_decision_tables, only: consult_dtbl
+use mod_decision_tables, only: consult_decision_tables
 implicit none
 private
 public :: launch_cropcoeff, crop_time_series, update_daily_pheno
@@ -21,53 +21,67 @@ end type
 
 contains
 
-subroutine update_daily_pheno(temp_max, temp_min, hum_min, wind, h_forecast,           &!<--weather
+subroutine update_daily_pheno(temp_max, temp_min, hum_min, wind, h_forecast,             &!<--weather
                             & c_id, gdd, root_z, kcb, lai, height, cn_pheno, is_growing, &!<--crop
-                            & s_id, h_pond, h_lyr                                            )!<--soil
+                            & s_id, h_pond, h_lyr                                        )!<--soil
     real(rk), intent(in) :: temp_max, temp_min, hum_min, wind, h_forecast, h_pond
-    logical, intent(in) :: is_growing
     real(rk), intent(in) :: h_lyr(:)
+    integer, intent(in) :: s_id
+    logical, intent(inout) :: is_growing
     integer, intent(inout) :: c_id
     real(rk), intent(inout) :: gdd, root_z, kcb, lai, height, cn_pheno
 
-    real(rk) :: gdd_day, vern_k = 1, photo_k = 1
+    real(rk) :: gdd_day, vern_k, photo_k, dlh
     logical :: harvesting, sowing
-    integer :: n_id
-    real(rk), dimension(10) :: dtbl_arguments(:) = no_value
+    integer :: next_c_id
+    real(rk), dimension(16) :: dtbl_arguments(:) = no_value
 
     if (is_growing) then
         ! Crop is present --> decides whether to harvest the crop or not
-
         dtbl_arguments = [crop_db(c_id)%harv_date_max,
-                          gdd, h_forecast,
+                          gdd,
+                          h_forecast,
                           h_pond,
-                          h_lyr(1)                  ]
-        call consult_dtbl('harvest', dtbl_arguments, harvesting, c_id=c_id, s_id=s_id)
+                          h_lyr(1)                   ]
+        call consult_decision_tables('harvest', dtbl_arguments, harvesting, c_id=c_id, s_id=s_id)
         if (harvesting) then
-            call calculate_yield() ??
+            !call calculate_yield() ?? todo: implement
             c_id = 0; gdd = 0, root_z = 0, kcb = 0, lai = 0, height = 0, cn_pheno = 0, is_growing = .false.
             return ! soil is now bare --> no further updates are needed today
         end if
     else
         ! No crop --> decides whether to sow the next one or not
-        n_id = ????? ! ID of the next crop (new_id, next_id)
-        dtbl_arguments = [real(crop_db(n_id)%sow_date_min, kind=rk),
-                          real(crop_db(n_id)%sow_delay_max, kind=rk),
+        next_c_id = ????? ! ID of the next crop (new_id, next_id) todo: how to access it?
+        dtbl_arguments = [real(crop_db(next_c_id)%sow_date_min, kind=rk),
+                          real(crop_db(next_c_id)%sow_delay_max, kind=rk),
                           h_pond,
-                          h_lyr(1)                                   ]
-        call consult_dtbl('sow', dtbl_arguments, sowing, c_id=c_id, s_id=s_id)
+                          h_lyr(1)                                  ]
+        call consult_decision_tables('sow', dtbl_arguments, sowing, c_id=next_c_id, s_id=s_id)
         if (sowing) then
-            c_id = n_id
+            c_id = next_c_id
             gdd = 0
-            ...
         else
             return ! soil remains bare --> no further updates are needed today
         end if
     end if
 
-    ! For certain crops, checks and updates vernalization and/or photoperiod status
-    if (crop_par(c_id)%does_vern)        call check_vernalization(vern_k)
-    if (crop_par(c_id)%photo_class /= 0) call check_photoperiod(photo_k)
+    ! For certain crops, checks and updates vernalization status
+    if (crop_par(c_id)%does_vern)        then
+        call check_vernalization(temp_av, crop_par(c_id)%vern_min_temp, crop_par(c_id)%vern_max_temp, &
+                                & crop_par(c_id)%vern_slope, crop_par(c_id)%vern_start_days,          &
+                                & crop_par(c_id)%vern_end_days, crop_par(c_id)%vern_fact_start, vern_k) ! todo: adapt original subroutine
+    else
+        vern_k = 1._rk
+    end if
+
+    ! For certain crops, checks and updates photoperiod status
+    if (crop_par(c_id)%photo_class /= 0) then
+        dlh = get_daylight_hrs(doy, latitude)
+        call check_photoperiod(dlh, crop_par(c_id)%photo_class, crop_par(c_id)%photo_min_hrs, &
+                              & crop_par(c_id)%photo_max_hrs, photo_k                         ) ! todo: adapt original subroutine
+    else
+        photo_k = 1._rk
+    end if
 
     ! Updates GDD
     gdd_day = calc_gdd(temp_max, temp_min, crop_db(c_id)%temp_base, crop_db(c_id)%temp_cutoff)

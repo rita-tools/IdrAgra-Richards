@@ -7,7 +7,7 @@ private
 public :: VERSION, rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -636,7 +636,8 @@ subroutine pad2d_int(arr, window)
 end subroutine pad2d_int
 
 subroutine pause_and_stop()
-    print *, 'Terminating program. Press Enter to close...'
+    print *, ''
+    print *, 'Terminating program. Press any key to close...'
     read(*, '(A)')  ! Wait for user input
     stop
 end subroutine pause_and_stop
@@ -760,5 +761,57 @@ subroutine classify_input_line(line, line_type)
         line_type = 'string'
     end if
 end subroutine classify_input_line
+
+subroutine get_execution_time(clock_start, time_string)
+    integer(kind=8), intent(in) :: clock_start
+    character(len=8), intent(out) :: time_string ! time in hh:mm:ss format
+
+    integer(kind=8) :: clock_end, clock_rate ! 64-bit integer is the best practice for system_clock arguments
+    real(rk) :: time
+    integer :: hours, minutes, seconds
+    character(len=2) :: hh, mm, ss
+
+    call system_clock(clock_end, count_rate=clock_rate)
+    time = real(clock_end - clock_start, kind = rk)/real(clock_rate, kind = rk)
+
+    hours = int(time / 3600._rk)
+    time = time - hours * 3600._rk
+    minutes = int(mod(time, 3600._rk) / 60._rk)
+    time = time - minutes * 60._rk
+    seconds = int(time)
+
+    write(hh, '(I2.2)') hours
+    write(mm, '(I2.2)') minutes
+    write(ss, '(I2.2)') seconds
+
+    time_string = hh // ":" // mm // ":" // ss
+end subroutine
+
+function solve_simple_math(a, op, b) result(res)
+    real(rk), intent(in) :: a, b
+    character(len=*), intent(in) :: op
+    real(rk) :: res
+
+    select case (trim(op))
+        case('+')
+            res = a + b
+        case('-')
+            res = a - b
+        case('*')
+            res = a * b
+        case('/')
+            if (b == 0._rk) then
+                print *, "Error: Division by zero in solve_simple_math."
+                res = 0._rk
+            else
+                res = a / b
+            end if
+        case('^')
+            res = a ** b
+        case default
+            print *, "Error: Unknown operator '" // trim(op) // "' in solve_simple_math."
+            res = 0._rk
+    end select
+end function solve_simple_math
 
 end module mod_utility

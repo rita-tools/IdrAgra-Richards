@@ -13,10 +13,10 @@ implicit none
     type(crop_time_series) :: crop_ts
     type(soil_status), allocatable :: soil_st(:)
     type(cell_information), allocatable :: cell_i(:)
-    integer :: start, end, rate
-    real(rk) :: time
+    integer(kind=8) :: clock_start ! 64-bit integer is the best practice for system_clock arguments
+    character(len=8) :: exec_time
 
-    call system_clock(start, count_rate=rate)
+    call system_clock(clock_start)
 
     print *, ''
     print *, "======================================================================="
@@ -30,6 +30,7 @@ implicit none
     print *, "Bugs? Issues? Suggestions? Let me know at paolo.soffietti@unimi.it"
 
     if (VERSION == "unknown") then
+        print *, ''
         print *, "Release version is unknown. If you compiled the code yourself, doublecheck the Makefile."
     end if
 
@@ -77,13 +78,13 @@ implicit none
     ! Prints final condition for selected cells on screen
     if (.not. arg%succint) call print_final_condition(soil_st)
 
-    ! Prints execution time
+    ! Calculates and prints execution time
+    call get_execution_time(clock_start, exec_time)
     print *, ''
-    call system_clock(end, count_rate=rate)
-    time = real(end - start, kind = rk)/real(rate, kind = rk)
-    if (time <= 100)             print *, "Program execution complete! It took", ftoa(time),      "seconds."
-    if (time>100 .and. time<6000)print *, "Program execution complete! It took", ftoa(time/60),   "minutes."
-    if (time >= 6000)            print *, "Program execution complete! It took", ftoa(time/3600), "hours."
-    if (time < 0) print *, "There's something wrong with the system clock! The simulation is fine, though."
+    print *, "Program execution complete!"
+    print *, "It took ", exec_time, " (hh:mm:ss format; includes pauses)."
+
+    ! Waits for user input before closing
+    call pause_and_stop()
 
 end program main
