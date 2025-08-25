@@ -39,6 +39,7 @@ type file_paths
     character(len=32) :: soil_db  ! Name of the soil profiles database file (located in soil_fold)
     character(len=32) :: land_db  ! Name of the landuse database file (located in land_fold)
     character(len=32) :: cell_info! Name of the file in which information for each simulation cell is found (located in the wd)
+    character(len=32) :: dtbls    ! Name of the decision tables file (located in wd)
 
     character(len=32) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
     character(len=32) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)

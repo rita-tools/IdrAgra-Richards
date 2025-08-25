@@ -1,0 +1,208 @@
+module mod_crop
+use mod_databases, only: land_db, crop_db
+use mod_utility, only: rk, pi, no_value, pause_and_stop, itoa
+use mod_spacetime, only: get_daylight_hrs
+use mod_decision_tables, only: consult_decision_table
+implicit none
+private
+public :: update_daily_pheno
+
+type crop_time_series ! (day of simulation, cell)
+    integer, allocatable :: id (:,:)
+    real(rk), allocatable :: root_z (:,:)
+    real(rk), allocatable :: kcb (:,:)
+    real(rk), allocatable :: lai (:,:)
+    real(rk), allocatable :: height (:,:)
+    real(rk), allocatable :: cn_pheno (:,:)
+end type
+
+contains
+
+subroutine initialize_time_series(c_ts)
+    type(crop_time_series), intent(out) :: c_ts
+    integer :: d, c
+
+    allocate(c_ts%id(options%sim_length, options%tot_cells))
+    allocate(c_ts%root_z(options%sim_length, options%tot_cells))
+    allocate(c_ts%kcb(options%sim_length, options%tot_cells))
+    allocate(c_ts%lai(options%sim_length, options%tot_cells))
+    allocate(c_ts%height(options%sim_length, options%tot_cells))
+    allocate(c_ts%cn_pheno(options%sim_length, options%tot_cells))
+
+    c_ts%id = 0
+    c_ts%root_z = 0._rk
+    c_ts%kcb = 0._rk
+    c_ts%lai = 0._rk
+    c_ts%height = 0._rk
+    c_ts%cn_pheno = 0._rk
+end subroutine initialize_time_series
+
+subroutine update_daily_pheno(temp_max, temp_min, hum_min, wind, h_forecast,             &!<--weather
+                            & c_id, gdd, root_z, kcb, lai, height, cn_pheno, is_growing, &!<--crop
+                            & s_id, h_pond, h_lyr,                                       &!<--soil
+                            & l_id, doy                                                  )!<--other
+    real(rk), intent(in) :: temp_max, temp_min, hum_min, wind, h_forecast, h_pond
+    real(rk), intent(in) :: h_lyr(:)
+    integer, intent(in) :: s_id, l_id, doy
+    logical, intent(inout) :: is_growing
+    integer, intent(inout) :: c_id
+    real(rk), intent(inout) :: gdd, root_z, kcb, lai, height, cn_pheno
+
+    real(rk) :: gdd_day, vern_k, photo_k, dlh
+    logical :: harvesting, sowing
+    integer :: next_c_id
+    real(rk), dimension(16) :: dtbl_arguments(:) = no_value
+
+    if (size(land_db(cell(c)%landuse_id)%crop_id) = 0) then
+        exit ! this landuse doesn't allow crops to grow
+    end if
+
+    if (is_growing) then
+        ! Crop is present --> decides whether to harvest the crop or not
+        dtbl_arguments = [real(doy, kind=rk), &
+                         & h_pond,            &
+                         & h_lyr(1)           &
+                         & h_forecast,        ]
+        call consult_decision_table('harvest', dtbl_arguments, harvesting, c_id=c_id, s_id=s_id)
+        if (harvesting) then
+            !call calculate_yield() ?? todo: implement
+            c_id = 0; gdd = 0, root_z = 0, kcb = 0, lai = 0, height = 0, cn_pheno = 0, is_growing = .false.
+            return ! soil is now bare --> no further updates are needed today
+        end if
+    else
+        ! No crop --> decides whether to sow the next one or not
+        ! todo: eventually, move to a system in which the model choses the next crop automatically based on a decision table - e.g. if autumn grain couldn't be sown, it will be sown in spring
+        call find_next_crop_id(l_id, doy, next_c_id)
+        dtbl_arguments = [real(doy, kind=rk), &
+                         & gdd,               &
+                         & h_pond,            &
+                         & h_lyr(1)           &
+                         & h_forecast         ]
+        call consult_decision_table('sow', dtbl_arguments, sowing, c_id=next_c_id, s_id=s_id)
+        if (sowing) then
+            c_id = next_c_id
+            gdd = 0
+        else
+            return ! soil remains bare --> no further updates are needed today
+        end if
+    end if
+
+    ! For certain crops, checks and updates vernalization status
+    if (crop_par(c_id)%does_vern)        then
+        call check_vernalization(temp_av, crop_par(c_id)%vern_min_temp, crop_par(c_id)%vern_max_temp, &
+                                & crop_par(c_id)%vern_slope, crop_par(c_id)%vern_start_days,          &
+                                & crop_par(c_id)%vern_end_days, crop_par(c_id)%vern_fact_start, vern_k) ! todo: adapt original subroutine
+    else
+        vern_k = 1._rk
+    end if
+
+    ! For certain crops, checks and updates photoperiod status
+    if (crop_par(c_id)%photo_class /= 0) then
+        dlh = get_daylight_hrs(doy, latitude)
+        call check_photoperiod(dlh, crop_par(c_id)%photo_class, crop_par(c_id)%photo_min_hrs, &
+                              & crop_par(c_id)%photo_max_hrs, photo_k                         ) ! todo: adapt original subroutine
+    else
+        photo_k = 1._rk
+    end if
+
+    ! Updates GDD
+    gdd_day = calc_gdd(temp_max, temp_min, crop_db(c_id)%temp_base, crop_db(c_id)%temp_cutoff)
+    gdd = gdd + (gdd_day * vern_k * photo_k)
+
+    ! Uses the new GDD value to determine new kcb, LAI, height, root_z, ...
+    lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
+    kcb    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kcb_prog(:))
+    height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
+    root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    ! todo: add special cases for other variables (e.g. cn_pheno) if their table is present in crop_db, e.g.:
+    ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
+
+end subroutine update_daily_pheno
+
+! Snyder, R. (1985). Hand calculating degree days. Agricultural and Forest Meteorology, 35(1–4), 353–358. https://doi.org/10.1016/0168-1923(85)90095-4
+pure function calc_gdd(t_max, t_min, t_base, t_cutoff) result(gdd)
+    real(rk), intent(in) :: t_max, t_min
+    real(rk), intent(in) :: t_base, t_cutoff
+    real(rk) :: gdd, t_mean, gdd_low, gdd_up, amp, theta, phi
+
+    gdd_low = 0; gdd_up = 0
+    t_mean = 0.5 * (t_max + t_min)
+    amp =    0.5 * (t_max - t_min) ! amplitude of the assumed sine wave that models the daily temperature curve
+
+    if (t_min >= t_base .and. t_max <= t_cutoff) then
+        gdd_low = t_mean - t_base
+    else if (t_min < t_base .and. t_max <= t_cutoff .and. t_max > t_base) then
+        theta = asin((t_base - t_mean) / amp)
+        gdd_low = ((t_mean - t_base) * (pi / 2 - theta) + amp * cos(theta)) / pi
+    else if (t_min >= t_base .and. t_max > t_cutoff .and. t_min < t_cutoff) then
+        phi = asin((t_cutoff - t_mean) / amp)
+        gdd_low = t_mean - t_base
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp * cos(phi)) / pi
+    else if (t_min < t_base .and. t_max > t_cutoff) then 
+        theta = asin((t_base - t_mean) / amp)
+        phi = asin((t_cutoff - t_mean) / amp)
+        gdd_low = ((t_mean - t_base) * (pi / 2 - theta) + amp * cos(theta)) / pi
+        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp * cos(phi)) / pi
+    else if (t_min >= t_cutoff) then
+        gdd_low = t_cutoff - t_base
+    end if ! if t_max < t_base, gdd is 0 (low and up remain == 0)
+
+    gdd = gdd_low - gdd_up
+end function calc_gdd
+
+! Knowing the progression of a variable vs that of GDD, interpolates the variable value at a given GDD
+pure function interpolate_progression(gdd, gdd_prog, var_prog) result(var)
+    real(rk), intent(in) :: gdd, gdd_prog(:), var_prog(:)
+    real(rk) :: var
+    integer :: i
+
+    ! Handles edge cases
+    if (gdd <= gdd_prog(1)) then
+        var = var_prog(1)
+        return
+    else if (gdd >= gdd_prog(size(gdd_prog))) then
+        var = var_prog(size(var_prog))
+        return
+    end if
+
+    ! Finds the interval for interpolation
+    do i = 1, size(gdd_prog)-1
+        if (gdd >= gdd_prog(i) .and. gdd < gdd_prog(i+1)) then 
+            ! correct interval is found --> interpolates linearly between i and i+1
+            var = var_prog(i) + (var_prog(i+1) - var_prog(i)) * (gdd - gdd_prog(i)) / (gdd_prog(i+1) - gdd_prog(i))
+            return
+        end if
+    end do
+end function interpolate_progression
+
+
+subroutine find_next_crop_id(l_id, doy, next_id)
+    integer, intent(in) :: l_id, doy
+    integer, intent(out) :: next_id
+
+    integer :: i, n_crops, c_id
+    integer, allocatable :: distance(:)
+    allocate(distance(size(land_db(l_id)%crop_ids)))
+
+    if (l_id < 1 .or. l_id > size(land_db)) then
+        print *, 'Invalid landuse ID: ', itoa(l_id)
+        call pause_and_stop
+    end if
+
+    n_crops = size(land_db(l_id)%crop_ids)
+    if (n_crops == 0) then
+        print *, 'No crops found for landuse ID: ', itoa(l_id)
+        call pause_and_stop
+    end if
+
+    ! Finds the next crop ID whose SowDateMin is closest to the current doy
+    next_id = 0
+    do i = 1, n_crops
+        c_id = land_db(l_id)%crop_ids(i)
+        distance(i) = abs(crop_db(c_id)%sow_date_min - doy)
+    end do
+
+    next_id = land_db(l_id)%crop_ids(minloc(distance))
+end subroutine find_next_crop_id
+
+end module mod_crop

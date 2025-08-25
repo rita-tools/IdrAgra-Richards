@@ -211,10 +211,10 @@ pure function add_days(dt, n_days) result(new_date)
 end function add_days
 
 pure function get_daylight_hrs(doy, latitude) result(dhl)
-    integer, dimension(:), intent(in) :: doy
+    integer, intent(in) :: doy(:)
     real(rk), intent(in) :: latitude
     real(rk) :: phi
-    real(rk), dimension(:), allocatable :: delta, omega_s, dhl
+    real(rk), allocatable :: delta(:), omega_s(:), dhl(:)
     allocate(dhl(size(doy)))
 
     phi = pi / 180 * latitude  ! latitude [rad], FAO56: eq. 22 pag 46

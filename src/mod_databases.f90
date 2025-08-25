@@ -1,5 +1,5 @@
 module mod_databases
-use mod_utility, only: no_value, rk, resize_array, fillMissingK, fillMissingL, itoa, ftoa, &
+use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itoa, ftoa, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
                      & parse_input_line, pause_and_stop, open_input_file, assign_value
 use mod_spacetime, only: date
@@ -717,15 +717,15 @@ subroutine read_crop_file(parFilePath, crop)
     close(unit)
 
     ! resize parameters array
-    call resize_array(crop%gdd_prog,   i)
-    call resize_array(crop%kcb_prog,   i)
-    call resize_array(crop%lai_prog,   i)
-    call resize_array(crop%height_prog,i)
-    call resize_array(crop%root_z_prog,i)
-    call resize_array(crop%ky_prog,    i)
-    call resize_array(crop%cn_prog,    i)
-    call resize_array(crop%fc_prog,    i)
-    call resize_array(crop%r_stress,   i)
+    call resize_1d_array(crop%gdd_prog,   i)
+    call resize_1d_array(crop%kcb_prog,   i)
+    call resize_1d_array(crop%lai_prog,   i)
+    call resize_1d_array(crop%height_prog,i)
+    call resize_1d_array(crop%root_z_prog,i)
+    call resize_1d_array(crop%ky_prog,    i)
+    call resize_1d_array(crop%cn_prog,    i)
+    call resize_1d_array(crop%fc_prog,    i)
+    call resize_1d_array(crop%r_stress,   i)
 
     ! replace nodata with interpolated values
     crop%kcb_prog    = fillMissingL(crop%kcb_prog, crop%gdd_prog)

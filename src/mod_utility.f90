@@ -4,10 +4,11 @@ use mod_getcwd, only: get_cwd
 implicit none
 private
 
-public :: VERSION, rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_array, &
+public :: VERSION, rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,                &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math
+        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
+        & split_txt_columns, move_back_one_line, parse_sign_and_value
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -34,6 +35,14 @@ end interface
 
 interface assign_value
     module procedure assign_value_int, assign_value_real, assign_value_bool
+end interface
+
+interface resize_1d_array
+    module procedure resize_1d_array_real, resize_1d_array_string, resize_1d_array_int
+end interface
+
+interface lower_case
+    module procedure lower_case_scalar, lower_case_array
 end interface
 
 contains
@@ -65,7 +74,7 @@ pure function ftoa(value) result(string)
     string = ' ' // trim(adjustl(dummy)) // ' '
 end function ftoa
 
-pure function lower_case(str) result(out)
+pure function lower_case_scalar(str) result(out)
     character(len=*), intent(in) :: str
     character(len=len(str)) :: out
     integer :: i, ia
@@ -77,7 +86,17 @@ pure function lower_case(str) result(out)
             out(i:i) = str(i:i)
         end if
     end do
-end function lower_case
+end function lower_case_scalar
+
+pure function lower_case_array(str_array) result(out_array)
+    character(len=*), intent(in) :: str_array(:)
+    character(len=len(str_array(1))), allocatable :: out_array(:)
+    integer :: i
+    allocate(character(len=len(str_array(1))) :: out_array(size(str_array)))
+    do i = 1, size(str_array)
+        out_array(i) = lower_case(str_array(i))
+    end do
+end function lower_case_array
 
 ! c = a /(a + b)
 pure function proportion(a, b) result(c)
@@ -130,8 +149,8 @@ pure function cumsum(a) result (r)
 end function cumsum
 
 ! From cropcoeff_v4
-subroutine resize_array(array, new_size)
-    real(rk), dimension(:), intent(inout), allocatable :: array
+subroutine resize_1d_array_real(array, new_size)
+    real(rk), intent(inout), allocatable :: array(:)
     integer, intent(in) :: new_size
     real(rk), dimension(new_size) :: dummy
     integer :: i
@@ -143,7 +162,45 @@ subroutine resize_array(array, new_size)
     deallocate(array)
     allocate(array(new_size))
     array = dummy
-end subroutine resize_array
+end subroutine resize_1d_array_real
+
+subroutine resize_1d_array_int(array, new_size)
+    integer, intent(inout), allocatable :: array(:)
+    integer, intent(in) :: new_size
+    integer :: dummy(new_size)
+    integer :: i, old_size
+
+    old_size = size(array)
+    do i=1,min(new_size, old_size)
+        dummy(i) = array(i)
+    end do
+    do i=old_size+1,new_size
+        dummy(i) = no_value_i
+    end do
+
+    deallocate(array)
+    allocate(array(new_size))
+    array = dummy
+end subroutine resize_1d_array_int
+
+subroutine resize_1d_array_string(array, new_size)
+    character(len=*), intent(inout), allocatable :: array(:)
+    integer, intent(in) :: new_size
+    character(len=len(array(1))) :: dummy(new_size)
+    integer :: i, old_size
+
+    old_size = size(array)
+    do i=1,min(new_size, old_size)
+        dummy(i) = array(i)
+    end do
+    do i=old_size+1,new_size
+        dummy(i) = ''
+    end do
+
+    deallocate(array)
+    allocate(array(new_size))
+    array = dummy
+end subroutine resize_1d_array_string
 
 ! From cropCoeff v4.
 pure function fillMissingK(y) result (r)
@@ -311,7 +368,7 @@ END SUBROUTINE split_string
 ! Splits a space-separated line into individual tokens
 subroutine split_into_tokens(line, tokens, nfields)
     character(len=*), intent(in) :: line
-    character(len=*), dimension(:), intent(out) :: tokens
+    character(len=*), intent(out) :: tokens(:)
     integer, intent(out) :: nfields
 
     character(len=len(line)) :: temp_line
@@ -406,7 +463,8 @@ end subroutine assign_value_bool
  subroutine parse_input_line(line, lab, val, comment)
     character(len=*), intent(in) :: line
     character(len=32), intent(out) :: lab
-    character(len=256), intent(out) :: val, comment
+    character(len=128), intent(out) :: val
+    character(len=256), intent(out) :: comment
 
     character(len=512) :: string
     integer :: split
@@ -504,10 +562,10 @@ end subroutine get_work_folder_name
 
 ! e.g. add_padding([2,3,4,5], 2) returns [2,3,2,3,4,5,4,5] (or [2,3,2,3,4,5] if left_only)
 pure function add_padding_int(og_array, window, left_only) result (new_array)
-    integer, dimension(:), intent(in) :: og_array
+    integer, intent(in) :: og_array(:)
     Integer, intent(in) :: window
     logical, intent(in), optional :: left_only
-    integer, dimension(:), allocatable :: new_array
+    integer, allocatable :: new_array(:)
     integer :: og_size, new_size, win
 
     ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
@@ -538,10 +596,10 @@ pure function add_padding_int(og_array, window, left_only) result (new_array)
 end function
 ! Equivalent to the above function, but for real numbers. Called through the "add_padding" interface.
 pure function add_padding_real(og_array, window, left_only) result (new_array)
-    real(rk), dimension(:), intent(in) :: og_array
+    real(rk), intent(in) :: og_array(:)
     Integer, intent(in) :: window
     logical, intent(in), optional :: left_only
-    real(rk), dimension(:), allocatable :: new_array
+    real(rk), allocatable :: new_array(:)
     integer :: og_size, new_size, win
 
     ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
@@ -813,5 +871,117 @@ function solve_simple_math(a, op, b) result(res)
             res = 0._rk
     end select
 end function solve_simple_math
+
+! Useful when reading a table from a text file, where columns can be separated by spaces or tabs.
+! Note: thi
+subroutine split_txt_columns(line, columns)
+    character(len=*), intent(in) :: line
+    character(len=128), allocatable, intent(out) :: columns(:)
+    character(len=:), allocatable :: temp
+    integer :: i, n, start, len_line
+
+    temp = trim(line)
+    len_line = len_trim(temp)
+    n = 0
+    start = 1
+
+    ! Count columns
+    i = 1
+    do while (i <= len_line)
+        ! Find start of next column
+        do while (i <= len_line .and. (temp(i:i) == ' ' .or. temp(i:i) == char(9)))
+            i = i + 1
+        end do
+        if (i > len_line) exit
+        start = i
+        ! Find end of column
+        do while (i <= len_line .and. temp(i:i) /= char(9) .and. .not. (temp(i:i) == ' ' .and. i < len_line .and. temp(i+1:i+1) == ' '))
+            i = i + 1
+        end do
+        n = n + 1
+        i = i + 1
+    end do
+
+    allocate(columns(n))
+    ! Extract columns
+    i = 1
+    n = 0
+    do while (i <= len_line)
+        ! Skip delimiters
+        do while (i <= len_line .and. (temp(i:i) == ' ' .or. temp(i:i) == char(9)))
+            i = i + 1
+        end do
+        if (i > len_line) exit
+        start = i
+        ! Find end of column
+        do while (i <= len_line .and. temp(i:i) /= char(9) .and. .not. (temp(i:i) == ' ' .and. i < len_line .and. temp(i+1:i+1) == ' '))
+            i = i + 1
+        end do
+        n = n + 1
+        columns(n) = adjustl(temp(start:i-1))
+        call clean_whitespace(columns(n)) ! Clean up each column entry
+        i = i + 1
+    end do
+end subroutine split_txt_columns
+
+subroutine move_back_one_line(unit)
+    integer, intent(in) :: unit
+    integer :: pos, new_pos, ios
+    character(len=1) :: ch
+
+    ! Get current position in the file
+    inquire(unit=unit, pos=pos)
+    new_pos = pos - 2
+    if (new_pos < 1) new_pos = 1
+
+    ! Scan backwards for the previous newline
+    do while (new_pos > 1)
+        inquire(unit=unit, pos=new_pos)
+        read(unit, pos=new_pos, iostat=ios) ch
+        if (ios /= 0) exit
+        if (ch == new_line('a')) exit
+        new_pos = new_pos - 1
+    end do
+
+    ! Set file position to the start of the previous line
+    inquire(unit=unit, pos=new_pos)
+end subroutine move_back_one_line
+
+! Parses a string that looks like ">= 3.5" into a sign (">=") and a value ("3.5") (value is still a string - might include keywords)
+subroutine parse_sign_and_value(string, sign, val)
+    character(len=*), intent(in) :: string
+    character(len=2), intent(out) :: sign
+    character(len=128), intent(out) :: val
+
+    character(len=128) :: str
+
+    str = adjustl(trim(string))
+    sign = ''
+    val = ''
+
+    ! Check for two-character signs
+    if (len_trim(str) >= 2) then
+        select case (str(1:2))
+            case('<=', '>=', '==', '/=', '!=', '<<', '>>')
+                sign = str(1:2)
+                val = adjustl(str(3:))
+                return
+        end select
+    end if
+
+    ! Check for one-character signs
+    if (len_trim(str) >= 1) then
+        select case (str(1:1))
+            case('<', '>', '=')
+                sign = str(1:1)
+                val = adjustl(str(2:))
+                return
+        end select
+    end if
+
+    ! If no sign found, treat as equality
+    sign = '='
+    val = str
+end subroutine parse_sign_and_value
 
 end module mod_utility

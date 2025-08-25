@@ -110,7 +110,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! Reads the decision tables' files
     print *, ''
     print *, 'Importing decision tables...'
-    call import_decision_tables(paths%decision_table)
+    call import_decision_tables(paths%dtbls)
     print *, 'Decision tables succesfully imported!'
 end subroutine initialize_sim ! --> goes back to main.f90
 
