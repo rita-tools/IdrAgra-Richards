@@ -67,11 +67,12 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             h_forecast = sum(w_ts%h_rain(d:d+forecast, c))
 
             ! Updates crop phenology and variables for the current cell (c) on the current day (d) [only if the landuse allows crop growth]
-            call update_daily_pheno(
-            &    w_ts%temp_max(d,c), w_ts%temp_min(d,c), w_ts%hum_min(d,c), w_ts%wind(d,c), h_forecast,              &!<-- weather
-            &    c_ts%id(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop
-            &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%lyr%h_(:)                                                  &!<-- soil
-            &    cell(c)%landuse_id, doy                                                                             )!<-- other
+            call update_daily_pheno(                                                                            &
+            &    w_ts%temp_max(d,c), w_ts%temp_min(d,c), h_forecast,                                            &!<-- weather
+            &    c_ts%id(d,c), c_ts%gdd(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), &!<-- crop
+            &    c_ts%cn_pheno(d,c), c_ts%is_growing(d,c), c_ts%vern_days(d,c),                                 &
+            &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%lyr(:)%h_,                                            &!<-- soil
+            &    cell(c)%landuse_id, doy, cell(c)%latitude                                                      )!<-- other
 
             ! Solves the balance for the current cell (c) on the current day (d)
             call solve_cell_balance(                                                                                 &

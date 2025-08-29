@@ -1,10 +1,11 @@
 module mod_decision_tables
 use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns, &
-                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value
+                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,      &
+                     & trim_array, append_int, upper_case
 use mod_databases, only: soil_db, crop_db
 implicit none
 private
-public :: import_decision_tables, consult_decision_table
+public :: import_decision_tables, consult_decision_table, debug_decision_tables
 
 type keyword
     character(len=32) :: name = ""
@@ -12,11 +13,17 @@ type keyword
     logical           :: static = .false. ! todo: If .true., the value isn't recalculated every time the decision table is consulted.
 end type keyword
 
-type condition
-    character(len=2) :: sign    !  < <= >= > = /=   todo: a "L" sign might be used for logical checks (how would that work? Is it ever needed? Maybe just use =1 or /= 0 since arguments are converted to rk)
-    character(len=128) :: value ! either a single value (var) or an expression (var1+var2/var3-var2). Currently only single-operator expressions are supported. todo: implement an expression parser.
-    logical :: is_satisfied     ! .true. when the condition is satisfied
-end type condition
+type :: condition
+    character(len=2)  :: sign = ''        ! e.g. '>=', '<=', '==', etc.
+    character(len=:), allocatable :: value ! deferred-length; allocate on assign
+    logical :: is_satisfied = .false.
+end type
+
+type :: cond_cell
+    type(condition), allocatable :: items(:)   ! 0..N conditions for this cell
+    logical :: dontcare = .false.              ! optional flag for '-'
+    logical :: is_satisfied
+end type
 
 type outcome
     logical :: perform_action = .false. ! Becomes .true. when all conditions in a row are satisfied. table%cond(any,all,all)%is_satisfied
@@ -26,7 +33,7 @@ end type outcome
 type decision_table
     character(len=32) :: name = ""              ! Name of the decision table
     type(keyword), allocatable :: kwords(:)     ! List of all the keywords used in the table (e.g. sowdatemin, fc1)
-    type(condition), allocatable :: cond(:,:,:) ! List of all the conditions in the table. Ordered as (row, column, "AND"), skipping "decision" and "amount" columns
+    type(cond_cell), allocatable :: cond(:,:)   ! List of all the conditions in the table
     type(outcome) :: out                        ! Boolean and numeric decision. Could be expanded.
     logical :: returns_amount = .false.         ! .true. if the decision table has an "amount" column (e.g. irrigation amount)
     character(len=32), allocatable :: amounts(:)! Lists the decision amounts for each row, if the table has an "amount" column.
@@ -41,25 +48,32 @@ contains
 subroutine import_decision_tables(filename)
     character(len=*), intent(in) :: filename
 
-    integer :: unit, ios, n_tables, table_idx, row_idx, col_idx, n_cols, i, col_skip, n_kwords
+    integer :: unit, ios, n_tables, tab_idx, row_idx, col_idx, n_cols, i, n_kwords, split, j, nparts
+    integer :: icol_dec, icol_amt, ncond, jmap
+    integer, allocatable :: icol_cond(:)
     real(rk) :: real_value
-    integer, parameter :: max_rows = 1000, max_cols = 20, max_cond_per_arg = 5
     integer, allocatable :: n_entries(:)
     character(len=512) :: line, comment, clean_line
     character(len=128) :: val
-    character(len=128), allocatable :: col_names(:), cond_strings(:)
+    character(len=128), allocatable :: col_names(:), cond_strings(:), same_arg_conditions(:), part(:)
     character(len=32) :: lab
-    character(len=32), allocatable :: cond_per_arg(:)
     character(len=32), allocatable :: temp_keywords(:)
     character(len=2) :: sign
+    character(len=1) :: operator
+    character(len=:), allocatable :: cell_text
     type(decision_table) :: tab
+    logical :: did_split
+    integer :: pos_and, pos_amp, piece
+    character(len=:), allocatable :: s
 
-    ! First pass: counts tables
     n_tables = 0
+    allocate(n_entries(0))
+
+    ! ---------- First pass: count tables & rows ----------
     open(newunit=unit, file=filename, status='old', action='read')
     do
         read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
+        if (ios /= 0 .or. index(line, '#######') > 0) exit
 
         call clean_whitespace(line)
         if (trim(line) == '') cycle
@@ -67,140 +81,202 @@ subroutine import_decision_tables(filename)
         if (index(adjustl(line), 'TableName =') == 1) then
             n_tables = n_tables + 1
             call resize_1d_array(n_entries, n_tables)
-            n_entries(n_tables) = 0
-        else ! only if n_tables > 0 todo: consider adding this check
+            n_entries(n_tables) = -1     ! header will bring it to 0
+        else
             n_entries(n_tables) = n_entries(n_tables) + 1
-            if (n_entries(n_tables) > max_rows) then
-                print *, "Error - Decision table", n_tables, "has more rows than the maximum allowed (", max_rows, ")."
-                print *, "       Please increase max_rows in mod_decision_tables.f90 and recompile."
-                call pause_and_stop()
-            end if
         end if
     end do
 
     if (n_tables == 0) then
         print *, "Warning - no decision tables found in file", trim(filename)
+        close(unit)
         return
     end if
 
+    print *, "Found ", n_tables, "decision tables in file", trim(filename)
     allocate(dtbls(n_tables))
 
-    ! Second pass: reads tables and fills dtbls(:) array
+    ! ---------- Second pass: parse tables ----------
     rewind(unit)
-
-    table_idx = 0
+    tab_idx = 0
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0 .or. index(line, '#######') > 0) exit
-        if (trim(line) == '') cycle
 
+        clean_line = line
+        call clean_whitespace(clean_line)
+        if (trim(clean_line) == '') cycle
+
+        ! New table
         if (index(line, 'TableName') > 0) then
+            tab_idx = tab_idx + 1
             call parse_input_line(line, lab, val, comment)
-            dtbls(table_idx)%name = trim(val)
-            table_idx = table_idx + 1
+            dtbls(tab_idx)%name = trim(val)
 
-            ! Read header (columns)
+            ! Header
             read(unit, '(A)', iostat=ios) line
-            call split_txt_columns(trim(line), col_names)
+            call split_txt_columns(line, col_names)
             n_cols = size(col_names)
-            if (any(lower_case(col_names) == 'amount')) then
-                dtbls(table_idx)%returns_amount = .true.
-                allocate(dtbls(table_idx)%cond(n_entries(table_idx), n_cols-2, max_cond_per_arg))
-            else
-                dtbls(table_idx)%returns_amount = .false.
-                allocate(dtbls(table_idx)%cond(n_entries(table_idx), n_cols-1, max_cond_per_arg))
+
+            icol_dec = 0; icol_amt = 0
+            do i = 1, n_cols
+                select case (lower_case(col_names(i)))
+                case ('decision'); icol_dec = i
+                case ('amount');   icol_amt = i
+                end select
+            end do
+            if (icol_dec == 0) then
+                print *, 'Error: header must contain "Decision".'
+                call pause_and_stop()
             end if
 
-            ! Read rows
-            row_idx = 0
-            do
-                read(unit, '(A)', iostat=ios) line
-                if (ios /= 0) exit
-                clean_line = line
-                call clean_whitespace(clean_line)
-                if (trim(clean_line) == '') cycle ! allows blank lines within the table
-                if (index(line, 'TableName') > 0) then ! Found a table header --> exits this loop to start reading the next table
-                    call move_back_one_line(unit)
-                    exit
-                end if
-                row_idx = row_idx + 1
-                call split_txt_columns(trim(line), cond_strings)
-                if (size(cond_strings) /= n_cols) then
-                    print *, "Error - Inconsistent number of columns in decision table", trim(dtbls(table_idx)%name)
-                    print *, "        Expected", n_cols, "but found", size(cond_strings), "in row", row_idx
-                    call pause_and_stop()
-                end if
-
-                col_skip = 1
-                do col_idx = 2, n_cols ! skips column 1, which is the "Decision" column
-
-                    if (dtbls(table_idx)%returns_amount .and. col_idx == 2) then
-                        dtbls(table_idx)%amounts(row_idx) = trim(cond_strings(col_idx))
-                        col_skip = 2
-                        cycle
-                    end if
-
-                    ! Splits conditions within the same cell (separated by either "AND" or "&")
-                    do i = 1, max_cond_per_arg-1
-                        if (index(trim(cond_strings(i)), 'AND') > 0 .or. index(trim(cond_strings(i)), '&') > 0) then
-                            call resize_1d_array(cond_per_arg, i+1)
-                            if (index(trim(cond_strings(i)), 'AND') > 0) then
-                                call split_string(cond_strings(i), 'AND', cond_per_arg(i), cond_per_arg(i+1))
-                            else
-                                call split_string(cond_strings(i), '&', cond_per_arg(i), cond_per_arg(i+1))
-                            end if
-                        else
-                            exit
-                        end if
-                    end do
-
-                    ! Divide each condition into sign and value
-                    do i = 1, size(cond_per_arg)
-                        call parse_sign_and_value(trim(cond_per_arg(i)), sign, val)
-                        dtbls(table_idx)%cond(row_idx, col_idx-col_skip, i)%sign = trim(sign)
-                        dtbls(table_idx)%cond(row_idx, col_idx-col_skip, i)%value = trim(val)
-                    end do
-                end do
+            if (allocated(icol_cond)) deallocate(icol_cond)
+            allocate(icol_cond(0))
+            do i = 1, n_cols
+                if (i == icol_dec) cycle
+                if (icol_amt > 0 .and. i == icol_amt) cycle
+                call append_int(icol_cond, i)
             end do
+            ncond = size(icol_cond)
+
+            if (icol_amt > 0) then
+                dtbls(tab_idx)%returns_amount = .true.
+                allocate(dtbls(tab_idx)%amounts(n_entries(tab_idx)))
+            else
+                dtbls(tab_idx)%returns_amount = .false.
+            end if
+
+            allocate(dtbls(tab_idx)%cond(n_entries(tab_idx), ncond))
+            row_idx = 0
+            cycle
         end if
+
+        ! ---- Row parsing ----
+        row_idx = row_idx + 1
+        call split_txt_columns(line, cond_strings)
+
+        if (size(cond_strings) /= n_cols) then
+            print *, 'Error - Inconsistent number of columns in "', trim(dtbls(tab_idx)%name), '"', &
+                     ' row ', row_idx, ': expected ', n_cols, ' found ', size(cond_strings)
+            call pause_and_stop()
+        end if
+
+        if (dtbls(tab_idx)%returns_amount) then
+            dtbls(tab_idx)%amounts(row_idx) = trim(cond_strings(icol_amt))
+        end if
+
+        do jmap = 1, ncond
+            col_idx = icol_cond(jmap)
+            cell_text = trim(cond_strings(col_idx))
+
+            ! Don't care marker (accept '-' or '~')
+            if (cell_text == '-' .or. cell_text == '~') then
+                dtbls(tab_idx)%cond(row_idx, jmap)%dontcare = .true.
+                if (allocated(dtbls(tab_idx)%cond(row_idx, jmap)%items)) &
+                    deallocate(dtbls(tab_idx)%cond(row_idx, jmap)%items)
+                cycle
+            end if
+
+            ! Split "same-arg" conditions on 'AND' or '&' (case-insensitive for AND)
+            if (allocated(same_arg_conditions)) deallocate(same_arg_conditions)
+            allocate(same_arg_conditions(1))
+            same_arg_conditions(1) = cell_text
+
+            do  ! keep splitting until no separators remain
+                did_split = .false.
+                do piece = 1, size(same_arg_conditions)
+                    s = same_arg_conditions(piece)
+                    pos_and = index(upper_case(s), ' AND ')
+                    pos_amp = index(s, '&')
+                    if (pos_and > 0) then
+                        call resize_1d_array(same_arg_conditions, size(same_arg_conditions)+1)
+                        call split_string(same_arg_conditions(piece), 'AND', &
+                                          same_arg_conditions(piece), same_arg_conditions(size(same_arg_conditions)))
+                        did_split = .true.; exit
+                    elseif (pos_amp > 0) then
+                        call resize_1d_array(same_arg_conditions, size(same_arg_conditions)+1)
+                        call split_string(same_arg_conditions(piece), '&',   &
+                                          same_arg_conditions(piece), same_arg_conditions(size(same_arg_conditions)))
+                        did_split = .true.; exit
+                    end if
+                end do
+                if (.not. did_split) exit
+            end do
+
+            ! Allocate exactly the number of parts found
+            nparts = size(same_arg_conditions)
+            if (allocated(dtbls(tab_idx)%cond(row_idx, jmap)%items)) &
+                deallocate(dtbls(tab_idx)%cond(row_idx, jmap)%items)
+            allocate(dtbls(tab_idx)%cond(row_idx, jmap)%items(nparts))
+
+            do i = 1, nparts
+                call parse_sign_and_value(trim(same_arg_conditions(i)), sign, val)
+                dtbls(tab_idx)%cond(row_idx, jmap)%items(i)%sign  = trim(sign)
+                dtbls(tab_idx)%cond(row_idx, jmap)%items(i)%value = trim(val)   ! deferred-len char OK
+            end do
+
+            deallocate(same_arg_conditions)
+        end do
     end do
     close(unit)
 
-    ! Interprets keywords used in each table, allocating the kwords array
-    ! Collects unique keywords used in each table and allocates the kwords array
-do table_idx = 1, n_tables
-    tab = dtbls(table_idx)
-    n_kwords = 0
-    allocate(temp_keywords(0))
+    ! ---------- Collect unique keywords from all cells ----------
+    do tab_idx = 1, n_tables
+        tab = dtbls(tab_idx)
+        n_kwords = 0
+        allocate(temp_keywords(0))
 
-    do row_idx = 1, size(tab%cond, dim=1)
-        do col_idx = 1, size(tab%cond, dim=2)
-            do i = 1, size(tab%cond, dim=3)
-                ! Check if cond(row_idx, col_idx, i)%value is a keyword (not a number)
-                read(tab%cond(row_idx, col_idx, i)%value, *, iostat=ios) real_value
-                if (ios == 0) cycle ! It's a number, skip
+        do row_idx = 1, size(tab%cond, dim=1)
+            do col_idx = 1, size(tab%cond, dim=2)
+                if (tab%cond(row_idx, col_idx)%dontcare) cycle
+                if (.not. allocated(tab%cond(row_idx, col_idx)%items)) cycle
 
-                ! Check if keyword is already in temp_keywords
-                if (.not. any(trim(tab%cond(row_idx, col_idx, i)%value) == temp_keywords(:))) then
-                    call resize_1d_array(temp_keywords, n_kwords+1)
-                    temp_keywords(n_kwords+1) = trim(tab%cond(row_idx, col_idx, i)%value)
-                    n_kwords = n_kwords + 1
-                end if
+                do i = 1, size(tab%cond(row_idx, col_idx)%items)
+                    ! Start with exactly one part = the value
+                    if (allocated(part)) deallocate(part)
+                    allocate(part(1))
+                    part(1) = tab%cond(row_idx, col_idx)%items(i)%value
+
+                    ! Optional: split a simple binary expression into two tokens
+                    split = max( index(part(1), '+'), index(part(1), '-'), index(part(1), '*'), &
+                                 index(part(1), '/'), index(part(1), '^') )
+                    if (split > 0) then
+                        operator = part(1)(split:split)
+                        call resize_1d_array(part, 2)
+                        call split_string(part(1), operator, part(1), part(2))
+                    end if
+
+                    do j = 1, size(part)
+                        call clean_whitespace(part(j))
+                        read(part(j), *, iostat=ios) real_value
+                        if (ios == 0) cycle                         ! numeric
+                        if (part(j) == '') cycle                    ! empty
+                        if (part(j) == '-' .or. part(j) == '~') cycle  ! dontcare text (defensive)
+
+                        if (.not. any(trim(part(j)) == trim_array(temp_keywords))) then
+                            call resize_1d_array(temp_keywords, n_kwords+1)
+                            temp_keywords(n_kwords+1) = trim(part(j))
+                            n_kwords = n_kwords + 1
+                        end if
+                    end do
+                    deallocate(part)
+                end do
             end do
         end do
+
+        ! Save keywords to table
+        if (allocated(tab%kwords)) deallocate(tab%kwords)
+        if (n_kwords > 0) then
+            allocate(tab%kwords(n_kwords))
+            tab%kwords(:)%name = temp_keywords(:)
+        else
+            allocate(tab%kwords(0))
+        end if
+
+        dtbls(tab_idx)%kwords = tab%kwords
+        if (allocated(temp_keywords)) deallocate(temp_keywords)
+        if (allocated(tab%kwords))    deallocate(tab%kwords)   ! local copy only
     end do
-
-    ! Allocate and fill tab%kwords with unique keywords
-    if (n_kwords > 0) then
-        allocate(tab%kwords(n_kwords))
-        tab%kwords(:)%name = temp_keywords(:)
-    else
-        allocate(tab%kwords(0))
-    end if
-
-    dtbls(table_idx)%kwords = tab%kwords
-    deallocate(temp_keywords, tab%kwords)
-end do
 end subroutine import_decision_tables
 
 subroutine consult_decision_table(name, arguments, decision_bool, decision_amount, c_id, s_id)
@@ -212,7 +288,7 @@ subroutine consult_decision_table(name, arguments, decision_bool, decision_amoun
     real(rk), optional, intent(out) :: decision_amount ! numeric decision - optional for certain decisions (e.g. if irrigate == .true., decide irrigation amount)
 
     type(decision_table) :: table
-    integer :: t, i, j, k
+    integer :: t, r, c, i
     table%out%perform_action = .false.
     table%out%amount = 0._rk
 
@@ -226,26 +302,26 @@ subroutine consult_decision_table(name, arguments, decision_bool, decision_amoun
 
     ! Interprets all the keywords used in the decision table, assigning them numerical values. 
     ! NOTE: keywords are not to be confused with table's arguments (i.e. columns).
-    call keywords_to_real_values(table%kwords(:)%name, s_id, c_id, table%kwords(:)%value)
+    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value, s_id=s_id, c_id=c_id)
 
     ! Compares arguments with conditions indicated on the table; performs the action when a set of condition is satisfied
     ! NOTE: conditions must be the same size and order as the arguments (which are hard-coded --> table structure is fixed)
     !                                                                   Todo: eventually decide if this is acceptable or more flexibility is needed.
-    do i = 1, size(table%cond, dim=1)
+    do r = 1, size(table%cond, dim=1)
+        do c = 1, size(table%cond, dim=2)
 
-        do j = 1, size(table%cond, dim=2)
-            ! "-" is the "don't care" symbol --> skips the condition and goes to next argument
-            if (table%cond(i,j,1)%sign == '-') then
-                table%cond(i,j,1)%is_satisfied = .true.
-                cycle
+            if (table%cond(r,c)%dontcare) then
+                table%cond(r,c)%is_satisfied = .true.
+            else
+                do i = 1, size(table%cond(r,c)%items)
+                    call compare_condition(arguments(c), table%kwords(:)%name, table%kwords(:)%value, table%cond(r,c)%items(i))
+                end do
+                if (all(table%cond(r,c)%items(:)%is_satisfied)) table%cond(r,c)%is_satisfied = .true.
             end if
 
-            do k = 1, size(table%cond, dim=3)
-                call compare_condition(arguments(j), table%kwords(:)%name, table%kwords(:)%value, table%cond(i,j,k))
-            end do
         end do
 
-        if (all(table%cond(i,:,:)%is_satisfied)) then
+        if (all(table%cond(r,:)%is_satisfied)) then
             table%out%perform_action = .true.
             print *, "Decided to perform action ", name
             if (present(decision_amount)) then
@@ -319,6 +395,7 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
     if (split > 0) then ! We're dealing with an expression
         expr = string
         operator = string(split:split)
+        deallocate(part, val)
         allocate(part(2), val(2))
         call split_string(expr, operator, part(1), part(2))
     end if
@@ -330,11 +407,12 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
         ! If it can't be read as a number, its either a keyword or a mistyped value
         if (ios /= 0) then
             ! Tries to find the keyword in the list of keywords
-            kword_idx = find_key(kwords_names, trim(part(i)))
+            kword_idx = find_key(kwords_names, trim((part(i))))
             if (kword_idx > 0) then
                 val(i) = kwords_values(kword_idx)
             else
-                print *, "Error - Unable to parse string:", trim(part(i)), "as a numeric value or keyword."
+                print *, 'Error - Unable to parse string "', trim(part(i)), '" as a numeric value or keyword.'
+                print *, '        i.e. it appears to be a non-numeric string not present in the keyword list.'
                 call pause_and_stop()
             end if
         end if
@@ -347,28 +425,28 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
     end if
 end subroutine parse_condition_string
 
-integer function find_key(keys, search_key)
+function find_key(keys, search_key) result(out_key)
     character(len=*), intent(in) :: keys(:)
     character(len=*), intent(in) :: search_key
-    integer :: i
-    find_key = 0
+    integer :: i, out_key
+    out_key = 0
     do i = 1, size(keys)
-        if (trim(keys(i)) == trim(search_key)) then
-            find_key = i
+        if (trim(lower_case(keys(i))) == trim(lower_case(search_key))) then
+            out_key = i
             return
         end if
     end do
 end function find_key
 
-subroutine keywords_to_real_values(keywords, s_id, c_id, values)
+subroutine keywords_to_real_values(keywords, values, s_id, c_id)
     character(len=32), intent(in) :: keywords(:)
-    integer, intent(in) :: s_id, c_id
+    integer, intent(in), optional :: s_id, c_id
     real(rk), intent(out) :: values(:)
 
     integer :: i
 
     do i = 1, size(keywords)
-        select case (trim(keywords(i)))
+        select case (trim(lower_case(keywords(i))))
             case('h_fc1')
                 values(i) = soil_db(s_id)%t_fc(1) * soil_db(s_id)%thickness(1)
             case('h_sat1')
@@ -382,7 +460,7 @@ subroutine keywords_to_real_values(keywords, s_id, c_id, values)
             case('gddmaturity')
                 values(i) = maxval(crop_db(c_id)%gdd_prog(:))
             case default
-                print *, "Error - Couldn't assign a value to keyword", trim(keywords(i)), "when interpreting decision table."
+                print *, "Error - Couldn't assign a value to keyword '", trim(keywords(i)), "' when interpreting decision table."
                 print *, "        Doublecheck that the keyword is spelled correctly."
                 print *, "        If you whish to add a new keyword, look for this error message in the code;"
                 print *, "        there, add a new case for your keyword following the commented-out preset (just below)."
@@ -392,5 +470,107 @@ subroutine keywords_to_real_values(keywords, s_id, c_id, values)
         end select
     end do
 end subroutine keywords_to_real_values
+
+subroutine debug_decision_tables(max_rows_to_show)
+   ! Print the contents and order of decision tables.
+   !
+   ! Usage:
+   !   call dump_decision_tables(dtbls)             ! all rows
+   !   call dump_decision_tables(dtbls, 5)          ! first 5 rows only
+   !
+   integer, intent(in), optional    :: max_rows_to_show
+
+   integer :: t, r, c, k, nr, nc, nk, rmax
+   character(len=128) :: sgn, valstr
+   character(len=256) :: amt
+   character(len=2048) :: line, piece
+
+   if (.not. allocated(dtbls)) then
+      print *, 'dump_decision_tables: dtbls is not allocated.'
+      return
+   end if
+   if (size(dtbls) == 0) then
+      print *, 'dump_decision_tables: dtbls has size 0.'
+      return
+   end if
+
+   print *, '--- Decision tables dump ---'
+   print *, 'Count =', size(dtbls)
+
+   do t = 1, size(dtbls)
+      print *
+      print '(a,i0,a,a)', 'Table [', t, ']  name = "', trim(dtbls(t)%name), '"'
+      if (allocated(dtbls(t)%cond)) then
+         nr = size(dtbls(t)%cond, 1)
+         nc = size(dtbls(t)%cond, 2)
+         nk = size(dtbls(t)%cond, 3)
+         print '(a,3(i0,a))', '  cond shape: ', nr, ' x ', nc, ' x ', nk
+      else
+         nr = 0; nc = 0; nk = 0
+         print *, '  cond: <unallocated>'
+      end if
+
+      if (dtbls(t)%returns_amount) then
+         if (allocated(dtbls(t)%amounts)) then
+            print '(a,i0)', '  amounts: size = ', size(dtbls(t)%amounts)
+         else
+            print *, '  amounts: <unallocated>'
+         end if
+      end if
+
+      ! Decide how many rows to show
+      if (present(max_rows_to_show)) then
+         rmax = min(max_rows_to_show, nr)
+      else
+         rmax = nr
+      end if
+
+      ! Print rows
+      do r = 1, rmax
+         line = '  Row '//trim(adjustl(itoa(r)))//': '
+         if (dtbls(t)%returns_amount) then
+            if (allocated(dtbls(t)%amounts)) then
+               write(amt, '(g0)') dtbls(t)%amounts(r)
+               line = trim(line)//'amt='//trim(adjustl(amt))//' | '
+            end if
+         end if
+         print '(a)', trim(line)
+
+         do c = 1, nc
+            piece = ''
+            do k = 1, nk
+               valstr = trim(dtbls(t)%cond(r, c, k)%value)
+               if (valstr == '' .or. valstr == '-') cycle
+               sgn = trim(dtbls(t)%cond(r, c, k)%sign)
+               if (len_trim(piece) > 0) piece = trim(piece)//' & '
+               if (sgn /= '') then
+                  piece = trim(piece)//' '//trim(sgn)//' '//trim(valstr)
+               else
+                  piece = trim(piece)//' '//trim(valstr)
+               end if
+            end do
+            if (len_trim(piece) > 0) then
+               print '(a,i0,a,a)', '    C', c, ': ', trim(piece)
+            else
+               print '(a,i0,a)', '    C', c, ': -'
+            end if
+         end do
+      end do
+
+      ! Keywords (if any)
+      if (allocated(dtbls(t)%kwords)) then
+         print '(a,i0)', '  keywords: ', size(dtbls(t)%kwords)
+         if (size(dtbls(t)%kwords) > 0) then
+            line = '    '
+            do k = 1, size(dtbls(t)%kwords)
+               if (k > 1) line = trim(line)//','
+               line = trim(line)//' '//trim(dtbls(t)%kwords(k)%name)
+            end do
+            print '(a)', trim(line)
+         end if
+      end if
+   end do
+   print *, '--- end dump ---'
+end subroutine debug_decision_tables
 
 end module mod_decision_tables

@@ -116,6 +116,8 @@ Rain           = rain.txt
 Radiation      = rad.txt
 WindSpeed      = wind.txt
 
+DecisionTables = Decision_tables_tentative.txt
+
 # IrrMethFileName: file, located in irrigation folder, in which irrigation methods filenames are stored (default: irrmethods.txt)
 IrrMethFileName = irrmethods.txt
 

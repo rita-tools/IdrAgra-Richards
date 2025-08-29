@@ -2,7 +2,7 @@ module mod_cropcoeff
 use mod_databases, only: crop_properties_database, land_db, crop_db
 use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean, &
                      & pause_and_stop, itoa
-use mod_spacetime, only: date, add_days, get_daylight_hrs, is_leap
+use mod_spacetime, only: date, add_days, get_daylight_hrs_OLD, is_leap
 use mod_weather, only: weather_time_series
 use mod_settings, only: options, params
 implicit none
@@ -158,7 +158,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     Tave = get_moving_mean(Tave, params%cropcoeff_mov_mean)
 
     ! calculate daylength
-    dlh = get_daylight_hrs(DoY, latitude)
+    dlh = get_daylight_hrs_OLD(DoY, latitude)
 
     ! for each crop in cropsequence
     do c=1, size(crop_par)
@@ -528,48 +528,48 @@ function find_harvest_dates(DoY, maxHarvestDate, sowIndex) result(maxHarvestInde
 end function
 
 ! From cropCoeff v4.
-subroutine calculateGDD(t_max, t_min, t_base, t_cutoff,gdd)
-    real(rk), dimension(:), Intent(in) :: t_max, t_min
-    real(rk), intent(in) :: t_base, t_cutoff
-    real(rk), dimension(:), allocatable, Intent(OUT) :: gdd
-    real(rk), dimension(lbound(t_max,dim=1):ubound(t_max,dim=1)) :: t_mean, gdd_low, gdd_up, amp, theta, phi, theta, phi
-    logical, dimension(lbound(t_max,dim=1):ubound(t_max,dim=1)) :: i1, i2, i3, i4, i5
+subroutine calculateGDD(Tmax, Tmin, Tdaybase, Tcutoff,T_GDD)
+    real(rk), dimension(:), Intent(in) :: Tmax, Tmin
+    real(rk), intent(in) :: Tdaybase, Tcutoff
+    real(rk), dimension(:), allocatable, Intent(OUT) :: T_GDD
+    real(rk), dimension(lbound(Tmax,dim=1):ubound(Tmax,dim=1)) :: Tave, T_GDD_low, T_GDD_up, W, theta2, phi3, theta4, phi4
+    logical, dimension(lbound(Tmax,dim=1):ubound(Tmax,dim=1)) :: i1, i2, i3, i4, i5
 
     ! New version: sine wave
-    t_mean = 0.5*(t_max+t_min)
-    gdd_low=0
-    gdd_up = 0
-    amp = 0.5*(t_max - t_min)
-    i1 = (t_min >= t_base).and.(t_max <= t_cutoff)
-    i2 = (t_min < t_base).and.(t_max <= t_cutoff).and.(t_max > t_base)
-    i3 = (t_min >= t_base).and.(t_max > t_cutoff).and.(t_min < t_cutoff)
-    i4 = (t_min < t_base).and.(t_max > t_cutoff)
-    i5 = (t_min >= t_cutoff)
+    Tave = 0.5*(Tmax+Tmin)
+    T_GDD_low=0
+    T_GDD_up = 0
+    W = 0.5*(Tmax - Tmin)
+    i1 = (Tmin >= Tdaybase).and.(Tmax <= Tcutoff)
+    i2 = (Tmin < Tdaybase).and.(Tmax <= Tcutoff).and.(Tmax > Tdaybase)
+    i3 = (Tmin >= Tdaybase).and.(Tmax > Tcutoff).and.(Tmin < Tcutoff)
+    i4 = (Tmin < Tdaybase).and.(Tmax > Tcutoff)
+    i5 = (Tmin >= Tcutoff)
     ! i6: both Tmax and Tmin are < Tcutoff -> no heat units accumulation (matrix already initialized to zero)
 
     where (i1)
-        gdd_low = t_mean - t_base
+        T_GDD_low = Tave - Tdaybase
     end where
     where (i2)
-        theta = asin((t_base - t_mean)/ amp)
-        gdd_low = ((t_mean - t_base)* (pi / 2 - theta) + amp* cos(theta))/ pi
+        theta2 = asin((Tdaybase - Tave)/ W)
+        T_GDD_low = ((Tave - Tdaybase)* (pi / 2 - theta2) + W* cos(theta2))/ pi
     end where
     where(i3)
-        phi = asin((t_cutoff - t_mean) / amp)
-        gdd_low = t_mean - t_base
-        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp* cos(phi))/ pi
+        phi3 = asin((Tcutoff - Tave) / W)
+        T_GDD_low = Tave - Tdaybase
+        T_GDD_up = ((Tave - Tcutoff) * (pi / 2 - phi3) + W* cos(phi3))/ pi
     end where
     where(i4)
-        theta = asin((t_base - t_mean)/ amp)
-        phi = asin((t_cutoff - t_mean)/ amp)
-        gdd_low = ((t_mean - t_base)* (pi / 2 - theta) + amp* cos(theta))/ pi
-        gdd_up = ((t_mean - t_cutoff) * (pi / 2 - phi) + amp* cos(phi))/ pi
+        theta4 = asin((Tdaybase - Tave)/ W)
+        phi4 = asin((Tcutoff - Tave)/ W)
+        T_GDD_low = ((Tave - Tdaybase)* (pi / 2 - theta4) + W* cos(theta4))/ pi
+        T_GDD_up = ((Tave - Tcutoff) * (pi / 2 - phi4) + W* cos(phi4))/ pi
     end where
     where(i5)
-        gdd_low = t_cutoff - t_base
+        T_GDD_low = Tcutoff - Tdaybase
     end where
 
-    gdd = gdd_low - gdd_up
+    T_GDD = T_GDD_low - T_GDD_up
 end subroutine
 
 ! From cropCoeff v4.

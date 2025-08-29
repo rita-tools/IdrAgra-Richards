@@ -4,7 +4,7 @@ use mod_utility, only: rk, ftoa, itoa, no_value, get_os_information, pad2d, paus
                      & open_input_file, split_into_tokens, clean_whitespace
 use mod_cn_table, only: import_cn_table
 use mod_databases, only: import_databases, soil_db
-use mod_cropcoeff, only: crop_time_series, launch_cropcoeff
+use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: options, params, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
@@ -91,11 +91,14 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call calc_et0(cell(:)%latitude, cell(:)%altitude, weather_ts)
     print *, 'Weather time series succesfully imported!'
 
+    ! if needed, corrects the kcb values in the crop database to better reflect local climate
+    ! call correct_kcb_for_climate() ! todo: implement
+
     ! builds crop time series (LAI, kcb...) for each cell
     print *, ''
-    print *, 'Creating crop time series...'
-    call launch_cropcoeff(weather_ts, cell(:)%landuse_id, cell(:)%latitude, crop_ts)
-    print *, 'Crop time series succesfully created (i.e., cropcoeff succesfully run)!'
+    print *, 'Allocating crop time series...'
+    call initialize_crop_ts(crop_ts)
+    print *, 'Crop time series succesfully allocated!'
     crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove afterwards
 
     ! creates the global variable cn_table
@@ -104,6 +107,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! sets starting conditions for each cell
     print *, ''
     print *, 'Setting initial moisture condition...'
+    !call set_initial_crop_status(weather_ts, cell(:)%landuse_id, cell(:)%latitude, crop_ts) !todo
     call set_initial_moisture_condition(soil, cell)
     print *, 'Initial moisture condition succesfully set!'
 

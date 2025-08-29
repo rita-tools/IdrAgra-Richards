@@ -6,7 +6,7 @@ use mod_utility, only: rk, pi, pause_and_stop
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
-        & get_daylight_hrs, parse_date
+        & get_daylight_hrs_OLD, get_daylight_hrs, parse_date
 
 type date
     integer::day
@@ -210,12 +210,23 @@ pure function add_days(dt, n_days) result(new_date)
     call fill_date(new_date) ! updates doy and weekday aswell
 end function add_days
 
-pure function get_daylight_hrs(doy, latitude) result(dhl)
+pure function get_daylight_hrs_OLD(doy, latitude) result(dhl)
     integer, intent(in) :: doy(:)
     real(rk), intent(in) :: latitude
     real(rk) :: phi
     real(rk), allocatable :: delta(:), omega_s(:), dhl(:)
     allocate(dhl(size(doy)))
+
+    phi = pi / 180 * latitude  ! latitude [rad], FAO56: eq. 22 pag 46
+    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39)  ! solar declination, FAO56: eq. 24 pag 46
+    omega_s = acos(-tan(phi) * tan(delta))  ! sunset hour angle [rad], FAO56: eq. 25 pag 46
+    dhl = 24 / pi * omega_s  ! daylight hours,  FAO56: eq. 34 pag 48
+end function get_daylight_hrs_OLD
+
+pure function get_daylight_hrs(doy, latitude) result(dhl)
+    integer, intent(in) :: doy
+    real(rk), intent(in) :: latitude
+    real(rk) :: phi, delta, omega_s, dhl
 
     phi = pi / 180 * latitude  ! latitude [rad], FAO56: eq. 22 pag 46
     delta = 0.409 * sin(2 * pi / 365 * doy - 1.39)  ! solar declination, FAO56: eq. 24 pag 46

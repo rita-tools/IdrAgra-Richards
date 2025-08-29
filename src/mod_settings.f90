@@ -309,6 +309,8 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%init_condition
             case('co2concfile')
                 read(val, *, iostat=ios) pth%co2_conc
+            case('decisiontables')
+                read(val, *, iostat=ios) pth%dtbls
             case default
         end select
     end do

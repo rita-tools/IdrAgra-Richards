@@ -4,11 +4,11 @@ use mod_getcwd, only: get_cwd
 implicit none
 private
 
-public :: VERSION, rk, no_value, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,                &
+public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,    &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
         & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -73,6 +73,20 @@ pure function ftoa(value) result(string)
     write(dummy, '(G10.4)') value
     string = ' ' // trim(adjustl(dummy)) // ' '
 end function ftoa
+
+pure function upper_case(str) result(out)
+    character(len=*), intent(in) :: str
+    character(len=len(str)) :: out
+    integer :: i, ia
+    do i = 1, len(str)
+        ia = iachar(str(i:i))
+        if (ia >= iachar('a') .and. ia <= iachar('z')) then
+            out(i:i) = achar(ia - 32)
+        else
+            out(i:i) = str(i:i)
+        end if
+    end do
+end function upper_case
 
 pure function lower_case_scalar(str) result(out)
     character(len=*), intent(in) :: str
@@ -311,31 +325,30 @@ pure function replace_str(str, find_text, repl_text) result(out_str)
     out_str = trim(temp_str)
 end function replace_str
 
-pure function remove_rep_char(word, rep_char) result(cleaned_string)
-    ! Removes consecutive repeated rep_char from word
-    character(len=*), intent(in) :: word
-    character(len=1), intent(in) :: rep_char
-    character(len=len(word))     :: cleaned_string
-    integer :: i, new_len
-    character(len=1) :: prev_char
+pure function remove_rep_char(word, rep_char) result(out)
+  character(len=*), intent(in) :: word
+  character(len=1), intent(in) :: rep_char
+  character(len=:), allocatable :: out
+  character(len=len(word)) :: buf
+  integer :: i, j, n
+  character(len=1) :: prev
 
-    new_len = 0
-    prev_char = ''  ! Initialize to empty
+  buf  = ''
+  prev = char(0)
+  j = 0
+  n = len_trim(word)
 
-    do i = 1, len_trim(word)
-        if (.not. (word(i:i) == rep_char .and. prev_char == rep_char)) then
-            new_len = new_len + 1
-            cleaned_string(new_len:new_len) = word(i:i)
-        end if
-        prev_char = word(i:i)
-    end do
+  do i = 1, n
+     if (.not.(word(i:i) == rep_char .and. prev == rep_char)) then
+        j = j + 1
+        buf(j:j) = word(i:i)
+     end if
+     prev = word(i:i)
+  end do
 
-    if (new_len > 0) then
-        cleaned_string = cleaned_string(1:new_len)
-    else
-        cleaned_string = ''
-    end if
-end function remove_rep_char
+  allocate(character(len=j) :: out)
+  if (j > 0) out = buf(:j)
+end function
 
 pure function mean(a) result (r)
     real(rk), intent(in) :: a(:)
@@ -344,26 +357,31 @@ pure function mean(a) result (r)
     r = sum(a)/(max(1,size(a)))
 end function mean
 
-! From cropCoeff_v4, here used in database
 subroutine split_string(in_string, separator, first_part, second_part)
-    implicit none
-    character(len=*), intent(in) :: in_string
-    character(Len=*), intent(in) :: separator
-    character(len=*), intent(out):: first_part, second_part
-    character(len=1000) :: string
-    integer :: i, l
+  implicit none
+  character(len=*), intent(in)  :: in_string, separator
+  character(len=*), intent(out) :: first_part, second_part
+  character(len=:), allocatable :: s, sep
+  integer :: p, l
 
-    string = TRIM(in_string)
-    i = scan(string, separator)  ! find the first equal symbol
-    l = len(separator)
-    if (i>0) then ! split row
-        first_part = string(1:i-1) 
-        second_part = string(i+l:) 
-    else ! it could be a table row
-        first_part = string 
-        second_part = ''
-    end if
-END SUBROUTINE split_string
+  s   = trim(in_string)
+  sep = trim(separator)
+  l   = len(sep)
+
+  if (l == 0) then
+    print *, 'Warning - split_string did not receive a separator. String will be assigned to first_part.'
+     first_part = s; second_part = ''; return
+  end if
+
+  p = index(s, sep)
+  if (p > 0) then
+     first_part  = trim(adjustl(s(:p-1)))
+     second_part = trim(adjustl(s(p+l:)))
+  else
+     first_part = s
+     second_part = ''
+  end if
+end subroutine
 
 ! Splits a space-separated line into individual tokens
 subroutine split_into_tokens(line, tokens, nfields)
@@ -440,15 +458,15 @@ subroutine assign_value_bool(token, destination)
     logical, intent(out) :: destination
     integer :: ios
 
-    if (trim(token) == '*') then
+    if (token(1:1) == '*') then
         destination = .false.
     else
         read(token, *, iostat=ios) destination
         if (ios /= 0) then
-            if (trim(token) == '0' .or. token(1:1) == 'F') then
+            if (token(1:1) == '0' .and. token(2:2) == ' ' .or. token(1:1) == 'F') then
                 destination = .false.
                 return
-            else if (trim(token) == '1' .or. token(1:1) == 'T') then
+            else if (token(1:1) == '1' .and. token(2:2) == ' ' .or. token(1:1) == 'T') then
                 destination = .true.
                 return
             end if
@@ -504,15 +522,28 @@ end subroutine parse_input_line
 
 pure subroutine clean_whitespace(string)
     character(len=*), intent(inout) :: string
+    integer :: i, c
 
     ! Replaces all tabs and non-breaking spaces with normal spaces
-    call replace_char(string, char(9),   ' ')
-    call replace_char(string, char(160), ' ')
-    call replace_char(string, char(194), ' ')
+!    call replace_char(string, char(9),   ' ')
+!    call replace_char(string, char(160), ' ')
+!    call replace_char(string, char(194), ' ')
+
+    ! Carriage return and new line characters
+!    call replace_char(string, char(13), ' ')
+!    call replace_char(string, char(10), ' ')
+
+    ! More extreme version: remove all non-printable ascii characters: <32 and >126
+    do i = 1, len(string)
+        c = iachar(string(i:i))
+        if (c < 32 .or. c > 126) string(i:i) = ' '
+    end do
+
+    ! Now removes extra spaces
     string = remove_rep_char(string, ' ')
 
     ! Removes leading and trailing normal spaces
-    string = trim(adjustl(string))
+    string = adjustl(string)
 
 end subroutine clean_whitespace
 
@@ -872,57 +903,90 @@ function solve_simple_math(a, op, b) result(res)
     end select
 end function solve_simple_math
 
+subroutine append_int(a, x)
+    integer, allocatable, intent(inout) :: a(:)
+    integer,              intent(in)    :: x
+    integer, allocatable :: t(:)
+    allocate(t(size(a)+1))
+    if (size(a) > 0) t(1:size(a)) = a
+    t(size(a)+1) = x
+    call move_alloc(t, a)
+end subroutine append_int
+
 ! Useful when reading a table from a text file, where columns can be separated by spaces or tabs.
-! Note: thi
 subroutine split_txt_columns(line, columns)
-    character(len=*), intent(in) :: line
+    implicit none
+    character(len=*), intent(in)                 :: line
     character(len=128), allocatable, intent(out) :: columns(:)
-    character(len=:), allocatable :: temp
-    integer :: i, n, start, len_line
 
-    temp = trim(line)
-    len_line = len_trim(temp)
+    character(len=:), allocatable :: s
+    integer :: L, i, j, k, n
+
+    s = line
+    call normalize_for_split(s)      ! keep TABs; map CR/LF & weird bytes to space
+    L = len_trim(s)
+    allocate(columns(0))
     n = 0
-    start = 1
-
-    ! Count columns
     i = 1
-    do while (i <= len_line)
-        ! Find start of next column
-        do while (i <= len_line .and. (temp(i:i) == ' ' .or. temp(i:i) == char(9)))
-            i = i + 1
-        end do
-        if (i > len_line) exit
-        start = i
-        ! Find end of column
-        do while (i <= len_line .and. temp(i:i) /= char(9) .and. .not. (temp(i:i) == ' ' .and. i < len_line .and. temp(i+1:i+1) == ' '))
-            i = i + 1
-        end do
-        n = n + 1
-        i = i + 1
-    end do
 
-    allocate(columns(n))
-    ! Extract columns
-    i = 1
-    n = 0
-    do while (i <= len_line)
-        ! Skip delimiters
-        do while (i <= len_line .and. (temp(i:i) == ' ' .or. temp(i:i) == char(9)))
-            i = i + 1
+    do while (i <= L)
+        ! Skip delimiters at the front: any TABs, or runs of >=2 spaces
+        if (s(i:i) == char(9)) then
+            do while (i <= L .and. s(i:i) == char(9)); i = i + 1; end do
+            cycle
+        else if (s(i:i) == ' ') then
+            j = i
+            do while (j <= L .and. s(j:j) == ' '); j = j + 1; end do
+            if (j - i >= 2) then
+                i = j
+                cycle
+            end if
+            ! single space is not a delimiter → falls through to token parsing
+        end if
+
+        ! Start of token at i
+        j = i
+        do
+            if (j > L) exit
+            if (s(j:j) == char(9)) exit                ! TAB ends token
+            if (s(j:j) == ' ') then
+                k = j
+                do while (k <= L .and. s(k:k) == ' '); k = k + 1; end do
+                if (k - j >= 2) exit                    ! 2+ spaces end token
+                j = k                                   ! single space belongs to token
+                cycle
+            end if
+            j = j + 1
         end do
-        if (i > len_line) exit
-        start = i
-        ! Find end of column
-        do while (i <= len_line .and. temp(i:i) /= char(9) .and. .not. (temp(i:i) == ' ' .and. i < len_line .and. temp(i+1:i+1) == ' '))
-            i = i + 1
-        end do
-        n = n + 1
-        columns(n) = adjustl(temp(start:i-1))
-        call clean_whitespace(columns(n)) ! Clean up each column entry
-        i = i + 1
+
+        call append_token(columns, s(i:merge(j-1, i, j>i)))  ! safe even if j==i
+        i = j
     end do
 end subroutine split_txt_columns
+
+pure subroutine normalize_for_split(str)
+    character(len=*), intent(inout) :: str
+    integer :: p, c
+    do p = 1, len(str)
+        c = iachar(str(p:p))
+        ! keep TAB (9); map CR/LF and other control/non-ASCII to space
+        if (c==10 .or. c==13 .or. c<32 .or. c==127 .or. c>126) then
+        if (c /= 9) str(p:p) = ' '
+        end if
+    end do
+end subroutine normalize_for_split
+
+subroutine append_token(arr, token)
+    character(len=128), allocatable, intent(inout) :: arr(:)
+    character(len=*),              intent(in)      :: token
+    character(len=128), allocatable :: tmp(:)
+    integer :: m
+    m = size(arr)
+    allocate(tmp(m+1))
+    if (m > 0) tmp(1:m) = arr
+    call move_alloc(tmp, arr)
+    arr(m+1) = adjustl(token)  ! pads/truncates to len=128
+end subroutine append_token
 
 subroutine move_back_one_line(unit)
     integer, intent(in) :: unit
@@ -983,5 +1047,24 @@ subroutine parse_sign_and_value(string, sign, val)
     sign = '='
     val = str
 end subroutine parse_sign_and_value
+
+function trim_array(array) result(trimmed_array)
+    character(len=*), intent(in) :: array(:)
+    character(len=len(array(1))), allocatable :: trimmed_array(:)
+    integer :: i, count
+
+    count = 0
+    do i = 1, size(array)
+        if (trim(array(i)) /= '') count = count + 1
+    end do
+    allocate(character(len=len(array(1))) :: trimmed_array(count))
+    count = 0
+    do i = 1, size(array)
+        if (trim(array(i)) /= '') then
+            count = count + 1
+            trimmed_array(count) = trim(array(i))
+        end if
+    end do
+end function trim_array
 
 end module mod_utility

@@ -1,0 +1,74 @@
+TableName = sow		# if soil is bare and at least one set of conditions is fulfilled, sow a new crop.
+Decision		DOY						h_pond		h_lyr1		h_forecast
+yes			>= SowDateMin AND <= SowDateMin + SowDelayMax	<= 0		<= h_fc1	-
+yes			>= SowDateMin AND <= SowDateMin + SowDelayMax	<= 0		<= h_sat1	> 10
+yes			= SowDateMin + SowDelayMax      		-		-		-
+
+
+TableName = harvest	# if a crop is growing and at least one set of conditions is fulfilled, harvest it.
+Decision		DOY		GDD		h_pond	h_lyr1	h_forecast
+yes			= HarvDateMax	-		-	-	-
+yes			< HarvDateMax	= GddMaturity	<= 0	<= h_fc	-
+
+
+TableName = irrigate
+Decision	Amount	sim_mode	h_soil		DOY			DOY
+yes		fc	2		<= trigger	<= irrigation_end	>= irrigation_start
+yes		fixed	4		-		-			-
+yes		50	-		-		-			-
+
+################################################################# <-- end of file
+Comments below
+#################################################################
+
+EXAMPLE TABLE
+
+TableName = action
+Decision	(Amount)	Arg1		Arg2		Arg3		Arg4		Arg...		ArgX		# Argument order is hard-coded for each table
+yes/no		(xx.xx)		=kword1		>0 & <=kword2	-		<=7 AND >kword1			conditionX	# kwords are interpreted at runtime
+
+Anything in a cell that isn't a sign or a number is recognized as a keyword.
+Whenever a decision table is consulted, it looks up the current values of each keyword it contains.
+Consult the manual for a list of recognized keywords. (todo)
+
+Note that column names are NOT keywords - they are hardcoded. 
+[big limit of this approach, but keeps code reasonably short] 
+
+
+FORMAT NOTES
+
+To separate between columns, use a tab or at least two consecutive spaces.
+Within the same column, don't put tabs or consecutive spaces. (e.g. "<= 15 AND 	 =/0" will break the table)
+Columns don't have to be perfectly aligned.
+
+Max line length: 				512 characters
+Max cell length: 				128 characters
+Max number of conditions in cell:      		5	(separated by "AND" or "&")
+Max number of math operations in condition: 	1	(+,-,*,/,^)
+
+Acceptable signs (same line --> synonyms):
+=, == (default; can be omitted)
+/=, !=
+<, <<
+>, >>
+<=
+>=
+
+
+WITHIN THE CODE
+
+example call: "call consult_decision_table(TableName, argument_list(:), out_decision)" [+ optional input arguments: variables needed to fetch keyword values]
+Where "argument_list" is the runtime value of this table's columns, for example:
+
+    if (is_growing) then
+        ! Crop is present --> decides whether to harvest the crop or not
+        dtbl_arguments = [real(doy, kind=rk), &       ! since argument_list(:) is a REAL array, integers and booleans are converted to rk
+                         & h_pond,            &
+                         & h_lyr(1)           &
+                         & h_forecast,        ]
+        call consult_decision_table('harvest', dtbl_arguments, harvesting, c_id=c_id, s_id=s_id)   ! crop and soil ids are optional (used to lookup global parameters --> keyword values)
+        if (harvesting) then
+            call calculate_yield(...)
+	    ...
+
+Similarly to the rest of the code, the .txt is read only once during initialization, and tables are imported for later use.
