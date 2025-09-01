@@ -6,9 +6,9 @@ yes			= SowDateMin + SowDelayMax      		-		-		-
 
 
 TableName = harvest	# if a crop is growing and at least one set of conditions is fulfilled, harvest it.
-Decision		DOY		GDD		h_pond	h_lyr1	h_forecast
-yes			= HarvDateMax	-		-	-	-
-yes			< HarvDateMax	= GddMaturity	<= 0	<= h_fc	-
+Decision		DOY		GDD		h_pond	h_lyr1		h_forecast
+yes			= HarvDateMax	-		-	-		-
+yes			< HarvDateMax	= GddMaturity	<= 0	<= h_fc1	-
 
 
 TableName = irrigate

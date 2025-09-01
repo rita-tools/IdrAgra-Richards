@@ -279,9 +279,11 @@ subroutine import_decision_tables(filename)
     end do
 end subroutine import_decision_tables
 
-subroutine consult_decision_table(name, arguments, decision_bool, decision_amount, c_id, s_id)
+subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, decision_amount, c_id, s_id)
     character(len=*), intent(in) :: name
     real(rk), intent(in) :: arguments(:)
+    integer, intent(in) :: cell_n
+    character(len=10), intent(in) :: date
     integer, optional, intent(in) :: s_id              ! Soil id (might be needed for some decisions, e.g. looking up the vol. water content at field capacity)
     integer, optional, intent(in) :: c_id              ! Crop id (might be needed for some decisions, e.g. looking up crop parameters))
     logical, intent(out) :: decision_bool              ! yes/no decision - always returned
@@ -323,7 +325,7 @@ subroutine consult_decision_table(name, arguments, decision_bool, decision_amoun
 
         if (all(table%cond(r,:)%is_satisfied)) then
             table%out%perform_action = .true.
-            print *, "Decided to perform action ", name
+            print *, date, ' - Decided to perform action "', trim(name), '" in cell', itoa(cell_n)
             if (present(decision_amount)) then
                 ! If the decision table has an "amount" column, assign the value to decision_amount
                 ! table%out%amount = ...
@@ -480,7 +482,7 @@ subroutine debug_decision_tables(max_rows_to_show)
    !
    integer, intent(in), optional    :: max_rows_to_show
 
-   integer :: t, r, c, k, nr, nc, nk, rmax
+   integer :: t, r, c, i, nr, nc, ni, rmax
    character(len=128) :: sgn, valstr
    character(len=256) :: amt
    character(len=2048) :: line, piece
@@ -503,10 +505,9 @@ subroutine debug_decision_tables(max_rows_to_show)
       if (allocated(dtbls(t)%cond)) then
          nr = size(dtbls(t)%cond, 1)
          nc = size(dtbls(t)%cond, 2)
-         nk = size(dtbls(t)%cond, 3)
-         print '(a,3(i0,a))', '  cond shape: ', nr, ' x ', nc, ' x ', nk
+         print '(a,3(i0,a))', '  cond shape: ', nr, ' x ', nc
       else
-         nr = 0; nc = 0; nk = 0
+         nr = 0; nc = 0; ni = 0
          print *, '  cond: <unallocated>'
       end if
 
@@ -538,10 +539,13 @@ subroutine debug_decision_tables(max_rows_to_show)
 
          do c = 1, nc
             piece = ''
-            do k = 1, nk
-               valstr = trim(dtbls(t)%cond(r, c, k)%value)
+
+            ni = size(dtbls(t)%cond(r,c)%items(:))
+            do i = 1, ni
+
+               valstr = trim(dtbls(t)%cond(r, c)%items(i)%value)
                if (valstr == '' .or. valstr == '-') cycle
-               sgn = trim(dtbls(t)%cond(r, c, k)%sign)
+               sgn = trim(dtbls(t)%cond(r, c)%items(i)%sign)
                if (len_trim(piece) > 0) piece = trim(piece)//' & '
                if (sgn /= '') then
                   piece = trim(piece)//' '//trim(sgn)//' '//trim(valstr)
@@ -562,9 +566,9 @@ subroutine debug_decision_tables(max_rows_to_show)
          print '(a,i0)', '  keywords: ', size(dtbls(t)%kwords)
          if (size(dtbls(t)%kwords) > 0) then
             line = '    '
-            do k = 1, size(dtbls(t)%kwords)
-               if (k > 1) line = trim(line)//','
-               line = trim(line)//' '//trim(dtbls(t)%kwords(k)%name)
+            do i = 1, size(dtbls(t)%kwords)
+               if (i > 1) line = trim(line)//','
+               line = trim(line)//' '//trim(dtbls(t)%kwords(i)%name)
             end do
             print '(a)', trim(line)
          end if

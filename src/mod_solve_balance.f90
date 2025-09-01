@@ -140,7 +140,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     ! Compute processes that depend on soil moisture
 
     h_old = lyr%h_  ! h_ obtained two iterations ago
-    h_new = lyr%h_  ! h_ obtained after last iteration
+    h_new = lyr%h_  ! h_ obtained after last iteration ! todo: to make things clearer, store moisture after (or before) each iteration in an array, and refer to h_lyr(i-1)
     h_    = lyr%h_  ! calculated after each iteration as ((h_new + h_old) / 2._rk+ h_og) / 2.0
                     ! Balance components (e, t, perc, inf_pond) are calculated using this value,
                     ! , which represents the average moisture throughout the hour.
@@ -180,7 +180,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
 
             if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
-            if (i == params%n_iterations) then
+            if (i == params%n_iterations .and. arg%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
                 print *, date, ", hour", itoa(hr), "- Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
                 print *, "                     did not reach stable state after", itoa(i), "iterations."
                 print *, "                     Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
@@ -206,6 +206,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", ftoa(h_new - h_sat), "mm."
             print *, "This is NOT intended behaviour, since water flowing into deep layers should be limited by saturation. &
                     & Please investigate the problem within the code."
+                    ! e.g. once the problem was having kcb at -9999 resulting in negative transpiration --> water added to layer
             call pause_and_stop
         end if
     end if
