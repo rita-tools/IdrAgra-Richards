@@ -8,7 +8,8 @@ public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
         & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,         &
+        & parse_by_quotes
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -383,10 +384,10 @@ subroutine split_string(in_string, separator, first_part, second_part)
   end if
 end subroutine
 
-! Splits a space-separated line into individual tokens
+! Splits a whitespace-separated line into individual tokens
 subroutine split_into_tokens(line, tokens, nfields)
     character(len=*), intent(in) :: line
-    character(len=*), intent(out) :: tokens(:)
+    character(len=*), intent(out) :: tokens(:) ! not allocatable: requires the calling subroutine to have allocated the actual array beforehand
     integer, intent(out) :: nfields
 
     character(len=len(line)) :: temp_line
@@ -1066,5 +1067,146 @@ function trim_array(array) result(trimmed_array)
         end if
     end do
 end function trim_array
+
+subroutine append_str(arr, s)
+    character(len=*), allocatable, intent(inout) :: arr(:)
+    character(len=*), intent(in) :: s
+    character(len=64), allocatable :: tmp(:)
+    integer :: n
+    n = size(arr)
+    allocate(tmp(n+1))
+    if (n > 0) tmp(1:n) = arr
+    tmp(n+1) = s
+    call move_alloc(tmp, arr)
+end subroutine append_str
+
+subroutine parse_by_quotes(line, fields, any_trunc_tok, any_trunc_field)
+    ! Fixed-length implementation (no deferred-length chars).
+    ! - Doubled quotes inside quotes are treated as literal quotes.
+    ! - Unquoted chunks split on space/tab.
+    ! - fields(:) has fixed element length; long tokens get truncated (flagged).
+
+    implicit none
+    character(len=*), intent(in)                  :: line
+    ! Adjust these two lengths for your codebase:
+    integer, parameter                            :: TOK_LEN   = 512   ! internal scratch buffer
+    integer, parameter                            :: FIELD_LEN = 128   ! length of each output field
+
+    character(len=FIELD_LEN), allocatable, intent(out) :: fields(:)
+    logical,                 intent(out), optional     :: any_trunc_tok     ! token exceeded TOK_LEN
+    logical,                 intent(out), optional     :: any_trunc_field   ! token exceeded FIELD_LEN
+
+    character(len=len(line)) :: clean_line
+    integer :: i, L, start
+    character(len=1) :: q
+    character(len=TOK_LEN) :: tok
+    integer :: n_tok
+    logical :: trunc_tok, trunc_field
+
+    clean_line = line
+    call clean_whitespace(clean_line)   ! assuming you already have this
+    L = len_trim(clean_line)
+
+    allocate(fields(0))
+    i = 1
+    trunc_tok   = .false.
+    trunc_field = .false.
+
+    do while (i <= L)
+
+        ! skip inter-field spaces/tabs
+        do while (i <= L .and. (clean_line(i:i) == ' ' .or. clean_line(i:i) == char(9)))
+            i = i + 1
+        end do
+        if (i > L) exit
+
+        if (clean_line(i:i) == "'" .or. clean_line(i:i) == '"') then
+            ! -------- quoted token ----------
+            q = clean_line(i:i); i = i + 1
+            tok  = ''          ! clear scratch
+            n_tok = 0
+            do while (i <= L)
+                if (clean_line(i:i) == q) then
+                    if (i+1 <= L .and. clean_line(i+1:i+1) == q) then
+                        call push_char(tok, n_tok, q, trunc_tok)   ! doubled quote -> literal
+                        i = i + 2
+                    else
+                        i = i + 1
+                        exit
+                    end if
+                else
+                    call push_char(tok, n_tok, clean_line(i:i), trunc_tok)
+                    i = i + 1
+                end if
+            end do
+
+            call append_str_fixed(fields, tok(1:max(0,n_tok)), trunc_field, FIELD_LEN)
+
+        else
+            ! -------- unquoted token (up to whitespace) ----------
+            start = i
+            do while (i <= L .and. clean_line(i:i) /= ' ' .and. clean_line(i:i) /= char(9))
+                i = i + 1
+            end do
+
+            tok  = ''
+            n_tok = 0
+            if (i-1 >= start) then
+                call push_span(tok, n_tok, clean_line(start:i-1), trunc_tok)
+            end if
+
+            call append_str_fixed(fields, tok(1:max(0,n_tok)), trunc_field, FIELD_LEN)
+        end if
+    end do
+
+    if (present(any_trunc_tok))   any_trunc_tok   = trunc_tok
+    if (present(any_trunc_field)) any_trunc_field = trunc_field
+end subroutine parse_by_quotes
+
+subroutine push_char(buf, n, ch, truncated)
+    character(len=*), intent(inout) :: buf
+    integer,          intent(inout) :: n
+    character(len=1), intent(in)    :: ch
+    logical,          intent(inout) :: truncated
+    if (n < len(buf)) then
+        n = n + 1
+        buf(n:n) = ch
+    else
+        truncated = .true.   ! ran out of TOK_LEN
+    end if
+end subroutine push_char
+
+subroutine push_span(buf, n, span, truncated)
+    character(len=*), intent(inout) :: buf
+    integer,          intent(inout) :: n
+    character(len=*), intent(in)    :: span
+    logical,          intent(inout) :: truncated
+    integer :: need, room, take
+    need = len(span)
+    room = len(buf) - n
+    take = min(need, room)
+    if (take > 0) then
+        buf(n+1:n+take) = span(1:take)
+        n = n + take
+    end if
+    if (take < need) truncated = .true.   ! overflow TOK_LEN
+end subroutine push_span
+
+subroutine append_str_fixed(arr, s, trunc_field, FLEN)
+    character(len=*), allocatable, intent(inout) :: arr(:)
+    character(len=*),              intent(in)    :: s
+    logical,                       intent(inout) :: trunc_field
+    integer,                       intent(in)    :: FLEN
+    character(len=FLEN), allocatable :: tmp(:)
+    integer :: n, take
+    n = size(arr)
+    allocate(tmp(n+1))
+    if (n > 0) tmp(1:n) = arr
+    take = min(len_trim(s), FLEN)
+    tmp(n+1) = ' '
+    if (take > 0) tmp(n+1)(1:take) = s(1:take)
+    if (len_trim(s) > FLEN) trunc_field = .true.
+    call move_alloc(tmp, arr)
+end subroutine append_str_fixed
 
 end module mod_utility

@@ -55,7 +55,7 @@ implicit none
     if (options%needs_warmup) call pad_data_for_warmup(weather_ts, crop_ts)
 
     if (arg%preview) call print_parameters()        ! prints most parameters on screen
-    call debug_decision_tables()
+    !call debug_decision_tables()
     if (arg%verbose) call print_initial_condition() ! prints starting condition for control cells on screen
 
     print *, ''
@@ -83,8 +83,8 @@ implicit none
     ! Calculates and prints execution time
     call get_execution_time(clock_start, exec_time)
     print *, ''
-    print *, "Program execution complete!"
-    print *, "It took ", exec_time, " (hh:mm:ss format; includes pauses)."
+    print *, "Simulation complete!"
+    print *, "It took ", exec_time, " (hh:mm:ss; includes pauses)."
 
     ! Waits for user input before closing
     call pause_and_stop()

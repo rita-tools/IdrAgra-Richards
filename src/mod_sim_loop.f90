@@ -8,6 +8,7 @@ use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itoa, pause_and_stop
 use mod_output, only: write_outputs, write_control_cell_balance
 use mod_databases, only: land_db
+use mod_decision_tables, only: fetch_dtbls_arguments
 implicit none
 private
 public :: execute_sim_loop
@@ -21,7 +22,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 
     integer :: d, c, doy, year, days_left, forecast
     real(rk) :: h_forecast
-    real(rk), allocatable :: h_irr_day(:)
+    real(rk), allocatable :: h_irr_day(:), dtbls_args(:)
     character(len=10) :: date
     logical, save :: warming_up
 
@@ -66,12 +67,15 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             forecast = min(params%fc_days, days_left) ! avoids unexpected behaviour in final days of simulation
             h_forecast = sum(w_ts%h_rain(d:d+forecast, c))
 
+            call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, options%sim_mode, &!<-- input
+                                      & dtbls_args                                                                            )!<-- output
+
             ! Updates crop phenology and variables for the current cell (c) on the current day (d) [only if the landuse allows crop growth]
             call update_daily_pheno(                                                                            &
-            &    w_ts%temp_max(d,c), w_ts%temp_min(d,c), h_forecast,                                            &!<-- weather
-            &    c_ts,                                                                                          &
-            &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%lyr(:)%h_,                                            &!<-- soil
-            &    cell(c)%landuse_id, doy, cell(c)%latitude, date, c, d                                          )!<-- other
+            &    w_ts%temp_max(d,c), w_ts%temp_min(d,c),                                            &!<-- weather
+            &    c_ts,                                                                                          &!<-- crop
+            &    cell(c)%soil_id,                                            &!<-- soil
+            &    cell(c)%landuse_id, doy, cell(c)%latitude, date, c, d, dtbls_args                                          )!<-- other
 
             ! Solves the balance for the current cell (c) on the current day (d)
             call solve_cell_balance(                                                                                 &

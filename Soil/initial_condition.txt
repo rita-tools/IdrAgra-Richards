@@ -1,4 +1,4 @@
-Questo è un commento!! 23109 231 2 prova
+Queste condizioni iniziali vengono utilizzate solamente se in idragra_parameters.txt si sceglie di non effettuare warmup.
 cell_id theta1 	theta2 	theta3 	theta4 	theta5 	theta6 	theta7 	theta8 	theta9
 1	0.1	0.1	0.2	0.2
 2	0.1	0.1	0.2	0.2

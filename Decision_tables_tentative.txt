@@ -9,11 +9,12 @@ TableName = harvest	# if a crop is growing and at least one set of conditions is
 Decision		DOY		GDD		h_pond	h_lyr1		h_forecast
 yes			= HarvDateMax	-		-	-		-
 yes			< HarvDateMax	= GddMaturity	<= 0	<= h_fc1	-
+yes			< HarvDateMax   GddMaturity	<= 0	<= h_sat1	> 10
 
 
 TableName = irrigate
 Decision	Amount	sim_mode	h_soil		DOY			DOY
-yes		fc	2		<= trigger	<= irrigation_end	>= irrigation_start
+yes		to_fc	2		<= trigger	<= irrigation_end	>= irrigation_start
 yes		fixed	4		-		-			-
 yes		50	-		-		-			-
 
@@ -27,7 +28,7 @@ TableName = action
 Decision	(Amount)	Arg1		Arg2		Arg3		Arg4		Arg...		ArgX		# Argument order is hard-coded for each table
 yes/no		(xx.xx)		=kword1		>0 & <=kword2	-		<=7 AND >kword1			conditionX	# kwords are interpreted at runtime
 
-Anything in a cell that isn't a sign or a number is recognized as a keyword.
+Anything in a cell that isn't a sign, a number or a "don't care" symbol (-) is recognized as a keyword.
 Whenever a decision table is consulted, it looks up the current values of each keyword it contains.
 Consult the manual for a list of recognized keywords. (todo)
 
@@ -54,6 +55,7 @@ Acceptable signs (same line --> synonyms):
 <=
 >=
 
+Note that comments are not (yet) allowed outside of the "TableName" lines.
 
 WITHIN THE CODE
 

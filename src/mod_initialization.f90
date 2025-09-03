@@ -274,7 +274,6 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad2d(crop_ts%kcb, pad)
     call pad2d(crop_ts%height, pad)
     call pad2d(crop_ts%cn_pheno, pad)
-    ! Add more as needed
 
     print *, 'Padding complete!'
 end subroutine pad_data_for_warmup

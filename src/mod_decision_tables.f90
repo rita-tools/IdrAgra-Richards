@@ -1,11 +1,12 @@
 module mod_decision_tables
 use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns, &
                      & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,      &
-                     & trim_array, append_int, upper_case
+                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes
 use mod_databases, only: soil_db, crop_db
+use mod_settings, only: paths
 implicit none
 private
-public :: import_decision_tables, consult_decision_table, debug_decision_tables
+public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments
 
 type keyword
     character(len=32) :: name = ""
@@ -15,7 +16,7 @@ end type keyword
 
 type :: condition
     character(len=2)  :: sign = ''        ! e.g. '>=', '<=', '==', etc.
-    character(len=:), allocatable :: value ! deferred-length; allocate on assign
+    character(len=64) :: value
     logical :: is_satisfied = .false.
 end type
 
@@ -46,238 +47,313 @@ type(decision_table), allocatable :: dtbls(:) ! accessible at the module level
 contains
 
 subroutine import_decision_tables(filename)
+    use, intrinsic :: iso_fortran_env, only: int32
+    implicit none
     character(len=*), intent(in) :: filename
 
-    integer :: unit, ios, n_tables, tab_idx, row_idx, col_idx, n_cols, i, n_kwords, split, j, nparts
-    integer :: icol_dec, icol_amt, ncond, jmap
-    integer, allocatable :: icol_cond(:)
-    real(rk) :: real_value
-    integer, allocatable :: n_entries(:)
-    character(len=512) :: line, comment, clean_line
-    character(len=128) :: val
-    character(len=128), allocatable :: col_names(:), cond_strings(:), same_arg_conditions(:), part(:)
-    character(len=32) :: lab
-    character(len=32), allocatable :: temp_keywords(:)
+    integer :: unit, ios, i,n_cols
+    integer :: t, n_tables
+    character(len=2048) :: line
+    character(len=128), allocatable :: tok(:)
+    logical :: header_seen
+
+    ! Per-action bookkeeping (first pass)
+    character(len=32), allocatable :: actions(:)
+    integer,            allocatable :: count_rows(:)
+    logical,            allocatable :: uses_amount(:)
+
+    ! Per-action while filling (second pass)
+    integer,            allocatable :: next_row(:)
+
+    ! Column indices (fixed header)
+    integer :: icol_action, icol_out1, icol_out2, icol_out3
+    integer :: icol_first_cond, ncond_cols, c, r, idx
+
+    ! For splitting cells into same-arg conditions
+    character(len=64), allocatable :: parts(:)
+    character(len=128), allocatable :: cell
     character(len=2) :: sign
-    character(len=1) :: operator
-    character(len=:), allocatable :: cell_text
-    type(decision_table) :: tab
-    logical :: did_split
-    integer :: pos_and, pos_amp, piece
-    character(len=:), allocatable :: s
+    character(len=128) :: val
 
-    n_tables = 0
-    allocate(n_entries(0))
+    ! ---------- First pass: read header, collect unique Actions and row counts ----------
+    header_seen = .false.
+    allocate(actions(0), count_rows(0), uses_amount(0))
 
-    ! ---------- First pass: count tables & rows ----------
-    open(newunit=unit, file=filename, status='old', action='read')
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0 .or. index(line, '#######') > 0) exit
-
-        call clean_whitespace(line)
-        if (trim(line) == '') cycle
-
-        if (index(adjustl(line), 'TableName =') == 1) then
-            n_tables = n_tables + 1
-            call resize_1d_array(n_entries, n_tables)
-            n_entries(n_tables) = -1     ! header will bring it to 0
-        else
-            n_entries(n_tables) = n_entries(n_tables) + 1
-        end if
-    end do
-
-    if (n_tables == 0) then
-        print *, "Warning - no decision tables found in file", trim(filename)
-        close(unit)
+    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, 'Error opening ', trim(filename)
         return
     end if
 
-    print *, "Found ", n_tables, "decision tables in file", trim(filename)
-    allocate(dtbls(n_tables))
-
-    ! ---------- Second pass: parse tables ----------
-    rewind(unit)
-    tab_idx = 0
+    icol_action = -1
     do
         read(unit, '(A)', iostat=ios) line
-        if (ios /= 0 .or. index(line, '#######') > 0) exit
+        if (ios /= 0) exit
+        if (is_comment_or_blank(line)) cycle
 
-        clean_line = line
-        call clean_whitespace(clean_line)
-        if (trim(clean_line) == '') cycle
-
-        ! New table
-        if (index(line, 'TableName') > 0) then
-            tab_idx = tab_idx + 1
-            call parse_input_line(line, lab, val, comment)
-            dtbls(tab_idx)%name = trim(val)
-
-            ! Header
-            read(unit, '(A)', iostat=ios) line
-            call split_txt_columns(line, col_names)
-            n_cols = size(col_names)
-
-            icol_dec = 0; icol_amt = 0
-            do i = 1, n_cols
-                select case (lower_case(col_names(i)))
-                case ('decision'); icol_dec = i
-                case ('amount');   icol_amt = i
-                end select
-            end do
-            if (icol_dec == 0) then
-                print *, 'Error: header must contain "Decision".'
-                call pause_and_stop()
+        
+        if (.not. header_seen) then
+            ! Expect the standard header: Action Out1 Out2 Out3 DOY GDD h_pond h_lyr1 h_forecast sim_mode
+            allocate(tok(99)) ! Arbitrary size todo: make dynamic
+            call split_into_tokens(line, tok, n_cols)
+            icol_action = find_col(tok, 'action')
+            icol_out1   = find_col(tok, 'out1')
+            icol_out2   = find_col(tok, 'out2')
+            icol_out3   = find_col(tok, 'out3')
+            icol_first_cond = find_col(tok, 'doy')
+            if (icol_action /= 1 .or. icol_out1 /= 2 .or. icol_out2 /= 3 .or. icol_out3 /= 4 .or. icol_first_cond /= 5) then
+                print *, 'Error: unexpected header order in decision tables.'
+                print *, '       Saw:', ( ' '//trim(tok(i)), i=1,size(tok) )
+                close(unit); call pause_and_stop()
             end if
-
-            if (allocated(icol_cond)) deallocate(icol_cond)
-            allocate(icol_cond(0))
-            do i = 1, n_cols
-                if (i == icol_dec) cycle
-                if (icol_amt > 0 .and. i == icol_amt) cycle
-                call append_int(icol_cond, i)
-            end do
-            ncond = size(icol_cond)
-
-            if (icol_amt > 0) then
-                dtbls(tab_idx)%returns_amount = .true.
-                allocate(dtbls(tab_idx)%amounts(n_entries(tab_idx)))
-            else
-                dtbls(tab_idx)%returns_amount = .false.
-            end if
-
-            allocate(dtbls(tab_idx)%cond(n_entries(tab_idx), ncond))
-            row_idx = 0
+            ncond_cols = n_cols - 4
+            header_seen = .true.
+            deallocate(tok)
             cycle
         end if
 
-        ! ---- Row parsing ----
-        row_idx = row_idx + 1
-        call split_txt_columns(line, cond_strings)
-
-        if (size(cond_strings) /= n_cols) then
-            print *, 'Error - Inconsistent number of columns in "', trim(dtbls(tab_idx)%name), '"', &
-                     ' row ', row_idx, ': expected ', n_cols, ' found ', size(cond_strings)
-            call pause_and_stop()
+        ! Data row
+        call parse_by_quotes(line, tok)
+        if (size(tok) /= n_cols) then
+        print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+        close(unit); call pause_and_stop()
         end if
 
-        if (dtbls(tab_idx)%returns_amount) then
-            dtbls(tab_idx)%amounts(row_idx) = trim(cond_strings(icol_amt))
+        cell = tok(icol_action)
+        idx = find_action(actions, cell)
+        if (idx == 0) then
+        call append_action(actions, count_rows, uses_amount, cell)
+        idx = size(actions)
+        end if
+        count_rows(idx) = count_rows(idx) + 1
+
+        if ((tok(icol_out1)) /= '-') uses_amount(idx) = .true.
+    end do
+    close(unit)
+
+    if (.not. header_seen) then
+        print *, 'Error: no header found in ', trim(filename)
+        call pause_and_stop()
+    end if
+
+    ! ---------- Allocate dtbls per action ----------
+    n_tables = size(actions)
+    if (n_tables == 0) then
+        print *, 'Warning - no data rows found in ', trim(filename)
+        return
+    end if
+
+    allocate(dtbls(n_tables))
+    do t = 1, n_tables
+        dtbls(t)%name = lower_case(actions(t))
+        dtbls(t)%returns_amount = uses_amount(t)
+        if (uses_amount(t)) allocate(dtbls(t)%amounts(count_rows(t)))
+        allocate(dtbls(t)%cond(count_rows(t), ncond_cols))
+    end do
+
+    ! ---------- Second pass: fill tables ----------
+    allocate(next_row(n_tables)); next_row = 0
+    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        print *, 'Error reopening ', trim(filename)
+        return
+    end if
+
+    header_seen = .false.
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        if (is_comment_or_blank(line)) cycle
+
+        call parse_by_quotes(line, tok)
+        if (.not. header_seen) then
+        header_seen = .true.; cycle
         end if
 
-        do jmap = 1, ncond
-            col_idx = icol_cond(jmap)
-            cell_text = trim(cond_strings(col_idx))
+        if (size(tok) /= n_cols) then
+        print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+        close(unit); call pause_and_stop()
+        end if
 
-            ! Don't care marker (accept '-' or '~')
-            if (cell_text == '-' .or. cell_text == '~') then
-                dtbls(tab_idx)%cond(row_idx, jmap)%dontcare = .true.
-                if (allocated(dtbls(tab_idx)%cond(row_idx, jmap)%items)) &
-                    deallocate(dtbls(tab_idx)%cond(row_idx, jmap)%items)
-                cycle
-            end if
+        ! Which table?
+        cell = tok(icol_action)
+        t = find_action(actions, cell)
+        if (t == 0) then
+        print *, 'Internal error: unknown action ', trim(cell)
+        close(unit); call pause_and_stop()
+        end if
 
-            ! Split "same-arg" conditions on 'AND' or '&' (case-insensitive for AND)
-            if (allocated(same_arg_conditions)) deallocate(same_arg_conditions)
-            allocate(same_arg_conditions(1))
-            same_arg_conditions(1) = cell_text
+        next_row(t) = next_row(t) + 1
+        r = next_row(t)
 
-            do  ! keep splitting until no separators remain
-                did_split = .false.
-                do piece = 1, size(same_arg_conditions)
-                    s = same_arg_conditions(piece)
-                    pos_and = index(upper_case(s), ' AND ')
-                    pos_amp = index(s, '&')
-                    if (pos_and > 0) then
-                        call resize_1d_array(same_arg_conditions, size(same_arg_conditions)+1)
-                        call split_string(same_arg_conditions(piece), 'AND', &
-                                          same_arg_conditions(piece), same_arg_conditions(size(same_arg_conditions)))
-                        did_split = .true.; exit
-                    elseif (pos_amp > 0) then
-                        call resize_1d_array(same_arg_conditions, size(same_arg_conditions)+1)
-                        call split_string(same_arg_conditions(piece), '&',   &
-                                          same_arg_conditions(piece), same_arg_conditions(size(same_arg_conditions)))
-                        did_split = .true.; exit
-                    end if
-                end do
-                if (.not. did_split) exit
-            end do
+        ! Out1 as amount (if used)
+        if (dtbls(t)%returns_amount) dtbls(t)%amounts(r) = tok(icol_out1)
 
-            ! Allocate exactly the number of parts found
-            nparts = size(same_arg_conditions)
-            if (allocated(dtbls(tab_idx)%cond(row_idx, jmap)%items)) &
-                deallocate(dtbls(tab_idx)%cond(row_idx, jmap)%items)
-            allocate(dtbls(tab_idx)%cond(row_idx, jmap)%items(nparts))
+        ! Condition columns: 5..n_cols
+        do c = 1, ncond_cols
+        cell = tok(4 + c)
+        call clean_whitespace(cell)
 
-            do i = 1, nparts
-                call parse_sign_and_value(trim(same_arg_conditions(i)), sign, val)
-                dtbls(tab_idx)%cond(row_idx, jmap)%items(i)%sign  = trim(sign)
-                dtbls(tab_idx)%cond(row_idx, jmap)%items(i)%value = trim(val)   ! deferred-len char OK
-            end do
+        ! dontcare
+        if (cell == '-' .or. cell == '~' .or. cell == '') then
+            dtbls(t)%cond(r,c)%dontcare = .true.
+            if (allocated(dtbls(t)%cond(r,c)%items)) deallocate(dtbls(t)%cond(r,c)%items)
+            cycle
+        end if
 
-            deallocate(same_arg_conditions)
+        ! Split by AND/& → parts(:)
+        call split_cell_conditions(cell, parts)
+
+        ! Allocate items and fill
+        if (allocated(dtbls(t)%cond(r,c)%items)) deallocate(dtbls(t)%cond(r,c)%items)
+        allocate(dtbls(t)%cond(r,c)%items(size(parts)))
+        do i = 1, size(parts)
+            call parse_sign_and_value(trim(parts(i)), sign, val)
+            dtbls(t)%cond(r,c)%items(i)%sign  = trim(sign)
+            dtbls(t)%cond(r,c)%items(i)%value = trim(val)
+        end do
+        deallocate(parts)
         end do
     end do
     close(unit)
 
-    ! ---------- Collect unique keywords from all cells ----------
-    do tab_idx = 1, n_tables
-        tab = dtbls(tab_idx)
-        n_kwords = 0
-        allocate(temp_keywords(0))
-
-        do row_idx = 1, size(tab%cond, dim=1)
-            do col_idx = 1, size(tab%cond, dim=2)
-                if (tab%cond(row_idx, col_idx)%dontcare) cycle
-                if (.not. allocated(tab%cond(row_idx, col_idx)%items)) cycle
-
-                do i = 1, size(tab%cond(row_idx, col_idx)%items)
-                    ! Start with exactly one part = the value
-                    if (allocated(part)) deallocate(part)
-                    allocate(part(1))
-                    part(1) = tab%cond(row_idx, col_idx)%items(i)%value
-
-                    ! Optional: split a simple binary expression into two tokens
-                    split = max( index(part(1), '+'), index(part(1), '-'), index(part(1), '*'), &
-                                 index(part(1), '/'), index(part(1), '^') )
-                    if (split > 0) then
-                        operator = part(1)(split:split)
-                        call resize_1d_array(part, 2)
-                        call split_string(part(1), operator, part(1), part(2))
-                    end if
-
-                    do j = 1, size(part)
-                        call clean_whitespace(part(j))
-                        read(part(j), *, iostat=ios) real_value
-                        if (ios == 0) cycle                         ! numeric
-                        if (part(j) == '') cycle                    ! empty
-                        if (part(j) == '-' .or. part(j) == '~') cycle  ! dontcare text (defensive)
-
-                        if (.not. any(trim(part(j)) == trim_array(temp_keywords))) then
-                            call resize_1d_array(temp_keywords, n_kwords+1)
-                            temp_keywords(n_kwords+1) = trim(part(j))
-                            n_kwords = n_kwords + 1
-                        end if
-                    end do
-                    deallocate(part)
-                end do
-            end do
-        end do
-
-        ! Save keywords to table
-        if (allocated(tab%kwords)) deallocate(tab%kwords)
-        if (n_kwords > 0) then
-            allocate(tab%kwords(n_kwords))
-            tab%kwords(:)%name = temp_keywords(:)
-        else
-            allocate(tab%kwords(0))
-        end if
-
-        dtbls(tab_idx)%kwords = tab%kwords
-        if (allocated(temp_keywords)) deallocate(temp_keywords)
-        if (allocated(tab%kwords))    deallocate(tab%kwords)   ! local copy only
+    ! ---------- Per-table: collect unique keywords from conditions ----------
+    do t = 1, n_tables
+        call collect_keywords_from_table(dtbls(t))
     end do
+
 end subroutine import_decision_tables
+
+logical pure function is_comment_or_blank(s)
+    character(len=*), intent(in) :: s
+    character(len=:), allocatable :: x
+    x = s
+    call clean_whitespace(x)
+    is_comment_or_blank = (len_trim(x) == 0) .or. (x(1:1) == '#')
+end function is_comment_or_blank
+
+integer pure function find_col(cols, name) result(idx)
+    character(len=*), intent(in) :: cols(:), name
+    integer :: k
+    idx = 0
+    do k = 1, size(cols)
+    if (lower_case(trim(cols(k))) == trim(lower_case(name))) then
+        idx = k; return
+    end if
+    end do
+end function find_col
+
+integer pure function find_action(arr, a) result(idx)
+    character(len=*), intent(in) :: arr(:), a
+    integer :: k
+    idx = 0
+    do k = 1, size(arr)
+    if (trim(arr(k)) == trim(a)) then
+        idx = k; return
+    end if
+    end do
+end function find_action
+
+subroutine append_action(arr, cnt, use, a)
+    character(len=*), allocatable, intent(inout) :: arr(:)
+    integer,            allocatable, intent(inout) :: cnt(:)
+    logical,            allocatable, intent(inout) :: use(:)
+    character(len=*), intent(in) :: a
+    character(len=32), allocatable :: tmpa(:)
+    integer,            allocatable :: tmpc(:)
+    logical,            allocatable :: tmpu(:)
+    integer :: n
+    n = size(arr)
+    allocate(tmpa(n+1)); if (n>0) tmpa(1:n) = arr; tmpa(n+1) = a
+    allocate(tmpc(n+1)); if (n>0) tmpc(1:n) = cnt; tmpc(n+1) = 0
+    allocate(tmpu(n+1)); if (n>0) tmpu(1:n) = use; tmpu(n+1) = .false.
+    call move_alloc(tmpa, arr); call move_alloc(tmpc, cnt); call move_alloc(tmpu, use)
+end subroutine append_action
+
+
+! Split a string on 'AND' (case-insensitive) or '&', return trimmed parts(:)
+subroutine split_cell_conditions(cell, parts)
+    character(len=*), intent(in)  :: cell
+    character(len=64), allocatable :: parts(:)
+    character(len=64) :: work, left, right
+    integer :: pos_and, pos_amp, p
+    logical :: did
+    work = trim(cell)
+    allocate(parts(1)); parts(1) = work
+    do
+        did = .false.
+        do p = 1, size(parts)
+        work = parts(p)
+        pos_and = index(upper_case(work), ' AND ')
+        pos_amp = index(work, '&')
+        if (pos_and > 0) then
+            call split_string(work, 'AND', left, right)
+            parts(p) = trim(left)
+            call append_str(parts, trim(right))
+            did = .true.; exit
+        else if (pos_amp > 0) then
+            call split_string(work, '&', left, right)
+            parts(p) = trim(left)
+            call append_str(parts, trim(right))
+            did = .true.; exit
+        end if
+        end do
+        if (.not. did) exit
+    end do
+end subroutine split_cell_conditions
+
+subroutine collect_keywords_from_table(tab)
+    type(decision_table), intent(inout) :: tab
+    character(len=32), allocatable :: acc(:)
+    integer :: r, c, k, j
+    integer :: ios
+    real(rk) :: dummy
+    character(len=64), allocatable :: frag(:)
+    character(len=128) :: valstr
+    integer :: splitpos
+
+
+    allocate(acc(0))
+    do r = 1, size(tab%cond,1)
+        do c = 1, size(tab%cond,2)
+        if (tab%cond(r,c)%dontcare) cycle
+        if (.not. allocated(tab%cond(r,c)%items)) cycle
+        do k = 1, size(tab%cond(r,c)%items)
+            valstr = tab%cond(r,c)%items(k)%value
+            ! Optionally split a simple binary expression into two fragments
+            splitpos = max( index(valstr,'+'), index(valstr,'-'), index(valstr,'*'), index(valstr,'/'), index(valstr,'^') )
+            if (allocated(frag)) deallocate(frag)
+            if (splitpos > 0) then
+            allocate(frag(2))
+            frag(1) = trim(adjustl(valstr(:splitpos-1)))
+            frag(2) = trim(adjustl(valstr(splitpos+1:)))
+            else
+            allocate(frag(1)); frag(1) = trim(valstr)
+            end if
+
+            do j = 1, size(frag)
+            call clean_whitespace(frag(j))
+            read(frag(j), *, iostat=ios) dummy
+            if (ios == 0) cycle                 ! number => not a keyword
+            if (frag(j) == '' .or. frag(j) == '-' .or. frag(j) == '~') cycle
+            if (.not. any(trim(frag(j)) == trim_array(acc))) then
+                call resize_1d_array(acc, size(acc)+1)
+                acc(size(acc)) = trim(frag(j))
+            end if
+            end do
+            deallocate(frag)
+        end do
+        end do
+    end do
+
+    if (allocated(tab%kwords)) deallocate(tab%kwords)
+    if (size(acc) > 0) then
+        allocate(tab%kwords(size(acc)))
+        tab%kwords(:)%name = acc(:)
+    else
+        allocate(tab%kwords(0))
+    end if
+end subroutine collect_keywords_from_table
 
 subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, decision_amount, c_id, s_id)
     character(len=*), intent(in) :: name
@@ -306,9 +382,7 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
     ! NOTE: keywords are not to be confused with table's arguments (i.e. columns).
     call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value, s_id=s_id, c_id=c_id)
 
-    ! Compares arguments with conditions indicated on the table; performs the action when a set of condition is satisfied
-    ! NOTE: conditions must be the same size and order as the arguments (which are hard-coded --> table structure is fixed)
-    !                                                                   Todo: eventually decide if this is acceptable or more flexibility is needed.
+    ! Compares arguments with conditions indicated on the table; performs the action when a full set of condition is satisfied
     do r = 1, size(table%cond, dim=1)
         do c = 1, size(table%cond, dim=2)
 
@@ -325,7 +399,7 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
 
         if (all(table%cond(r,:)%is_satisfied)) then
             table%out%perform_action = .true.
-            print *, date, ' - Decided to perform action "', trim(name), '" in cell', itoa(cell_n)
+            print *, date, ' - Decided to perform action "', trim(name), '" [',trim(adjustl(itoa(r))),'] in cell', itoa(cell_n)
             if (present(decision_amount)) then
                 ! If the decision table has an "amount" column, assign the value to decision_amount
                 ! table%out%amount = ...
@@ -473,6 +547,26 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id)
     end do
 end subroutine keywords_to_real_values
 
+!subroutine fill_dtbl_arguments(table_name, in_array, full_array)
+ !   character(len=*), intent(in) :: table_name
+  !  real(rk), allocatable, intent(in) :: in_array(:)
+  !  real(rk), allocatable, intent(out) :: full_array(:)
+
+  !  type(decision_table) :: t
+    ! find table with name == table_name
+
+  !  t = dtbls(findloc(dtbls%name, name, dim=1))
+    
+  !  t%
+
+    ! look up which arguments it needs
+    ! --> assuming that it received the correct arguments, distribute them according to position in table.
+    !     empty arguments are filled with no_value.
+
+!end subroutine fill_dtbl_arguments
+
+
+
 subroutine debug_decision_tables(max_rows_to_show)
    ! Print the contents and order of decision tables.
    !
@@ -576,5 +670,110 @@ subroutine debug_decision_tables(max_rows_to_show)
    end do
    print *, '--- end dump ---'
 end subroutine debug_decision_tables
+
+
+subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr_1, h_forecast, sim_mode, &!<--input
+                                & dtbls_args                                      )!<--output
+    real(rk), intent(in) :: gdd, h_pond, h_lyr_1, h_forecast
+    integer, intent(in) :: doy, sim_mode
+    real(rk), allocatable, intent(out) :: dtbls_args(:)
+    integer, allocatable, save :: col_idx(:)
+
+    if (.not. allocated(col_idx)) call find_dtbls_columns_order(col_idx)
+
+    allocate(dtbls_args(maxval(col_idx)))
+    dtbls_args = no_value
+
+    dtbls_args(col_idx(1)) = real(doy, kind=rk)
+    dtbls_args(col_idx(2)) = gdd
+    dtbls_args(col_idx(3)) = h_pond
+    dtbls_args(col_idx(4)) = h_lyr_1
+    dtbls_args(col_idx(5)) = h_forecast
+    dtbls_args(col_idx(6)) = real(sim_mode, kind=rk)
+
+end subroutine fetch_dtbls_arguments
+
+subroutine find_dtbls_columns_order(col_idx)
+    integer, allocatable, intent(out) :: col_idx(:)
+    character(len=1024) :: header_line
+    character(len=32), dimension(99) :: column_names ! names of all columns in the dtbls file
+    character(len=32), dimension(95) :: input_names  ! names of argument columns in the dtbls file (excludes the first 4: "action", and numeric 1 2 3)
+    character(len=32), allocatable :: default_names(:)
+    integer :: i, unit, ios, position, col_n, tot_col_n
+
+    ! alternative to "default_names = ["DOY", "GDD", "h_pond", "h_lyr1", "h_forecast", "sim_mode" ...]", which is not standard-compliant (strings of different lengths)
+    call build_character_array(default_names, "DOY", "GDD", "h_pond", "h_lyr1", "h_forecast", "sim_mode")
+
+    ! reads the first line of paths%dtbls_file and fill column_names(:) (call normalize_whitespace and then parse using spaces)
+    ! todo: eventually do it some other way that doesn't require to access the file here (input files are not supposed to be needed after initialization)
+    open(newunit=unit, file=trim(paths%dtbls), status='old', action='read')
+    read(unit, '(A)', iostat=ios) header_line
+    if (ios /= 0) then
+        print *, "Error: unable to read the first line of ", trim(paths%dtbls)
+        call pause_and_stop()
+    end if
+    close(unit)
+    call split_into_tokens(header_line, column_names, tot_col_n)
+
+    input_names(:) = column_names(5:)
+    col_n = tot_col_n - 4
+
+    ! checks if column_names are in the expected (hard-coded) order
+    if (col_n /= size(default_names)) then ! todo: make it so that it is acceptable to have LESS columns than default_names, so that newer idragra versions can deal with older input files.
+        print *, "Error: detected", itoa(col_n), "columns in decision tables files, but expected", itoa(size(default_names))
+        print *, "Doublecheck the first row of ", trim(paths%dtbls)
+        call pause_and_stop()
+    end if
+    allocate(col_idx(col_n))
+    do i = 1, col_n
+        if (input_names(i) == default_names(i)) then
+            col_idx(i) = i
+        else
+            position = findloc(default_names(:), input_names(i), dim=1, back=.false.)
+            if (position == 0) then
+                print *, 'Error: "', trim(input_names(i)), '" in ', trim(paths%dtbls),' is not a recognized column name.'
+                print *, "The accepted names are: ", default_names(:), " (order can vary)."
+                call pause_and_stop()
+            end if
+            if (position /= findloc(default_names(:), input_names(i), dim=1, back=.true.)) then
+                print *, "Error: it seems that column named x appears twice in the dtbls file. Please fix the table header."
+                call pause_and_stop()
+            end if
+            col_idx(i) = position
+        end if
+    end do
+end subroutine find_dtbls_columns_order
+
+subroutine build_character_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23)
+    character(len=*), intent(in) :: s1
+    character(len=*), intent(in), optional :: s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23
+    character(len=*), intent(out), allocatable :: arr(:)
+    integer :: n
+    allocate(arr(1))
+    n = 1
+    arr(1) = s1
+    if (present(s2)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s2; end if
+    if (present(s3)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s3; end if
+    if (present(s4)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s4; end if
+    if (present(s5)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s5; end if
+    if (present(s6)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s6; end if
+    if (present(s7)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s7; end if
+    if (present(s8)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s8; end if
+    if (present(s9)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s9; end if
+    if (present(s10)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s10; end if
+    if (present(s11)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s11; end if
+    if (present(s12)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s12; end if
+    if (present(s13)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s13; end if
+    if (present(s14)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s14; end if
+    if (present(s15)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s15; end if
+    if (present(s16)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s16; end if
+    if (present(s17)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s17; end if
+    if (present(s18)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s18; end if
+    if (present(s19)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s19; end if
+    if (present(s20)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s20; end if
+    if (present(s21)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s21; end if
+    if (present(s22)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s22; end if
+    if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
+end subroutine build_character_array
 
 end module mod_decision_tables

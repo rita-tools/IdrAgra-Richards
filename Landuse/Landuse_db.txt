@@ -5,4 +5,4 @@ ID	is_urb	is_wild	crop1	          crop2	crop3	crop4
 3	0	0	4_autumn-sow.tab
 4	1	0
 8	0	1
-6	0	0  	0_empty_crop.tab
+6	0	0  	4_autumn-sow.tab
