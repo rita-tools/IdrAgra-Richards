@@ -1,14 +1,17 @@
 module mod_sim_loop
-use mod_initialization, only: soil_status, cell_information
+use mod_stray_types, only: soil_status, cell_information
 use mod_settings, only: options, params, arg
 use mod_crop, only: crop_time_series, update_daily_pheno
-use mod_weather, only: weather_time_series
+use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: is_leap, get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: rk, itoa, pause_and_stop
+use mod_utility, only: rk, itoa, pause_and_stop, no_value
 use mod_output, only: write_outputs, write_control_cell_balance
 use mod_databases, only: land_db
-use mod_decision_tables, only: fetch_dtbls_arguments
+use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
+use mod_stray_types, only: soil_status, cell_information
+use mod_irrigation, only: calc_daily_irrigation
+use mod_et, only: distribute_et
 implicit none
 private
 public :: execute_sim_loop
@@ -20,8 +23,8 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     type(soil_status), intent(inout) :: soil(:)   ! current soil status
     type(cell_information), intent(in) :: cell(:) ! cell information (basic info + ids to look up databases)
 
-    integer :: d, c, doy, year, days_left, forecast
-    real(rk) :: h_forecast
+    integer :: d, c, doy, year
+    real(rk) :: h_forecast, kc_max, p_raw, temp_avg
     real(rk), allocatable :: h_irr_day(:), dtbls_args(:)
     character(len=10) :: date
     logical, save :: warming_up
@@ -36,12 +39,13 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     end if
 
     allocate(h_irr_day(options%tot_cells))
+
     doy = options%start_date%doy
     year = options%start_date%year
 
     day_by_day: do d = 1, options%warmup_days + options%sim_length
 
-        if (d > options%warmup_days .and. warming_up) then
+        if (warming_up .and. d > options%warmup_days) then
             warming_up = .false.
             print *, "-----------------------------------------------------------------------"
             print *, "            Warmup period ended. Starting simulation loop.             "
@@ -56,37 +60,39 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 
         date = get_date_string(year, doy, options%eu_date)
 
-        cell_by_cell : do c = 1, options%tot_cells
-            ! crop_id = c_ts%id(d,c)
-            ! root_z = c_ts%root_z(d,c)
-            ! kcb = c_ts%kcb(d,c)
-            ! ... consider doing this to reduce clutter (however, consider they also need to pass the new value back!)
+        cell_by_cell: do c = 1, options%tot_cells
+
+            temp_avg = 0.5 * (w_ts%temp_max(d,c) + w_ts%temp_min(d,c))
 
             ! Calculates forecast rain
-            days_left = options%sim_length - d
-            forecast = min(params%fc_days, days_left) ! avoids unexpected behaviour in final days of simulation
-            h_forecast = sum(w_ts%h_rain(d:d+forecast, c))
+            call calc_forecast_rain(w_ts%h_rain(:,c), params%fc_days, d, options%sim_length, h_forecast)
 
-            call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, options%sim_mode, &!<-- input
-                                      & dtbls_args                                                                            )!<-- output
+            ! Fetches decision table arguments for the current cell (c) on the current day (d) and stores them in dtbls_args
+            call fetch_dtbls_arguments(doy, c_ts%gdd(merge(1,d-1,d==1),c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
+                                      & no_value, temp_avg, cell(c)%irr_method, dtbls_args              )
 
-            ! Updates crop phenology and variables for the current cell (c) on the current day (d) [only if the landuse allows crop growth]
-            call update_daily_pheno(                                                                            &
-            &    w_ts%temp_max(d,c), w_ts%temp_min(d,c),                                            &!<-- weather
-            &    c_ts,                                                                                          &!<-- crop
-            &    cell(c)%soil_id,                                            &!<-- soil
-            &    cell(c)%landuse_id, doy, cell(c)%latitude, date, c, d, dtbls_args                                          )!<-- other
+            ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
+            call update_daily_pheno(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, &
+                                   & date, c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts           )
+
+            ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
+            call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
+            call update_dtbls_argument(dtbls_args, options%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
+
+            ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max)
+            call calc_daily_irrigation(options%sim_mode, c_ts%is_growing(d,c), cell(c)%irr_method, cell(c)%soil_id, date, c, &
+                                      & c_ts%id(d,c),w_ts%wind(d,c), w_ts%hum_min(d,c), c_ts%height(d,c), c_ts%kcb(d,c),     &
+                                      & w_ts%et0(d,c), dtbls_args, soil(c)%lyr(:)%et_frac, h_irr_day(c), kc_max, p_raw       )
 
             ! Solves the balance for the current cell (c) on the current day (d)
-            call solve_cell_balance(                                                                                 &
-            &    w_ts%h_rain(d,c), w_ts%hum_min(d,c), w_ts%wind(d,c), h_forecast, w_ts%et0(d,c),                     &!<-- weather
-            &    c_ts%id(d,c), c_ts%root_z(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop
-            &    cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr, soil(c)%h_e_24, soil(c)%h_inf_24,         &!<-- soil
-            &    h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c                                            )!<-- other
+            call solve_cell_balance(w_ts%h_rain(d,c), h_forecast, w_ts%et0(d,c),                                                 &!<-- weather
+                                   & c_ts%id(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c),           &!<-- crop
+                                   & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr, soil(c)%h_e_24, soil(c)%h_inf_24, &!<-- soil
+                                   & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw                     )!<-- other
 
         end do cell_by_cell
 
-        ! Saves outputs for the current day (if not in warmup period)
+        ! Saves outputs for the current day
         if (.not. warming_up) call pass_outputs(w_ts, soil, d, date, h_irr_day, cell)
 
         call update_doy(doy, year, warming_up)

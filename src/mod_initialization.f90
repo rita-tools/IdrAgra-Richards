@@ -8,36 +8,11 @@ use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: options, params, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
+use mod_stray_types, only: soil_status, cell_information
 implicit none
 private
-public :: initialize_sim, options, cell_information, soil_status, soil_layer_status, irr_schedule &
+public :: initialize_sim, options, cell_information, soil_status, irr_schedule &
         & , print_initial_condition, print_parameters, pad_data_for_warmup
-
-type cell_information
-    integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
-    integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id
-    integer :: district_id              ! not yet implemented. todo.
-    integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
-    real(rk) :: slope                   ! [m/m]
-    real(rk) :: latitude                ! [?]
-    real(rk) :: altitude                ! [m]
-end type
-
-type soil_layer_status
-    real(rk) :: h_                        ! current water content in the layer (mm)
-    real(rk) :: k_expl                    ! fraction of the layer's thickness that is explored by roots
-    real(rk) :: et_frac                   ! fraction of the total ET0 for the day that should be extracted from this layer
-    real(rk), dimension(24) :: h_t_24     ! layer's transpiration in the last 24 hours
-    real(rk), dimension(24) :: h_perc_24  ! layer's percolation in the last 24 hours
-    real(rk), dimension(24) :: h_capil_day! layer's capillary uptake in the last 24 hours
-end type
-type soil_status
-    real(rk) :: h_pond                  ! ponding height (mm)
-    real(rk) :: fw                      ! fraction of soil surface that is wet
-    real(rk), dimension(24) :: h_e_24   ! evaporation in the last 24 hours
-    real(rk), dimension(24) :: h_inf_24 ! infiltration in the last 24 hours
-    type(soil_layer_status), allocatable :: lyr (:)
-end type
 
 ! used in simulation mode 4 (todo: implement)
 type irrigation_schedule
@@ -268,6 +243,8 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad2d(weather_ts%rad, pad)
     call pad2d(weather_ts%et0, pad)
 
+    ! todo: modify this to be consistent with the daily cropcoeff approach. Possibly initialize the array to be defined in the (-pad, sim_length) range,
+    !   , then run a simplified version of update_daily_pheno
     call pad2d(crop_ts%id, pad)
     call pad2d(crop_ts%root_z, pad)
     call pad2d(crop_ts%lai, pad)

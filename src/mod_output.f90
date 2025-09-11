@@ -1,5 +1,5 @@
 module mod_output
-use mod_initialization, only: soil_status, cell_information
+use mod_stray_types, only: soil_status, cell_information
 use mod_settings, only: options, paths, arg
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db

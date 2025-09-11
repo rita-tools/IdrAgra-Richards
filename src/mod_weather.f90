@@ -4,7 +4,7 @@ use mod_spacetime, only: date, update_doy
 use mod_settings, only: paths, arg, options, params
 implicit none
 private
-public :: weather_time_series, read_weather_ts, calc_et0
+public :: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
 
 type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
     real(rk), allocatable :: hum_max (:,:)
@@ -191,5 +191,17 @@ function calc_res_from_co2(co2_conc) result(can_res)
     leaf_res = 1._rk / leaf_cond
     can_res = leaf_res / (0.5_rk * 24._rk * 0.12_rk) ! FAO56 pag. 22
 end function calc_res_from_co2
+
+subroutine calc_forecast_rain(h_rain, max_fc_days, curr_day, last_day, h_forecast)
+    real(rk), intent(in) :: h_rain(:)
+    integer, intent(in) :: max_fc_days, curr_day, last_day
+    real(rk), intent(out) :: h_forecast
+    integer :: days_left, fc_days
+
+    days_left = last_day - curr_day
+    fc_days = min(max_fc_days, days_left) ! avoids unexpected behaviour in the final simulation days
+
+    h_forecast = sum(h_rain(curr_day : curr_day+fc_days))
+end subroutine calc_forecast_rain
 
 end module mod_weather

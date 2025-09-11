@@ -1,16 +1,15 @@
-Action		Out1	Out2	Out3	DOY						GDD		h_pond		h_lyr1		h_forecast	sim_mode
+Action		Out1	Out2	Out3	DOY						GDD		h_pond		h_lyr1		h_forecast	t_soil_weighted	temp_avg	irr_method	
 
 # Does not use Out1-3
-Sow		'-'	'-'	'-'	'>= SowDateMin AND <= SowDateMin + SowDelayMax'	'-'		'<= 0'		'<= h_fc1'	'-'		'-'
-Sow		'-'	'-'	'-'	'>= SowDateMin AND <= SowDateMin + SowDelayMax'	'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'
-Sow		'-'	'-'	'-'	'= SowDateMin + SowDelayMax'      		'-'		'-'		'-'		'-'		'-'
+'Sow'		'-'	'-'	'-'	'>= SowDateMin AND <= SowDateMin + SowDelayMax'	'-'		'<= 0'		'<= h_fc1'	'-'		'-'		'-'		'-'
+'Sow'		'-'	'-'	'-'	'>= SowDateMin AND <= SowDateMin + SowDelayMax'	'-'		'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'		'-'
+'Sow'		'-'	'-'	'-'	'= SowDateMin + SowDelayMax'      		'-'		'-'		'-'		'-'		'-'		'-'		'-'
 
 # Does not use Out1-3
-Harvest		'-'	'-'	'-'	'= HarvDateMax'					'-'		'-'		'-'		'-'		'-'
-Harvest		'-'	'-'	'-'	'< HarvDateMax'					'= GddMaturity'	'<= 0'		'<= h_fc1'	'-'		'-'
-Harvest		'-'	'-'	'-'	'< HarvDateMax'   				'= GddMaturity'	'<= 0'		'<= h_sat1'	'> 10'		'-'
+'Harvest'	'-'	'-'	'-'	'= HarvDateMax'					'-'		'-'		'-'		'-'		'-'		'-'		'-'
+'Harvest'	'-'	'-'	'-'	'< HarvDateMax'					'= GddMaturity'	'<= 0'		'<= h_fc1'	'-'		'-'		'-'		'-'
+'Harvest'	'-'	'-'	'-'	'< HarvDateMax'   				'= GddMaturity'	'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'		'-'
 
 # Uses Out1: irrigation amount [mm]
-Irrigate	'to_fc'	'-'	'-'	'<= irrigation_end AND >= irrigation_start'	'-'		'-'		'-'		'-'		'= 2'
-Irrigate	'fixed'	'-'	'-'	'<= irrigation_end AND >= irrigation_start'	'-'		'-'		'-'		'-'		'= 4'
-Irrigate	'50'	'-'	'-'	'<= irrigation_end AND >= irrigation_start'	'-'		'-'		'-'		'-'		'-'
+'Irrigate'	'100'	'-'	'-'	'-'						'-'		'-'		'-'		'-'		'< t_trigger'	'-'		'-'
+'Irrigate'	'10'	'-'	'-'	'-'						'-'		'-'		'-'		'-'		'< t_sat'	'> 27'		'> 1.5 AND < 2.5'

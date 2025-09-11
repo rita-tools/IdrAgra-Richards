@@ -1,0 +1,56 @@
+module mod_technical
+use iso_c_binding
+use, intrinsic :: ieee_arithmetic
+use, intrinsic :: ieee_exceptions
+implicit none
+private
+public :: get_cwd, init_fp
+
+interface
+    function c_getcwd(buf, size) bind(C, name="getcwd")
+        import :: c_char, c_int, c_ptr
+        type(c_ptr) :: c_getcwd
+        character(c_char), dimension(*), intent(out) :: buf
+        integer(c_int), value :: size
+    end function c_getcwd
+end interface
+
+contains
+
+function get_cwd() result(path)
+    character(len=1024) :: path
+    character(kind=c_char), dimension(1024) :: cbuf
+    type(c_ptr) :: cptr
+    integer :: i
+
+    cptr = c_getcwd(cbuf, 1024_c_int)
+
+    if (.not. c_associated(cptr)) then
+        path = 'ERROR: getcwd failed'
+    else
+        ! Convert C char array to Fortran string
+        do i = 1, size(cbuf)
+            if (cbuf(i) == c_null_char) exit
+            path(i:i) = transfer(cbuf(i), 'a')
+        end do
+        if (i <= len(path)) path(i:) = ' '
+    end if
+end function get_cwd
+
+! for debugging
+subroutine init_fp()
+  logical :: ok
+
+  ! Flush subnormals to zero (avoid IEEE_DENORMAL noise and make runs consistent)
+  if (ieee_support_underflow_control()) call ieee_set_underflow_mode(.false.)  ! .false. = abrupt/FTZ
+
+  ! Don’t halt on underflow (we just flush)
+  ok = ieee_support_halting(ieee_underflow); if (ok) call ieee_set_halting_mode(ieee_underflow, .false.)
+
+  ! Trap on the real bugs (keep these during debug)
+  ok = ieee_support_halting(ieee_invalid);        if (ok) call ieee_set_halting_mode(ieee_invalid, .true.)
+  ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
+  ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
+end subroutine
+
+end module mod_technical

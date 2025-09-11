@@ -1,60 +1,47 @@
 module mod_irrigation
-use mod_utility, only: rk, itoa
-use mod_initialization, only: soil_layer_status, irr_schedule
-use mod_databases, only: irr_db, soil_db
-use mod_settings, only: options
+use mod_utility, only: rk, ftoa
+use mod_databases, only: irr_db, soil_db, crop_db
+use mod_settings, only: options, arg
+use mod_et, only: distribute_et, fao56_eq72, adjust_p
+use mod_decision_tables, only: consult_decision_table
 implicit none
 private
-public :: calculate_daily_irrigation
+public :: calc_daily_irrigation
 
 contains
 
-! Should this be called before or within solve_cell_balance()?
-! Call should only happen 'if (options%sim_mode /= 0)'
-function calculate_daily_irrigation(method, lyr, date, s_id, p) result(h_irr_day)
-    integer, intent(in) :: method, s_id
-    real(rk), intent(in) :: p
+subroutine calc_daily_irrigation(sim_mode, is_growing, method, s_id, date, c, c_id, wind, hum_min, height, kcb, h_et0, &
+                                & dtbls_args, et_frac, h_irr, kc_max, p_raw)
+    integer, intent(in) :: sim_mode, method, c_id, s_id, c
+    logical, intent(in) :: is_growing
+    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kcb, h_et0, et_frac(:)
     character(len=10), intent(in) :: date
-    type(soil_layer_status), intent(in) :: lyr(:)
-    real(rk) :: h_mean, h_threshold, h_irr_day, h_fc_lyr, h_wp_lyr, raw_lyr
-    integer :: i, schedule_num
-    h_irr_day = 0.0; h_mean = 0.0; h_threshold = 0.0
-    ! calculates the average water content throughout the profile
-    do i = 1, size(lyr)
-        h_mean = h_mean + lyr(i)%h_ * lyr(i)%et_frac
-    end do
+    real(rk), intent(out) :: h_irr, kc_max, p_raw
 
-    ! according to the simulation mode, calculates:
-    !   1) h_threshold: if soil water content drops below this value, irrigation is triggered
-    !   2) h_irr_day: in the case irrigation is triggered, this value represents the daily irrigation amount
-    select case (options%sim_mode)
-        case(0) ! "No-irrigation" mode
-            h_threshold = 0.0
-        case(2) ! "Need" mode: restores field capacity when a certain fraction of RAW is depleted
-            do i = 1, size(lyr)
-                h_fc_lyr = soil_db(s_id)%t_fc(i) * soil_db(s_id)%thickness(i)
-                h_wp_lyr = soil_db(s_id)%t_wp(i) * soil_db(s_id)%thickness(i)
-                raw_lyr = (h_fc_lyr - h_wp_lyr) * p
-                h_threshold = h_threshold + (h_fc_lyr - raw_lyr * irr_db(method)%trigger) * lyr(i)%et_frac
-                h_irr_day = h_irr_day + max(0._rk, (h_fc_lyr - lyr(i)%h_) / irr_db(method)%eff)
-            end do
-        case(4) ! "Scheduled" mode: date and amount of each irrigation event are read in input. Method efficiency and current soil moisture are ignored.
-            ! todo: check behaviour if no irrigations are scheduled
-            schedule_num = findloc(irr_schedule%dates, date, dim=1) ! retrieves the ordinal number of the scheduled irrigation
-            if (schedule_num /= 0) then
-                h_irr_day = irr_schedule%h_irr(schedule_num) ! uses the ordinal number to get h_irr_day for that irrigation event
-                h_threshold = 99999 ! --> irrigation is always triggered, regardless of h_mean
-            else
-                h_threshold = 0     ! --> irrigation is never triggered, regardless of h_mean
-            end if
-        case default !todo: implement more simulation modes
-            print *, date, " - Warning: Invalid simulation mode (",trim(adjustl(itoa(options%sim_mode))),"). &
-                   & Irrigation will not be triggered. Please change your simulation mode to either 2 (need) or 4 (scheduled)."
-            h_threshold = 0.0
-    end select
+    logical :: irrigating = .false.
 
-    if (h_mean >= h_threshold) h_irr_day = 0.0 ! Checks whether soil moisture is low enough to trigger the irrigation event
-                                               ! if moisture IS NOT below the threshold, irrigation is not triggered --> h_irr_day is overwritten.
-end function
+    ! Calculates always needed variables
+    kc_max = fao56_eq72(wind, hum_min, height, kcb)
+    p_raw = adjust_p(h_et0, kc_max, kcb, c_id)
+    h_irr = 0._rk
+
+    ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
+
+    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, decision_amount = h_irr, sim_mode = sim_mode, &
+                               & c_id = c_id, s_id = s_id, p_raw = p_raw, et_frac = et_frac, irr_method = method    )
+
+    if (.not. irrigating) return
+
+    if (sim_mode == 2) then
+        call take_from_sources(h_irr)
+    end if
+end subroutine
+
+subroutine take_from_sources(h_irr)
+    real(rk), intent(in) :: h_irr
+    if (.not. arg%verbose) return
+    print *, "trying to take irrigation amount", ftoa(h_irr), "from water sources, but this feature is not implemented yet!"
+end subroutine take_from_sources
 
 end module mod_irrigation

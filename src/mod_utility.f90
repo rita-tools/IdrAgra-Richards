@@ -1,6 +1,6 @@
 module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
-use mod_getcwd, only: get_cwd
+use mod_technical, only: get_cwd
 implicit none
 private
 
@@ -9,7 +9,7 @@ public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
         & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,         &
-        & parse_by_quotes
+        & parse_by_quotes, build_string_array
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -1069,144 +1069,131 @@ function trim_array(array) result(trimmed_array)
 end function trim_array
 
 subroutine append_str(arr, s)
-    character(len=*), allocatable, intent(inout) :: arr(:)
-    character(len=*), intent(in) :: s
-    character(len=64), allocatable :: tmp(:)
-    integer :: n
-    n = size(arr)
+  ! Append string S to character array ARR, preserving ARR's element length.
+  ! Works whether ARR is allocated or not. Element length stays LEN(ARR).
+  character(len=*), allocatable, intent(inout) :: arr(:)  ! assumed-length
+  character(len=*),               intent(in)    :: s
+
+  integer :: n, L
+
+  L = len(arr)                    ! element length (fixed by the caller)
+  if (allocated(arr)) then
+     n = size(arr)
+  else
+     n = 0
+  end if
+
+  block
+    character(len=L), allocatable :: tmp(:)
     allocate(tmp(n+1))
     if (n > 0) tmp(1:n) = arr
-    tmp(n+1) = s
+    tmp(n+1) = s         ! pads or truncates to L automatically
     call move_alloc(tmp, arr)
+  end block
 end subroutine append_str
 
-subroutine parse_by_quotes(line, fields, any_trunc_tok, any_trunc_field)
-    ! Fixed-length implementation (no deferred-length chars).
-    ! - Doubled quotes inside quotes are treated as literal quotes.
-    ! - Unquoted chunks split on space/tab.
-    ! - fields(:) has fixed element length; long tokens get truncated (flagged).
 
-    implicit none
-    character(len=*), intent(in)                  :: line
-    ! Adjust these two lengths for your codebase:
-    integer, parameter                            :: TOK_LEN   = 512   ! internal scratch buffer
-    integer, parameter                            :: FIELD_LEN = 128   ! length of each output field
 
-    character(len=FIELD_LEN), allocatable, intent(out) :: fields(:)
-    logical,                 intent(out), optional     :: any_trunc_tok     ! token exceeded TOK_LEN
-    logical,                 intent(out), optional     :: any_trunc_field   ! token exceeded FIELD_LEN
+subroutine parse_by_quotes(line, fields)
+  ! Parse a line into quoted fields.
+  ! - Fields may be adjacent (no delimiter needed).
+  ! - Supports '...' and "..." with doubled-quote escapes:  'it''s', "a ""quote"""
+  ! - Unquoted chunks (if present) split on space or tab.
+  implicit none
+  character(len=*), intent(in)                  :: line
+  character(len=256), allocatable, intent(out) :: fields(:)
 
-    character(len=len(line)) :: clean_line
-    integer :: i, L, start
-    character(len=1) :: q
-    character(len=TOK_LEN) :: tok
-    integer :: n_tok
-    logical :: trunc_tok, trunc_field
+  integer :: i, L, start, n, new_n
+  character(len=1) :: q
+  character(len=512) :: tok   ! scratch token buffer
 
-    clean_line = line
-    call clean_whitespace(clean_line)   ! assuming you already have this
-    L = len_trim(clean_line)
+  L = len_trim(line)
+  allocate(fields(0))
+  i = 1
 
-    allocate(fields(0))
-    i = 1
-    trunc_tok   = .false.
-    trunc_field = .false.
-
-    do while (i <= L)
-
-        ! skip inter-field spaces/tabs
-        do while (i <= L .and. (clean_line(i:i) == ' ' .or. clean_line(i:i) == char(9)))
-            i = i + 1
-        end do
-        if (i > L) exit
-
-        if (clean_line(i:i) == "'" .or. clean_line(i:i) == '"') then
-            ! -------- quoted token ----------
-            q = clean_line(i:i); i = i + 1
-            tok  = ''          ! clear scratch
-            n_tok = 0
-            do while (i <= L)
-                if (clean_line(i:i) == q) then
-                    if (i+1 <= L .and. clean_line(i+1:i+1) == q) then
-                        call push_char(tok, n_tok, q, trunc_tok)   ! doubled quote -> literal
-                        i = i + 2
-                    else
-                        i = i + 1
-                        exit
-                    end if
-                else
-                    call push_char(tok, n_tok, clean_line(i:i), trunc_tok)
-                    i = i + 1
-                end if
-            end do
-
-            call append_str_fixed(fields, tok(1:max(0,n_tok)), trunc_field, FIELD_LEN)
-
-        else
-            ! -------- unquoted token (up to whitespace) ----------
-            start = i
-            do while (i <= L .and. clean_line(i:i) /= ' ' .and. clean_line(i:i) /= char(9))
-                i = i + 1
-            end do
-
-            tok  = ''
-            n_tok = 0
-            if (i-1 >= start) then
-                call push_span(tok, n_tok, clean_line(start:i-1), trunc_tok)
-            end if
-
-            call append_str_fixed(fields, tok(1:max(0,n_tok)), trunc_field, FIELD_LEN)
-        end if
+  do while (i <= L)
+    ! Skip inter-field spaces/tabs
+    do while (i <= L .and. (line(i:i) == ' ' .or. line(i:i) == char(9)))
+      i = i + 1
     end do
+    if (i > L) exit
 
-    if (present(any_trunc_tok))   any_trunc_tok   = trunc_tok
-    if (present(any_trunc_field)) any_trunc_field = trunc_field
+    if (line(i:i) == "'" .or. line(i:i) == '"') then
+      ! -------- quoted field --------
+      q = line(i:i); i = i + 1
+      tok = ''; n = 0
+      do while (i <= L)
+        if (line(i:i) == q) then
+          if (i+1 <= L .and. line(i+1:i+1) == q) then
+            ! doubled quote -> literal quote character
+            if (n < len(tok)) then
+              n = n + 1; tok(n:n) = q
+            end if
+            i = i + 2
+          else
+            i = i + 1
+            exit
+          end if
+        else
+          if (n < len(tok)) then
+            n = n + 1; tok(n:n) = line(i:i)
+          end if
+          i = i + 1
+        end if
+      end do
+
+      new_n = size(fields) + 1
+      call resize_1d_array(fields, new_n)
+      fields(new_n) = tok(1:n)   ! padded/truncated to len=128 automatically
+
+    else
+      ! -------- unquoted field (fallback) --------
+      start = i
+      do while (i <= L .and. line(i:i) /= ' ' .and. line(i:i) /= char(9))
+        i = i + 1
+      end do
+
+      new_n = size(fields) + 1
+      call resize_1d_array(fields, new_n)
+      if (i-1 >= start) then
+        fields(new_n) = line(start:i-1)
+      else
+        fields(new_n) = ''        ! empty (shouldn’t happen, but safe)
+      end if
+    end if
+  end do
 end subroutine parse_by_quotes
 
-subroutine push_char(buf, n, ch, truncated)
-    character(len=*), intent(inout) :: buf
-    integer,          intent(inout) :: n
-    character(len=1), intent(in)    :: ch
-    logical,          intent(inout) :: truncated
-    if (n < len(buf)) then
-        n = n + 1
-        buf(n:n) = ch
-    else
-        truncated = .true.   ! ran out of TOK_LEN
-    end if
-end subroutine push_char
-
-subroutine push_span(buf, n, span, truncated)
-    character(len=*), intent(inout) :: buf
-    integer,          intent(inout) :: n
-    character(len=*), intent(in)    :: span
-    logical,          intent(inout) :: truncated
-    integer :: need, room, take
-    need = len(span)
-    room = len(buf) - n
-    take = min(need, room)
-    if (take > 0) then
-        buf(n+1:n+take) = span(1:take)
-        n = n + take
-    end if
-    if (take < need) truncated = .true.   ! overflow TOK_LEN
-end subroutine push_span
-
-subroutine append_str_fixed(arr, s, trunc_field, FLEN)
-    character(len=*), allocatable, intent(inout) :: arr(:)
-    character(len=*),              intent(in)    :: s
-    logical,                       intent(inout) :: trunc_field
-    integer,                       intent(in)    :: FLEN
-    character(len=FLEN), allocatable :: tmp(:)
-    integer :: n, take
-    n = size(arr)
-    allocate(tmp(n+1))
-    if (n > 0) tmp(1:n) = arr
-    take = min(len_trim(s), FLEN)
-    tmp(n+1) = ' '
-    if (take > 0) tmp(n+1)(1:take) = s(1:take)
-    if (len_trim(s) > FLEN) trunc_field = .true.
-    call move_alloc(tmp, arr)
-end subroutine append_str_fixed
+subroutine build_string_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23)
+    character(len=*), intent(in) :: s1
+    character(len=*), intent(in), optional :: s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23
+    character(len=*), intent(out), allocatable :: arr(:)
+    integer :: n
+    allocate(arr(1))
+    n = 1
+    arr(1) = s1
+    if (present(s2)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s2; end if
+    if (present(s3)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s3; end if
+    if (present(s4)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s4; end if
+    if (present(s5)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s5; end if
+    if (present(s6)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s6; end if
+    if (present(s7)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s7; end if
+    if (present(s8)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s8; end if
+    if (present(s9)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s9; end if
+    if (present(s10)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s10; end if
+    if (present(s11)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s11; end if
+    if (present(s12)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s12; end if
+    if (present(s13)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s13; end if
+    if (present(s14)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s14; end if
+    if (present(s15)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s15; end if
+    if (present(s16)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s16; end if
+    if (present(s17)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s17; end if
+    if (present(s18)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s18; end if
+    if (present(s19)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s19; end if
+    if (present(s20)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s20; end if
+    if (present(s21)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s21; end if
+    if (present(s22)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s22; end if
+    if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
+end subroutine build_string_array
 
 end module mod_utility

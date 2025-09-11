@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
-use mod_initialization, only: soil_layer_status
+use mod_stray_types, only: soil_layer_status
 use mod_settings, only: params, arg
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
@@ -8,7 +8,6 @@ use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
-use mod_irrigation, only: calculate_daily_irrigation
 use mod_output, only: print_iterations_log
 implicit none
 private
@@ -18,11 +17,11 @@ contains
 
 ! solves soil balance for a single cell in a single day
 ! gets called from mod_sim_loop
-subroutine solve_cell_balance(h_rain, hum_min, wind, h_forecast, h_et0, &!<--weather
-                            & c_id, root_z, kcb, lai, height, cn_pheno, &!<--crop
+subroutine solve_cell_balance(h_rain, h_forecast, h_et0, &!<--weather
+                            & c_id, kcb, lai, height, cn_pheno, &!<--crop
                             & s_id, h_pond, fw, lyr, h_e_24, h_inf_24,  &!<--soil
-                            & h_irr, slope, irr_method, date, cell      )!<--other
-    real(rk), intent(in) :: h_rain, h_et0, root_z, kcb, lai, hum_min, height, wind, h_forecast, slope, cn_pheno
+                            & h_irr, slope, irr_method, date, cell, kc_max, p_raw      )!<--other
+    real(rk), intent(in) :: h_rain, h_et0, kcb, lai, height, h_forecast, slope, cn_pheno, kc_max, p_raw
     integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw
     type(soil_layer_status), intent(inout) :: lyr(:)
@@ -32,23 +31,11 @@ subroutine solve_cell_balance(h_rain, hum_min, wind, h_forecast, h_et0, &!<--wea
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: lyr_n, hr
-    real(rk) :: kc_max, fe, cn, h_runoff, h_next_lyr, h_intercept, dummy_please_remove, few, p_raw, h_rain_net, h_irr_net
+    real(rk) :: fe, cn, h_runoff, h_next_lyr, h_intercept, dummy_please_remove, few, h_rain_net, h_irr_net
     real(rk) :: h_rain_ground, h_irr_above, h_irr_ground
     dummy_please_remove = h_forecast
 
     ! ########## Daily part ##########
-
-    ! Updates lyr%k_expl and lyr%et_frac for each layer according to root depth
-    call distribute_et(root_z, c_id, s_id, date, cell, lyr) 
-
-    ! Calculates irrigation requirements for the day
-    kc_max = fao56_eq72(wind, hum_min, height, kcb)
-    p_raw = adjust_p(h_et0, kc_max, kcb, c_id) ! Note that p_raw is no longer influenced by few (I think fw should have no effect on this; but what about fe?)
-    if (crop_db(c_id)%is_irrig) then ! todo: add a check for irrigation season
-        h_irr = calculate_daily_irrigation(irr_method, lyr, date, s_id, p_raw)
-    else
-        h_irr = 0
-    end if
 
     ! Updates exposed and wetted fractions of soil surface
     fe = get_exposed_fraction(kc_max, kcb, height)
@@ -131,7 +118,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
                                               ! This happens because CN is adjusted for moisture only at the beginning of the day.
                                               ! Even then, CN adjustment limits the % of rain that infiltrates, not the total amount, 
                                               ! , meaning that a very high precipitation would still cause h_ to exceed saturation.
-                                              ! Any excess will be added as ponding. This is done after the iterative part.
+                                              ! Any excess will be added as ponding after the iterative part.
     else ! (lyr_n /= 1)
         h_before_it = lyr%h_ + h_perc ! adds percolation from the previous layer
     end if
@@ -148,7 +135,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
     do i = 1, max(1, params%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
-                !print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", ftoa(h_pond), "mm" ! for testing
+!                print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", h_pond, "mm" ! for testing
                 h_e = evaporate_pond(h_et0)
                 h_inf_pond = min(h_pond, h_sat-h_, soil_db(s_id)%k_sat(1))
             else

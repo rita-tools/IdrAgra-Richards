@@ -1,6 +1,6 @@
 module mod_runoff
 use mod_utility, only: rk
-use mod_initialization, only: soil_layer_status
+use mod_stray_types, only: soil_layer_status
 use mod_databases, only: soil_db, crop_db
 use mod_cn_table, only: cn_table
 implicit none

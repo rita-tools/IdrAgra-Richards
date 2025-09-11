@@ -1,13 +1,14 @@
 program main
 use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile, although other modules works fine doing that. todo: investigate
-use mod_initialization, only: initialize_sim, soil_status, cell_information, print_parameters, &
-                            & print_initial_condition, pad_data_for_warmup
+use mod_initialization, only: initialize_sim, print_parameters, print_initial_condition, pad_data_for_warmup
 use mod_crop, only: crop_time_series
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_arguments, print_arguments_help, options
 use mod_decision_tables, only: debug_decision_tables
+use mod_stray_types, only: soil_status, cell_information
+use mod_technical, only: init_fp
 implicit none
 
     type(weather_time_series) :: weather_ts
@@ -18,6 +19,7 @@ implicit none
     character(len=8) :: exec_time
 
     call system_clock(clock_start)
+    call init_fp()
 
     print *, ''
     print *, "======================================================================="

@@ -18,13 +18,13 @@ GIT_VERSION := $(shell git describe --abbrev=4 --dirty --always --tags)
 FC = gfortran
 
 ifdef debug
-	FFLAGS = -Og -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all -std=f2008 -pedantic -fbacktrace -ffree-form -fstack-arrays -Wsurprising
+	FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens -Wextra -Wmaybe-uninitialized -Wuninitialized
 else
 	FFLAGS = -g -O0 -Wall
 endif
 
 # List of file names, without extension, separated by space
-FILES = mod_getcwd mod_utility mod_spacetime mod_settings mod_databases mod_weather mod_decision_tables mod_crop mod_cn_table mod_initialization mod_output mod_runoff mod_et mod_percolation mod_irrigation mod_solve_balance mod_sim_loop
+FILES = mod_technical mod_utility mod_spacetime mod_stray_types mod_settings mod_databases mod_weather mod_decision_tables mod_crop mod_cn_table mod_runoff mod_et mod_percolation mod_irrigation mod_initialization mod_output mod_solve_balance mod_sim_loop
 
 #### User, don't touch the following line ####
 

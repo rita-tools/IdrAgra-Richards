@@ -1,5 +1,5 @@
 module mod_et
-use mod_initialization, only: soil_layer_status
+use mod_stray_types, only: soil_layer_status
 use mod_settings, only: params
 use mod_utility, only: rk, itoa, ftoa
 use mod_databases, only: soil_db, crop_db, irr_db
@@ -18,11 +18,12 @@ pure function adjust_p(h_et0, kc_max, kcb, c_id) result(p)
 
     ! calculates daily evapotranspiration assuming unlimited water availability
     h_t_pot = kcb * h_et0
-    h_e_pot = (kc_max - kcb) * h_et0 ! Differently from v2, here this evaporation is considered entirely "potential",
+    h_e_pot = (kc_max - kcb) * h_et0 ! Differently from v2, here the evaporation is considered entirely "potential",
                                      ! meaning it is not reduced when few < 1.
                                      ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
                                      ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
-                                     ! On the other hand, few does have an effect on the field's micro-climate. Todo: figure this out at last
+                                     ! On the other hand, few does have an effect on the field's micro-climate. 
+                                     ! Todo: figure this out once and for all!
     p = max(0.1_rk, min(0.8_rk, crop_db(c_id)%p_raw + 0.04_rk * (5._rk- (h_e_pot + h_t_pot))))
 end function adjust_p
 
@@ -107,11 +108,12 @@ end function evaporate_pond
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
     ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
-subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
+subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_average)
     real(rk), intent(in) :: root_z_m ! root length in meters
     integer, intent(in) :: c_id, s_id, cell
     character(len=10), intent(in) :: date
     type(soil_layer_status), intent(inout) :: lyr(:)
+    real(rk), intent(out) :: t_average
     real(rk) :: root_z, depth, sum_w
     real(rk), allocatable :: w(:)
     integer :: i
@@ -133,9 +135,9 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
     do i = 1, size(lyr)
         depth = depth + soil_db(s_id)%thickness(i)
         if (depth >= root_z) then
-            lyr(i)%k_expl = 1._rk- (depth - root_z) / soil_db(s_id)%thickness(i) ! partly explored layer
+            lyr(i)%k_expl = 1._rk - (depth - root_z) / soil_db(s_id)%thickness(i) ! partially explored layer
         else
-            lyr(i)%k_expl = 1._rk                                                ! fully explored layer(s)
+            lyr(i)%k_expl = 1._rk                                                 ! fully explored layer(s)
         end if
         w(i) = get_weight(c_id, depth, soil_db(s_id)%thickness(i), lyr(i)%k_expl)
         sum_w = sum_w + w(i)
@@ -148,8 +150,10 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr)
         print *, "             Further instances of this warning will not be printed."
         warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
+    t_average = 0._rk
     do i = 1, size(lyr)
         lyr(i)%et_frac = w(i) / sum_w
+        t_average = t_average + lyr(i)%et_frac * lyr(i)%h_ / soil_db(s_id)%thickness(i)
     end do
     deallocate (w)
 end subroutine distribute_et

@@ -1,12 +1,12 @@
 module mod_decision_tables
-use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns, &
-                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,      &
-                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes
-use mod_databases, only: soil_db, crop_db
-use mod_settings, only: paths
+use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,    &
+                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,         &
+                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array
+use mod_databases, only: soil_db, crop_db, irr_db
+use mod_settings, only: paths, options, dtbls_column_indices, arg
 implicit none
 private
-public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments
+public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
 
 type keyword
     character(len=32) :: name = ""
@@ -32,155 +32,177 @@ type outcome
 end type outcome
 
 type decision_table
-    character(len=32) :: name = ""              ! Name of the decision table
+    character(len=32) :: name = ""              ! Name of the decision table (i.e. action to be performed)
     type(keyword), allocatable :: kwords(:)     ! List of all the keywords used in the table (e.g. sowdatemin, fc1)
-    type(cond_cell), allocatable :: cond(:,:)   ! List of all the conditions in the table
+    type(cond_cell), allocatable :: cell(:,:)   ! List of all the conditions in the table
     type(outcome) :: out                        ! Boolean and numeric decision. Could be expanded.
     logical :: returns_amount = .false.         ! .true. if the decision table has an "amount" column (e.g. irrigation amount)
-    character(len=32), allocatable :: amounts(:)! Lists the decision amounts for each row, if the table has an "amount" column.
+    character(len=64), allocatable :: amounts(:)! Lists the decision amounts for each row, if the table has an "amount" column.
 end type decision_table
 
 type(decision_table), allocatable :: dtbls(:) ! accessible at the module level
 
+interface update_dtbls_argument
+    module procedure update_arg_real
+    module procedure update_arg_int
+end interface
+
 ! NOTE: in the context of decision tables, arguments are always real(rk) values.
-! This means that logical and integer arguments must be converted to rk. todo: will there ever be any such arguments?
+! This means that logical and integer arguments must be converted to rk. todo: will there ever be logical arguments?
 contains
 
 subroutine import_decision_tables(filename)
-    use, intrinsic :: iso_fortran_env, only: int32
-    implicit none
     character(len=*), intent(in) :: filename
 
-    integer :: unit, ios, i,n_cols
-    integer :: t, n_tables
+    integer :: unit, ios, i
     character(len=2048) :: line
-    character(len=128), allocatable :: tok(:)
     logical :: header_seen
+    integer :: n_cols
 
-    ! Per-action bookkeeping (first pass)
+    character(len=256), allocatable :: tok(:) ! lines are split into tokens according to quotes
+
+    ! per-action (first pass)
     character(len=32), allocatable :: actions(:)
     integer,            allocatable :: count_rows(:)
     logical,            allocatable :: uses_amount(:)
 
-    ! Per-action while filling (second pass)
+    ! per-action (second pass)
     integer,            allocatable :: next_row(:)
 
-    ! Column indices (fixed header)
+    ! column indices found in the header
     integer :: icol_action, icol_out1, icol_out2, icol_out3
-    integer :: icol_first_cond, ncond_cols, c, r, idx
 
-    ! For splitting cells into same-arg conditions
-    character(len=64), allocatable :: parts(:)
-    character(len=128), allocatable :: cell
+    ! canonical list & mapping
+    character(len=32),  allocatable :: default_names(:)     ! e.g., DOY,GDD,h_pond,h_lyr1,h_forecast,sim_mode,t_soil_weighted
+    integer,            allocatable :: map_canon_to_file(:) ! length = n_canon; 0 if missing from file
+    integer :: n_canon, j, pos
+
+    ! row filling
+    integer :: t, r, c
+    character(len=256), allocatable :: cell ! Tokens are split into cells according to 
+    character(len=130), allocatable :: parts(:)
     character(len=2) :: sign
     character(len=128) :: val
 
-    ! ---------- First pass: read header, collect unique Actions and row counts ----------
+    ! ---------- build canonical list ----------
+    call build_string_array(default_names, &
+         'DOY','GDD','h_pond','h_lyr1','h_forecast','t_soil_weighted','temp_avg','irr_method')
+    n_canon = size(default_names)
+    call set_canonical_indices(default_names, options%dtbls_col_idx, options%dtbls_col_n)
+
+    ! ---------- first pass: header + counts ----------
     header_seen = .false.
     allocate(actions(0), count_rows(0), uses_amount(0))
 
-    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    open(newunit=unit, file=trim(filename), status='old', action='read', iostat=ios)
     if (ios /= 0) then
         print *, 'Error opening ', trim(filename)
         return
     end if
 
-    icol_action = -1
+    icol_action = 0; icol_out1 = 0; icol_out2 = 0; icol_out3 = 0
     do
-        read(unit, '(A)', iostat=ios) line
+        read(unit,'(A)',iostat=ios) line
+        call clean_whitespace(line)
+
         if (ios /= 0) exit
         if (is_comment_or_blank(line)) cycle
 
         
         if (.not. header_seen) then
-            ! Expect the standard header: Action Out1 Out2 Out3 DOY GDD h_pond h_lyr1 h_forecast sim_mode
+            ! header row can't be parsed by quotes - use split_into_tokens instead
             allocate(tok(99)) ! Arbitrary size todo: make dynamic
             call split_into_tokens(line, tok, n_cols)
+
             icol_action = find_col(tok, 'action')
             icol_out1   = find_col(tok, 'out1')
             icol_out2   = find_col(tok, 'out2')
             icol_out3   = find_col(tok, 'out3')
-            icol_first_cond = find_col(tok, 'doy')
-            if (icol_action /= 1 .or. icol_out1 /= 2 .or. icol_out2 /= 3 .or. icol_out3 /= 4 .or. icol_first_cond /= 5) then
-                print *, 'Error: unexpected header order in decision tables.'
-                print *, '       Saw:', ( ' '//trim(tok(i)), i=1,size(tok) )
-                close(unit); call pause_and_stop()
+            if (icol_action == 0 .or. icol_out1 == 0 .or. icol_out2 == 0 .or. icol_out3 == 0) then
+                print *, 'Error: header must contain Action, Out1, Out2, Out3.'
+                call pause_and_stop()
             end if
-            ncond_cols = n_cols - 4
+
+            ! Build map from canonical list -> header file column index (0 if missing)
+            allocate(map_canon_to_file(n_canon)); map_canon_to_file = 0
+            do j = 1, n_canon
+                pos = find_col(tok, default_names(j))
+                if (pos > 0) then
+                    map_canon_to_file(j) = pos
+                else
+                    print *, 'Warning: column "', trim(default_names(j)), '" not found in decision tables file. You are either:'
+                    print *, '         1) not using a possible argument (this is OK - it will be treated as dontcare), or'
+                    print *, '         2) using a non-standard column name (there might be a typo in the header).'
+                    map_canon_to_file(j) = 0
+                end if
+            end do
+
             header_seen = .true.
-            deallocate(tok)
             cycle
         end if
 
-        ! Data row
+        ! data row
         call parse_by_quotes(line, tok)
         if (size(tok) /= n_cols) then
-        print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
-        close(unit); call pause_and_stop()
+            print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+            call pause_and_stop()
         end if
 
         cell = tok(icol_action)
-        idx = find_action(actions, cell)
-        if (idx == 0) then
-        call append_action(actions, count_rows, uses_amount, cell)
-        idx = size(actions)
+        pos  = find_action(actions, cell)
+        if (pos == 0) then
+            call append_action(actions, count_rows, uses_amount, cell)
+            pos = size(actions)
         end if
-        count_rows(idx) = count_rows(idx) + 1
+        count_rows(pos) = count_rows(pos) + 1
 
-        if ((tok(icol_out1)) /= '-') uses_amount(idx) = .true.
+        if (tok(icol_out1) /= '-') uses_amount(pos) = .true.
     end do
-    close(unit)
 
     if (.not. header_seen) then
         print *, 'Error: no header found in ', trim(filename)
         call pause_and_stop()
     end if
 
-    ! ---------- Allocate dtbls per action ----------
-    n_tables = size(actions)
-    if (n_tables == 0) then
-        print *, 'Warning - no data rows found in ', trim(filename)
-        return
-    end if
+    ! ---------- allocate dtbls per action (canonical width) ----------
+    if (allocated(dtbls)) deallocate(dtbls)
+    allocate(dtbls(size(actions)))
 
-    allocate(dtbls(n_tables))
-    do t = 1, n_tables
+    do t = 1, size(actions)
         dtbls(t)%name = lower_case(actions(t))
         dtbls(t)%returns_amount = uses_amount(t)
         if (uses_amount(t)) allocate(dtbls(t)%amounts(count_rows(t)))
-        allocate(dtbls(t)%cond(count_rows(t), ncond_cols))
+        allocate(dtbls(t)%cell(count_rows(t), n_canon))   ! FULL canonical width
+        ! initialize missing columns to dontcare on all rows? We'll set per-cell while filling rows
     end do
 
-    ! ---------- Second pass: fill tables ----------
-    allocate(next_row(n_tables)); next_row = 0
-    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        print *, 'Error reopening ', trim(filename)
-        return
-    end if
-
+    ! ---------- second pass: fill ----------
+    allocate(next_row(size(actions))); next_row = 0
+    rewind(unit)
     header_seen = .false.
+
     do
-        read(unit, '(A)', iostat=ios) line
+        read(unit,'(A)',iostat=ios) line
         if (ios /= 0) exit
         if (is_comment_or_blank(line)) cycle
 
         call parse_by_quotes(line, tok)
         if (.not. header_seen) then
-        header_seen = .true.; cycle
+            header_seen = .true.
+            cycle
         end if
 
         if (size(tok) /= n_cols) then
-        print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
-        close(unit); call pause_and_stop()
+            print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+            call pause_and_stop()
         end if
 
-        ! Which table?
+        ! which table (by Action)
         cell = tok(icol_action)
         t = find_action(actions, cell)
         if (t == 0) then
-        print *, 'Internal error: unknown action ', trim(cell)
-        close(unit); call pause_and_stop()
+            print *, 'Internal error: unknown action: "', trim(cell),'".'
+            call pause_and_stop()
         end if
 
         next_row(t) = next_row(t) + 1
@@ -189,46 +211,71 @@ subroutine import_decision_tables(filename)
         ! Out1 as amount (if used)
         if (dtbls(t)%returns_amount) dtbls(t)%amounts(r) = tok(icol_out1)
 
-        ! Condition columns: 5..n_cols
-        do c = 1, ncond_cols
-        cell = tok(4 + c)
-        call clean_whitespace(cell)
+        ! loop canonical columns j = 1..n_canon
+        do j = 1, n_canon
+            c = j
+            if (map_canon_to_file(j) == 0) then
+                ! column absent in the file -> treat as dontcare
+                dtbls(t)%cell(r,c)%dontcare = .true.
+                if (allocated(dtbls(t)%cell(r,c)%items)) deallocate(dtbls(t)%cell(r,c)%items)
+                cycle
+            end if
 
-        ! dontcare
-        if (cell == '-' .or. cell == '~' .or. cell == '') then
-            dtbls(t)%cond(r,c)%dontcare = .true.
-            if (allocated(dtbls(t)%cond(r,c)%items)) deallocate(dtbls(t)%cond(r,c)%items)
-            cycle
-        end if
+            cell = tok(map_canon_to_file(j))
 
-        ! Split by AND/& → parts(:)
-        call split_cell_conditions(cell, parts)
+            if (cell == '-' .or. cell == '~' .or. cell == '') then
+                dtbls(t)%cell(r,c)%dontcare = .true.
+                if (allocated(dtbls(t)%cell(r,c)%items)) deallocate(dtbls(t)%cell(r,c)%items)
+                cycle
+            end if
 
-        ! Allocate items and fill
-        if (allocated(dtbls(t)%cond(r,c)%items)) deallocate(dtbls(t)%cond(r,c)%items)
-        allocate(dtbls(t)%cond(r,c)%items(size(parts)))
-        do i = 1, size(parts)
-            call parse_sign_and_value(trim(parts(i)), sign, val)
-            dtbls(t)%cond(r,c)%items(i)%sign  = trim(sign)
-            dtbls(t)%cond(r,c)%items(i)%value = trim(val)
-        end do
-        deallocate(parts)
+            call split_cell_conditions(cell, parts)
+
+            if (allocated(dtbls(t)%cell(r,c)%items)) deallocate(dtbls(t)%cell(r,c)%items)
+            allocate(dtbls(t)%cell(r,c)%items(size(parts)))
+            do i = 1, size(parts)
+                call parse_sign_and_value(trim(parts(i)), sign, val)
+                dtbls(t)%cell(r,c)%items(i)%sign  = trim(sign)
+                dtbls(t)%cell(r,c)%items(i)%value = trim(val)
+            end do
+            deallocate(parts)
         end do
     end do
     close(unit)
 
-    ! ---------- Per-table: collect unique keywords from conditions ----------
-    do t = 1, n_tables
+    ! ---------- keywords per table (unchanged logic; works on canonical columns) ----------
+    do t = 1, size(dtbls)
         call collect_keywords_from_table(dtbls(t))
     end do
-
 end subroutine import_decision_tables
+
+subroutine set_canonical_indices(names, idx, ncanon)
+  character(len=32), intent(in) :: names(:)
+  type(dtbls_column_indices), intent(out) :: idx
+  integer, intent(out) :: ncanon
+  integer :: i
+  idx = dtbls_column_indices()   ! zero everything
+  ncanon = size(names)
+  do i = 1, ncanon
+    select case (lower_case(names(i)))
+    case('doy');             idx%doy = i
+    case('gdd');             idx%gdd = i
+    case('h_pond');          idx%h_pond = i
+    case('h_lyr1','h_lyr_1');idx%h_lyr1 = i
+    case('h_forecast');      idx%h_forecast = i
+    case('t_soil_weighted'); idx%t_soil_weighted = i
+    case('temp_avg');        idx%temp_avg = i
+    case('irr_method');      idx%irr_method = i
+    case default
+        print *, 'Warning: no matching options%dtbls_col_idx field for canonical decision table column name "', names(i), '".'
+    end select
+  end do
+end subroutine set_canonical_indices
 
 logical pure function is_comment_or_blank(s)
     character(len=*), intent(in) :: s
     character(len=:), allocatable :: x
     x = s
-    call clean_whitespace(x)
     is_comment_or_blank = (len_trim(x) == 0) .or. (x(1:1) == '#')
 end function is_comment_or_blank
 
@@ -243,14 +290,14 @@ integer pure function find_col(cols, name) result(idx)
     end do
 end function find_col
 
-integer pure function find_action(arr, a) result(idx)
+pure function find_action(arr, a) result(idx)
     character(len=*), intent(in) :: arr(:), a
-    integer :: k
+    integer :: k, idx
     idx = 0
     do k = 1, size(arr)
-    if (trim(arr(k)) == trim(a)) then
-        idx = k; return
-    end if
+        if (trim(lower_case(arr(k))) == trim(lower_case(a))) then
+            idx = k; return
+        end if
     end do
 end function find_action
 
@@ -270,12 +317,11 @@ subroutine append_action(arr, cnt, use, a)
     call move_alloc(tmpa, arr); call move_alloc(tmpc, cnt); call move_alloc(tmpu, use)
 end subroutine append_action
 
-
 ! Split a string on 'AND' (case-insensitive) or '&', return trimmed parts(:)
 subroutine split_cell_conditions(cell, parts)
     character(len=*), intent(in)  :: cell
-    character(len=64), allocatable :: parts(:)
-    character(len=64) :: work, left, right
+    character(len=130), allocatable :: parts(:)
+    character(len=130) :: work, left, right
     integer :: pos_and, pos_amp, p
     logical :: did
     work = trim(cell)
@@ -312,14 +358,13 @@ subroutine collect_keywords_from_table(tab)
     character(len=128) :: valstr
     integer :: splitpos
 
-
     allocate(acc(0))
-    do r = 1, size(tab%cond,1)
-        do c = 1, size(tab%cond,2)
-        if (tab%cond(r,c)%dontcare) cycle
-        if (.not. allocated(tab%cond(r,c)%items)) cycle
-        do k = 1, size(tab%cond(r,c)%items)
-            valstr = tab%cond(r,c)%items(k)%value
+    do r = 1, size(tab%cell,1)
+        do c = 1, size(tab%cell,2)
+        if (tab%cell(r,c)%dontcare) cycle
+        if (.not. allocated(tab%cell(r,c)%items)) cycle
+        do k = 1, size(tab%cell(r,c)%items)
+            valstr = tab%cell(r,c)%items(k)%value
             ! Optionally split a simple binary expression into two fragments
             splitpos = max( index(valstr,'+'), index(valstr,'-'), index(valstr,'*'), index(valstr,'/'), index(valstr,'^') )
             if (allocated(frag)) deallocate(frag)
@@ -332,7 +377,7 @@ subroutine collect_keywords_from_table(tab)
             end if
 
             do j = 1, size(frag)
-            call clean_whitespace(frag(j))
+
             read(frag(j), *, iostat=ios) dummy
             if (ios == 0) cycle                 ! number => not a keyword
             if (frag(j) == '' .or. frag(j) == '-' .or. frag(j) == '~') cycle
@@ -355,13 +400,18 @@ subroutine collect_keywords_from_table(tab)
     end if
 end subroutine collect_keywords_from_table
 
-subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, decision_amount, c_id, s_id)
+subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, decision_amount, &
+                                 & c_id, s_id, irr_method, et_frac, p_raw, sim_mode              )!<-- optional input arguments
     character(len=*), intent(in) :: name
     real(rk), intent(in) :: arguments(:)
     integer, intent(in) :: cell_n
     character(len=10), intent(in) :: date
     integer, optional, intent(in) :: s_id              ! Soil id (might be needed for some decisions, e.g. looking up the vol. water content at field capacity)
     integer, optional, intent(in) :: c_id              ! Crop id (might be needed for some decisions, e.g. looking up crop parameters))
+    integer, optional, intent(in) :: irr_method        ! Irrigation method id
+    integer, optional, intent(in) :: sim_mode          ! simulation mode code (1-4)
+    real(rk), optional, intent(in) :: et_frac(:)
+    real(rk), optional, intent(in) :: p_raw
     logical, intent(out) :: decision_bool              ! yes/no decision - always returned
     real(rk), optional, intent(out) :: decision_amount ! numeric decision - optional for certain decisions (e.g. if irrigate == .true., decide irrigation amount)
 
@@ -380,30 +430,40 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
 
     ! Interprets all the keywords used in the decision table, assigning them numerical values. 
     ! NOTE: keywords are not to be confused with table's arguments (i.e. columns).
-    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value, s_id=s_id, c_id=c_id)
+    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value,                              &
+                                & s_id=s_id, c_id=c_id, p_raw=p_raw, irr_method=irr_method, et_frac=et_frac)
 
     ! Compares arguments with conditions indicated on the table; performs the action when a full set of condition is satisfied
-    do r = 1, size(table%cond, dim=1)
-        do c = 1, size(table%cond, dim=2)
-
-            if (table%cond(r,c)%dontcare) then
-                table%cond(r,c)%is_satisfied = .true.
+    do r = 1, size(table%cell, dim=1)
+        do c = 1, size(table%cell, dim=2)
+            if (table%cell(r,c)%dontcare) then
+                table%cell(r,c)%is_satisfied = .true.
             else
-                do i = 1, size(table%cond(r,c)%items)
-                    call compare_condition(arguments(c), table%kwords(:)%name, table%kwords(:)%value, table%cond(r,c)%items(i))
+                table%cell(r,c)%items(:)%is_satisfied = .false.
+                do i = 1, size(table%cell(r,c)%items)
+                    call compare_condition(arguments(c), table%kwords(:)%name, table%kwords(:)%value, table%cell(r,c)%items(i))
+                    if (t == 3 .and. r == 2) then
+!print*,'Comparing arg(', c, ')=', arguments(c), ' with cond ',table%cell(r,c)%items(i)%sign,trim(table%cell(r,c)%items(i)%value)&
+!&, ' => is_satisfied =', table%cell(r,c)%items(i)%is_satisfied
+                    end if
+                    if (all(table%cell(r,c)%items(:)%is_satisfied)) then
+                        table%cell(r,c)%is_satisfied = .true.
+                    else
+                        table%cell(r,c)%is_satisfied = .false.
+                    end if
                 end do
-                if (all(table%cond(r,c)%items(:)%is_satisfied)) table%cond(r,c)%is_satisfied = .true.
             end if
 
+            if (.not. table%cell(r,c)%is_satisfied) exit ! skips to next row if any condition in this row is not satisfied (avoids unnecessary checks in long tables)
         end do
 
-        if (all(table%cond(r,:)%is_satisfied)) then
+        if (all(table%cell(r,:)%is_satisfied)) then
             table%out%perform_action = .true.
             print *, date, ' - Decided to perform action "', trim(name), '" [',trim(adjustl(itoa(r))),'] in cell', itoa(cell_n)
-            if (present(decision_amount)) then
-                ! If the decision table has an "amount" column, assign the value to decision_amount
+            if (table%returns_amount) then
+                ! If the decision table has an "amount" column, assign the value to decision_amount todo needs fixing
                 ! table%out%amount = ...
-                table%out%amount = no_value
+                read(table%amounts(r), *) table%out%amount
                 print *, "Decision amount:", table%out%amount
             end if
             exit ! exits the loop early after deciding to perform the action
@@ -461,34 +521,33 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
     character(len=64), allocatable :: part(:)
     real(rk), allocatable :: val(:)
 
-    ! By default, assumes that the string is a single value
     allocate(part(1), val(1))
     part(1) = string
+    val(1)  = 0.0_rk
 
-    ! Checks if the string contains operators (+, -, *, /, ^)
+    ! Find operator (single-operator expressions)
     split = max(index(string, '+'), index(string, '-'), index(string, '*'), index(string, '/'), index(string, '^'))
 
-    if (split > 0) then ! We're dealing with an expression
+    if (split > 0) then
         expr = string
         operator = string(split:split)
         deallocate(part, val)
         allocate(part(2), val(2))
+        val = 0.0_rk
         call split_string(expr, operator, part(1), part(2))
     end if
 
     do i = 1, size(part)
-        ! Tries to read the part as a number
-        read(part(i), *, iostat=ios) num_value
-
-        ! If it can't be read as a number, its either a keyword or a mistyped value
+        ! 1) Try numeric
+        read(part(i), *, iostat=ios) val(i)
         if (ios /= 0) then
-            ! Tries to find the keyword in the list of keywords
-            kword_idx = find_key(kwords_names, trim((part(i))))
+            ! 2) Try keyword
+            kword_idx = find_key(kwords_names, trim(part(i)))
             if (kword_idx > 0) then
                 val(i) = kwords_values(kword_idx)
             else
                 print *, 'Error - Unable to parse string "', trim(part(i)), '" as a numeric value or keyword.'
-                print *, '        i.e. it appears to be a non-numeric string not present in the keyword list.'
+                print *, '        It appears to be a non-numeric string not present in the keyword list.'
                 call pause_and_stop()
             end if
         end if
@@ -496,7 +555,7 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
 
     if (size(part) == 1) then
         num_value = val(1)
-    else if (size(part) == 2) then
+    else
         num_value = solve_simple_math(val(1), operator, val(2))
     end if
 end subroutine parse_condition_string
@@ -514,12 +573,18 @@ function find_key(keys, search_key) result(out_key)
     end do
 end function find_key
 
-subroutine keywords_to_real_values(keywords, values, s_id, c_id)
+subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_frac, p_raw)
     character(len=32), intent(in) :: keywords(:)
-    integer, intent(in), optional :: s_id, c_id
+    integer, intent(in), optional :: s_id, c_id, irr_method
+    real(rk), intent(in), optional :: p_raw, et_frac(:)
     real(rk), intent(out) :: values(:)
 
     integer :: i
+
+    ! In verbose mode, makes sure that the optional arguments needed to access the keywords were passed to the subroutine
+    if (arg%verbose) then 
+        call check_keyword_accessibility(keywords, s_id, c_id, irr_method, et_frac, p_raw)
+    end if
 
     do i = 1, size(keywords)
         select case (trim(lower_case(keywords(i))))
@@ -535,6 +600,20 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id)
                 values(i) = crop_db(c_id)%harv_date_max
             case('gddmaturity')
                 values(i) = maxval(crop_db(c_id)%gdd_prog(:))
+            case('t_trigger')
+                values(i) = calc_t_trigger(s_id, irr_method, et_frac, p_raw)
+            case('t_sat')
+                values(i) = calc_t_weighted(et_frac, soil_db(s_id)%t_sat(:))
+            case('temp_lim')
+                values(i) = crop_db(c_id)%temp_lim
+            case('temp_crit')
+                values(i) = crop_db(c_id)%temp_crit
+            case('temp_cutoff')
+                values(i) = crop_db(c_id)%temp_cutoff
+            case('temp_base')
+                values(i) = crop_db(c_id)%temp_base
+            case('irr_method')
+                values(i) = real(irr_method, rk)
             case default
                 print *, "Error - Couldn't assign a value to keyword '", trim(keywords(i)), "' when interpreting decision table."
                 print *, "        Doublecheck that the keyword is spelled correctly."
@@ -547,25 +626,92 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id)
     end do
 end subroutine keywords_to_real_values
 
-!subroutine fill_dtbl_arguments(table_name, in_array, full_array)
- !   character(len=*), intent(in) :: table_name
-  !  real(rk), allocatable, intent(in) :: in_array(:)
-  !  real(rk), allocatable, intent(out) :: full_array(:)
+subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, p_raw)
+    implicit none
+    character(len=*), intent(in) :: kwords(:)
+    integer,           intent(in), optional :: s_id, c_id, irr_method
+    real(rk),          intent(in), optional :: p_raw, et_frac(:)
 
-  !  type(decision_table) :: t
-    ! find table with name == table_name
+    ! A small, explicit spec for what each keyword requires
+    type :: kw_reqs
+        logical :: known = .false.
+        logical :: sid   = .false.
+        logical :: cid   = .false.
+        logical :: irr   = .false.
+        logical :: et    = .false.
+        logical :: praw  = .false.
+    end type kw_reqs
 
-  !  t = dtbls(findloc(dtbls%name, name, dim=1))
-    
-  !  t%
+    integer :: i
+    character(len=32) :: kw
+    type(kw_reqs) :: req
+    logical :: has_sid, has_cid, has_irr, has_et, has_praw
 
-    ! look up which arguments it needs
-    ! --> assuming that it received the correct arguments, distribute them according to position in table.
-    !     empty arguments are filled with no_value.
+    ! Presence computed once
+    has_sid  = present(s_id)
+    has_cid  = present(c_id)
+    has_irr  = present(irr_method)
+    has_et   = present(et_frac)
+    has_praw = present(p_raw)
 
-!end subroutine fill_dtbl_arguments
+    do i = 1, size(kwords)
+        kw  = trim(lower_case(kwords(i)))
+        req = keywords_requirements(kw)
 
+        ! Unknown keywords are handled in the main SELECT CASE; skip here.
+        if (.not. req%known) cycle
 
+        if ( (req%sid  .and. .not. has_sid ) .or. &
+             (req%cid  .and. .not. has_cid ) .or. &
+             (req%irr  .and. .not. has_irr ) .or. &
+             (req%et   .and. .not. has_et  ) .or. &
+             (req%praw .and. .not. has_praw) ) then
+
+            print *, "Missing required arguments for keyword '", trim(kw), "':"
+            if (req%sid  .and. .not. has_sid ) print *, "  -> needs s_id"
+            if (req%cid  .and. .not. has_cid ) print *, "  -> needs c_id"
+            if (req%irr  .and. .not. has_irr ) print *, "  -> needs irr_method"
+            if (req%et   .and. .not. has_et  ) print *, "  -> needs et_frac"
+            if (req%praw .and. .not. has_praw) print *, "  -> needs p_raw"
+            print *, "the above variable(s) must be passed to the consult_decision_table subroutine."
+            print *, "Although this keyword is recognized, it might not be possible to use it for all actions"
+            print *, "(e.g., minimum sowing date shouldn't affect irrigation decisions)"
+            print *, "If you think this keyword is relevant for deciding wheter to perform this action, let the developers know."
+            call pause_and_stop()
+        end if
+    end do
+
+contains
+    pure function keywords_requirements(kw_in) result(r)
+        character(len=*), intent(in) :: kw_in
+        type(kw_reqs) :: r
+        character(len=32) :: k
+
+        k = trim(kw_in)
+
+        select case (k)
+            ! Needs soil id only
+            case('h_fc1','h_sat1')
+                r%known = .true.; r%sid = .true.
+
+            ! Needs crop id only
+            case('sowdatemin','sowdelaymax','harvdatemax','gddmaturity')
+                r%known = .true.; r%cid = .true.
+
+            ! Needs soil id + et_frac
+            case('t_sat')
+                r%known = .true.; r%sid = .true.; r%et = .true.
+
+            ! Needs soil id + et_frac + irr_method + p_raw
+            case('t_trigger')
+                r%known = .true.; r%sid = .true.; r%irr = .true.; r%et = .true.; r%praw = .true.
+
+            ! Unknown keyword: leave r%known = .false.
+            case default
+                continue
+        end select
+    end function keywords_requirements
+end subroutine check_keyword_accessibility
 
 subroutine debug_decision_tables(max_rows_to_show)
    ! Print the contents and order of decision tables.
@@ -574,7 +720,7 @@ subroutine debug_decision_tables(max_rows_to_show)
    !   call dump_decision_tables(dtbls)             ! all rows
    !   call dump_decision_tables(dtbls, 5)          ! first 5 rows only
    !
-   integer, intent(in), optional    :: max_rows_to_show
+   integer, intent(in), optional :: max_rows_to_show
 
    integer :: t, r, c, i, nr, nc, ni, rmax
    character(len=128) :: sgn, valstr
@@ -596,9 +742,9 @@ subroutine debug_decision_tables(max_rows_to_show)
    do t = 1, size(dtbls)
       print *
       print '(a,i0,a,a)', 'Table [', t, ']  name = "', trim(dtbls(t)%name), '"'
-      if (allocated(dtbls(t)%cond)) then
-         nr = size(dtbls(t)%cond, 1)
-         nc = size(dtbls(t)%cond, 2)
+      if (allocated(dtbls(t)%cell)) then
+         nr = size(dtbls(t)%cell, 1)
+         nc = size(dtbls(t)%cell, 2)
          print '(a,3(i0,a))', '  cond shape: ', nr, ' x ', nc
       else
          nr = 0; nc = 0; ni = 0
@@ -634,12 +780,12 @@ subroutine debug_decision_tables(max_rows_to_show)
          do c = 1, nc
             piece = ''
 
-            ni = size(dtbls(t)%cond(r,c)%items(:))
+            ni = size(dtbls(t)%cell(r,c)%items(:))
             do i = 1, ni
 
-               valstr = trim(dtbls(t)%cond(r, c)%items(i)%value)
+               valstr = trim(dtbls(t)%cell(r, c)%items(i)%value)
                if (valstr == '' .or. valstr == '-') cycle
-               sgn = trim(dtbls(t)%cond(r, c)%items(i)%sign)
+               sgn = trim(dtbls(t)%cell(r, c)%items(i)%sign)
                if (len_trim(piece) > 0) piece = trim(piece)//' & '
                if (sgn /= '') then
                   piece = trim(piece)//' '//trim(sgn)//' '//trim(valstr)
@@ -671,109 +817,66 @@ subroutine debug_decision_tables(max_rows_to_show)
    print *, '--- end dump ---'
 end subroutine debug_decision_tables
 
-
-subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr_1, h_forecast, sim_mode, &!<--input
-                                & dtbls_args                                      )!<--output
-    real(rk), intent(in) :: gdd, h_pond, h_lyr_1, h_forecast
-    integer, intent(in) :: doy, sim_mode
+pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, &
+                                     & dtbls_args)
+    integer,  intent(in) :: doy, irr_method
+    real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
     real(rk), allocatable, intent(out) :: dtbls_args(:)
-    integer, allocatable, save :: col_idx(:)
 
-    if (.not. allocated(col_idx)) call find_dtbls_columns_order(col_idx)
-
-    allocate(dtbls_args(maxval(col_idx)))
+    allocate(dtbls_args(options%dtbls_col_n))
     dtbls_args = no_value
 
-    dtbls_args(col_idx(1)) = real(doy, kind=rk)
-    dtbls_args(col_idx(2)) = gdd
-    dtbls_args(col_idx(3)) = h_pond
-    dtbls_args(col_idx(4)) = h_lyr_1
-    dtbls_args(col_idx(5)) = h_forecast
-    dtbls_args(col_idx(6)) = real(sim_mode, kind=rk)
+    dtbls_args(options%dtbls_col_idx%doy)             = real(doy, rk)
+    dtbls_args(options%dtbls_col_idx%gdd)             = gdd
+    dtbls_args(options%dtbls_col_idx%h_pond)          = h_pond
+    dtbls_args(options%dtbls_col_idx%h_lyr1)          = h_lyr1
+    dtbls_args(options%dtbls_col_idx%h_forecast)      = h_forecast
+    dtbls_args(options%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
+    dtbls_args(options%dtbls_col_idx%temp_avg)        = temp_avg
+    dtbls_args(options%dtbls_col_idx%irr_method)      = real(irr_method, rk)
+end subroutine
 
-end subroutine fetch_dtbls_arguments
+pure subroutine update_arg_real(args, icol, value)
+  real(rk), intent(inout) :: args(:)
+  integer,  intent(in)    :: icol
+  real(rk), intent(in)    :: value
+  if (icol>=1 .and. icol<=size(args)) args(icol) = value
+end subroutine
 
-subroutine find_dtbls_columns_order(col_idx)
-    integer, allocatable, intent(out) :: col_idx(:)
-    character(len=1024) :: header_line
-    character(len=32), dimension(99) :: column_names ! names of all columns in the dtbls file
-    character(len=32), dimension(95) :: input_names  ! names of argument columns in the dtbls file (excludes the first 4: "action", and numeric 1 2 3)
-    character(len=32), allocatable :: default_names(:)
-    integer :: i, unit, ios, position, col_n, tot_col_n
+pure subroutine update_arg_int(args, icol, ival)
+  real(rk), intent(inout) :: args(:)
+  integer,  intent(in)    :: icol, ival
+  if (icol>=1 .and. icol<=size(args)) args(icol) = real(ival, rk)
+end subroutine
 
-    ! alternative to "default_names = ["DOY", "GDD", "h_pond", "h_lyr1", "h_forecast", "sim_mode" ...]", which is not standard-compliant (strings of different lengths)
-    call build_character_array(default_names, "DOY", "GDD", "h_pond", "h_lyr1", "h_forecast", "sim_mode")
+! todo: verify logic
+pure function calc_t_trigger(s_id, method, et_frac, p) result(t_trigger)
+    integer, intent(in) :: s_id, method
+    real(rk), intent(in) :: et_frac(:), p
+    real(rk) :: thickness, h_fc, h_wp, raw, h_trigger_lyr, t_trigger
+    integer :: i
 
-    ! reads the first line of paths%dtbls_file and fill column_names(:) (call normalize_whitespace and then parse using spaces)
-    ! todo: eventually do it some other way that doesn't require to access the file here (input files are not supposed to be needed after initialization)
-    open(newunit=unit, file=trim(paths%dtbls), status='old', action='read')
-    read(unit, '(A)', iostat=ios) header_line
-    if (ios /= 0) then
-        print *, "Error: unable to read the first line of ", trim(paths%dtbls)
-        call pause_and_stop()
-    end if
-    close(unit)
-    call split_into_tokens(header_line, column_names, tot_col_n)
-
-    input_names(:) = column_names(5:)
-    col_n = tot_col_n - 4
-
-    ! checks if column_names are in the expected (hard-coded) order
-    if (col_n /= size(default_names)) then ! todo: make it so that it is acceptable to have LESS columns than default_names, so that newer idragra versions can deal with older input files.
-        print *, "Error: detected", itoa(col_n), "columns in decision tables files, but expected", itoa(size(default_names))
-        print *, "Doublecheck the first row of ", trim(paths%dtbls)
-        call pause_and_stop()
-    end if
-    allocate(col_idx(col_n))
-    do i = 1, col_n
-        if (input_names(i) == default_names(i)) then
-            col_idx(i) = i
-        else
-            position = findloc(default_names(:), input_names(i), dim=1, back=.false.)
-            if (position == 0) then
-                print *, 'Error: "', trim(input_names(i)), '" in ', trim(paths%dtbls),' is not a recognized column name.'
-                print *, "The accepted names are: ", default_names(:), " (order can vary)."
-                call pause_and_stop()
-            end if
-            if (position /= findloc(default_names(:), input_names(i), dim=1, back=.true.)) then
-                print *, "Error: it seems that column named x appears twice in the dtbls file. Please fix the table header."
-                call pause_and_stop()
-            end if
-            col_idx(i) = position
-        end if
+    t_trigger = 0
+    do i = 1, soil_db(s_id)%num_layers
+        thickness = soil_db(s_id)%thickness(i)
+        h_fc = soil_db(s_id)%t_fc(i) * thickness
+        h_wp = soil_db(s_id)%t_wp(i) * thickness
+        raw = (h_fc - h_wp) * p
+        h_trigger_lyr = (h_fc - raw * irr_db(method)%trigger) * et_frac(i) ! et_frac is used as weight
+        t_trigger = t_trigger + h_trigger_lyr / thickness
     end do
-end subroutine find_dtbls_columns_order
+end function
 
-subroutine build_character_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23)
-    character(len=*), intent(in) :: s1
-    character(len=*), intent(in), optional :: s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23
-    character(len=*), intent(out), allocatable :: arr(:)
-    integer :: n
-    allocate(arr(1))
-    n = 1
-    arr(1) = s1
-    if (present(s2)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s2; end if
-    if (present(s3)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s3; end if
-    if (present(s4)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s4; end if
-    if (present(s5)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s5; end if
-    if (present(s6)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s6; end if
-    if (present(s7)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s7; end if
-    if (present(s8)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s8; end if
-    if (present(s9)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s9; end if
-    if (present(s10)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s10; end if
-    if (present(s11)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s11; end if
-    if (present(s12)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s12; end if
-    if (present(s13)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s13; end if
-    if (present(s14)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s14; end if
-    if (present(s15)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s15; end if
-    if (present(s16)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s16; end if
-    if (present(s17)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s17; end if
-    if (present(s18)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s18; end if
-    if (present(s19)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s19; end if
-    if (present(s20)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s20; end if
-    if (present(s21)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s21; end if
-    if (present(s22)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s22; end if
-    if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
-end subroutine build_character_array
+! Using the current et_frac as weight, averages the value of theta (volumetric water content) throughout the profile.
+pure function calc_t_weighted(et_frac, t_layers) result(t_weighted)
+    real(rk), intent(in) :: et_frac(:), t_layers(:)
+    real(rk) :: t_weighted
+    integer :: i
+
+    t_weighted = 0
+    do i = 1, size(t_layers)
+        t_weighted = t_weighted + t_layers(i) * et_frac(i)
+    end do
+end function calc_t_weighted
 
 end module mod_decision_tables

@@ -4,7 +4,7 @@ use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_i
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg
+public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg, dtbls_column_indices
 
 type parameters
     real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
@@ -48,6 +48,12 @@ type file_paths
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
+! Set once in import_decision_tables() and used throughout the simulation
+type dtbls_column_indices
+    integer :: doy = 0, gdd = 0, h_pond = 0, h_lyr1 = 0, h_forecast = 0, t_soil_weighted = 0
+    integer :: temp_avg = 0, irr_method = 0
+end type
+
 type simulation_options
     ! read in input
     character(len=32) :: proj_name          ! name of the project 
@@ -62,15 +68,17 @@ type simulation_options
     integer :: warmup_years = 0             ! number of warmup years to run before starting the actual simulation.
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
 
-    ! calculated at runtime
+    ! filled at runtime
     integer :: sim_length
     integer :: tot_cells
     integer :: warmup_days
+    type(dtbls_column_indices) :: dtbls_col_idx ! Indices of the columns in the decision tables
+    integer :: dtbls_col_n = 0                  ! Canonical number of columns in decision tables - set in import_decision_tables()
 end type
 type(simulation_options) :: options !GLOBAL VARIABLE!
 
 type command_line_arguments
-    logical :: verbose         ! "debug mode"; prints extra information on screen and in output
+    logical :: verbose         ! "debug mode"; prints extra information on screen and in output ! todo: consider splitting this into "verbose" and "cautious", where cautious handes time-consuming checks (e.g. file format, arguments present ik keyword evaluation) and verbose is all about printing more stuff
     logical :: succint         ! Prints minimal outputs, i.e. only those related to irrigation
     logical :: help            ! Prints information regarding possible arguments on startup
     logical :: preview         ! Prints all parameters on screen after finishing initialization

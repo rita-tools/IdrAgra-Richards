@@ -6,17 +6,36 @@ yes			= SowDateMin + SowDelayMax      		-		-		-
 
 
 TableName = harvest	# if a crop is growing and at least one set of conditions is fulfilled, harvest it.
-Decision		DOY		GDD		h_pond	h_lyr1		h_forecast
-yes			= HarvDateMax	-		-	-		-
-yes			< HarvDateMax	= GddMaturity	<= 0	<= h_fc1	-
-yes			< HarvDateMax   GddMaturity	<= 0	<= h_sat1	> 10
+Decision		DOY		GDD			h_pond	h_lyr1		h_forecast
+yes			= HarvDateMax	-			-	-		-
+yes			< HarvDateMax	= GddMaturity		<= 0	<= h_fc1	-
+yes			< HarvDateMax   GddMaturity		<= 0	<= h_sat1	> 10
 
 
 TableName = irrigate
-Decision	Amount	sim_mode	h_soil		DOY			DOY
-yes		to_fc	2		<= trigger	<= irrigation_end	>= irrigation_start
-yes		fixed	4		-		-			-
-yes		50	-		-		-			-
+Decision	Amount	sim_mode	h_soil		DOY
+yes		to_fc	2		<= trigger	<= irrigation_end AND >= irrigation_start
+yes		fixed	4		-		-
+yes		50	-		-		-
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ################################################################# <-- end of file
 Comments below
@@ -74,3 +93,7 @@ Where "argument_list" is the runtime value of this table's columns, for example:
 	    ...
 
 Similarly to the rest of the code, the .txt is read only once during initialization, and tables are imported for later use.
+
+SVILUPPI FUTURI
+- colonne unificate per tutte le tabelle --> in pratica un unico tabellone, dove "decision" può essere sow/harvest/irrigate... 
+- parsing racchiudendo le celle in virgolette

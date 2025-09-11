@@ -3,7 +3,7 @@ use mod_databases, only: land_db, crop_db
 use mod_utility, only: rk, pi, no_value, pause_and_stop, itoa, no_value_i
 use mod_spacetime, only: get_daylight_hrs
 use mod_decision_tables, only: consult_decision_table
-use mod_settings, only: options
+use mod_settings, only: options, params
 implicit none
 private
 public :: update_daily_pheno, initialize_crop_ts, crop_time_series
@@ -69,10 +69,7 @@ subroutine set_baresoil(c_ts, day, cell)
     c_ts%vern_days(day, cell) = 0
 end subroutine
 
-subroutine update_daily_pheno(temp_max, temp_min,        &!<--weather
-                            & c_ts,                                    &!<--crop
-                            & s_id,                   &!<--soil
-                            & l_id, doy, latitude, date, c, d, dtbls_args)!<--other
+subroutine update_daily_pheno(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts)
     real(rk), intent(in) :: temp_max, temp_min, latitude
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: s_id, l_id, doy, c, d
@@ -80,22 +77,31 @@ subroutine update_daily_pheno(temp_max, temp_min,        &!<--weather
     type(crop_time_series), intent(inout) :: c_ts
 
     real(rk) :: gdd_day, vern_k, photo_k, dlh, temp_ave, gdd_old, gdd, vern_days
-    logical :: harvesting, sowing
+    logical :: harvesting, sowing, is_growing
     integer :: next_c_id, c_id
 
+    ! Todo: define the difference between sowing and emergence. Is the crop "growing" right after sowing? Or is there a "germinating" stage?
+    !   Consider defining a "status" variable that can alternate between bare - germinating - growing - senescing.
+    !   This way e.g. irrigation can be triggered only when growing - excluding germination and senescence.
+
+    ! Set some values as previous day, with special case for beginning of simulation todo: how does this tie in with warmup?
     if (d > 1) then
         gdd_old = c_ts%gdd(d-1,c)
+        c_id = c_ts%id(d-1,c)
+        vern_days = c_ts%vern_days(d-1,c)
+        is_growing = c_ts%is_growing(d-1,c)
     else
         gdd_old = 0._rk
+        c_id = c_ts%id(1,c)
+        vern_days = c_ts%vern_days(1,c)
+        is_growing = c_ts%is_growing(1,c)
     end if
-    c_id = c_ts%id(d-1,c)
-    vern_days = c_ts%vern_days(d-1,c)
 
     if (size(land_db(l_id)%crop_ids) == 0) return ! this landuse doesn't allow crops to grow
 
     harvesting = .false.; sowing = .false. ! Avoids undefined behaviour
 
-    if (c_ts%is_growing(d-1,c) .and. d /= 1) then ! todo: this technically still tries to access c_ts%is_growing(c,0) the first day. Find another solution or index c_ts starting from 0.
+    if (is_growing .and. d /= 1) then ! todo: this technically still tries to access c_ts%is_growing(c,0) the first day. Find another solution or index c_ts starting from 0.
         ! Crop is present --> decides whether to harvest the crop or not
         call consult_decision_table('harvest', dtbls_args, c, date, harvesting, c_id=c_id, s_id=s_id)
         if (harvesting) then
@@ -113,6 +119,7 @@ subroutine update_daily_pheno(temp_max, temp_min,        &!<--weather
             c_id = next_c_id
             c_ts%is_growing(d,c) = .true.
         else if (.not. sowing) then
+            c_ts%is_growing(d,c) = .false.
             return ! soil remains bare --> no further updates are needed today
         end if
     end if
@@ -152,6 +159,9 @@ subroutine update_daily_pheno(temp_max, temp_min,        &!<--weather
     c_ts%id(d,c) = c_id
     c_ts%gdd(d,c) = gdd
     c_ts%vern_days(d,c) = vern_days
+
+    ! Temporary bandaid: do not allow kcb to go below kcmin
+        if (c_ts%kcb(d,c) < params%kc_min) c_ts%kcb(d,c) = params%kc_min ! todo: consider changing logic elsewhere.
 end subroutine update_daily_pheno
 
 ! Snyder, R. (1985). Hand calculating degree days. Agricultural and Forest Meteorology, 35(1–4), 353–358. https://doi.org/10.1016/0168-1923(85)90095-4
