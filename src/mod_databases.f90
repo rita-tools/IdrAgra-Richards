@@ -3,7 +3,7 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
                      & parse_input_line, pause_and_stop, open_input_file, assign_value
 use mod_spacetime, only: date
-use mod_settings, only: paths, opts, args
+use mod_settings, only: paths, opts, arg
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
@@ -149,7 +149,7 @@ end subroutine import_databases
 subroutine warn_abt_missing_ids(db_size, db_entries, name)
     integer, intent(in) :: db_size, db_entries
     character(len=*), intent(in) :: name
-    if (db_entries == db_size .or. (db_size < 99 .and. .not. args%verbose)) return ! --> doesn't warn
+    if (db_entries == db_size .or. (db_size < 99 .and. .not. arg%verbose)) return ! --> doesn't warn
     print *, 'Warning - It appears that the ',trim(name),' database contains missing IDs (i.e. not all IDs are consecutive).'
     print *, '          this is not a problem, but might slow the model down if there are many (>100) missing IDs.'
     print *, '          There are', itoa(db_entries), 'actual entries, but memory is allocated for', itoa(db_size), 'entries.'
@@ -167,7 +167,7 @@ subroutine import_soil_db(db)
     character(len=32) :: tokens(32)
 
     full_path = trim(paths%soil_fold)//trim(paths%soil_db)
-    call open_input_file(full_path, args%reckless, unit)
+    call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: counts instances and allocates memory
     allocate(id_list(9999), n_layers(9999))
@@ -232,7 +232,7 @@ subroutine import_landuse_db(db, crop_file_names)
     logical :: is_urb, is_wild
 
     full_path = trim(paths%land_fold)//trim(paths%land_db)
-    call open_input_file(full_path, args%reckless, unit)
+    call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: determine max ID and collect unique crop file names
     max_id = 0
@@ -777,7 +777,7 @@ subroutine fill_missing_n_brooks(db)
             x = x + 1
         end do
     end do
-    if (args%verbose) then
+    if (arg%verbose) then
         print *, ''
         print *, 'out of the total', itoa(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
         print *, itoa(tot-x), 'were read in input, while', itoa(x), 'were calculated by the model (due to missing input data).'

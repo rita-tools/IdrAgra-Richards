@@ -6,7 +6,7 @@ use mod_cn_table, only: import_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: opts, pars, paths, read_user_options, args
+use mod_settings, only: opts, pars, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
 use mod_stray_types, only: soil_status, cell_information
 implicit none
@@ -30,8 +30,8 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(cell_information), allocatable, intent(out) :: cell(:)
     character(len=32) :: options_file
 
-    if (args%custom_filename) then
-        options_file = args%options_file
+    if (arg%custom_filename) then
+        options_file = arg%options_file
     else
         options_file = 'idragra_parameters.txt'
     end if
@@ -131,7 +131,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
                 path = trim(paths%soil_fold)//trim(paths%init_condition)
                 print *, 'Importing custom initial condition from file: ', trim(path)
                 first_iteration = .false.
-                call open_input_file(path, args%reckless, unit)
+                call open_input_file(path, arg%reckless, unit)
             end if
 
             read(unit, '(A)', iostat=ios) line
@@ -243,14 +243,15 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(weather_ts%rad,      pad)
     call pad_2d(weather_ts%et0,      pad)
 
-    ! todo: modify this to be consistent with the daily cropcoeff approach. Possibly initialize the array to be defined in the (-pad, sim_length) range,
-    !   , then run a simplified version of update_crop_status
     call pad_2d(crop_ts%id, pad)
     call pad_2d(crop_ts%root_z, pad)
     call pad_2d(crop_ts%lai, pad)
     call pad_2d(crop_ts%kcb, pad)
     call pad_2d(crop_ts%height, pad)
     call pad_2d(crop_ts%cn_pheno, pad)
+    call pad_2d(crop_ts%gdd, pad)
+    call pad_2d(crop_ts%is_growing, pad)
+    call pad_2d(crop_ts%vern_days, pad)
 
     print *, 'Padding complete!'
 end subroutine pad_data_for_warmup

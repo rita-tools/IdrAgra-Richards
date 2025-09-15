@@ -1,6 +1,6 @@
 module mod_sim_loop
 use mod_stray_types, only: soil_status, cell_information
-use mod_settings, only: opts, pars, args
+use mod_settings, only: opts, pars, arg
 use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_date_string, update_doy
@@ -56,7 +56,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         end if
 
         if (doy == 1) print *, "Simulating year", itoa(year), "..."
-        if (args%verbose) print *, "Simulating day", itoa(d), "..."
+        if (arg%verbose) print *, "Simulating day", itoa(d), "..."
 
         date = get_date_string(year, doy, opts%eu_date)
 
@@ -68,7 +68,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, opts%sim_length, h_forecast)
 
             ! Fetches decision table arguments for the current cell (c) on the current day (d) and stores them in dtbls_args
-            call fetch_dtbls_arguments(doy, c_ts%gdd(merge(1,d-1,d==1),c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
+            call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
                                       & no_value, temp_avg, cell(c)%irr_method, dtbls_args              )
 
             ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts

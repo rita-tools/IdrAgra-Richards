@@ -1,7 +1,7 @@
 module mod_weather
 use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itoa, split_into_tokens
 use mod_spacetime, only: date, update_doy
-use mod_settings, only: paths, args, opts, pars
+use mod_settings, only: paths, arg, opts, pars
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
@@ -48,7 +48,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     character(256) :: full_path
 
     full_path = trim(path)//trim(file_name)
-    call open_input_file(full_path, args%reckless, unit)
+    call open_input_file(full_path, arg%reckless, unit)
 
     allocate(ts(sim_length, tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
 
@@ -163,7 +163,7 @@ subroutine calc_canopy_res(canopy_res)
 
     else ! Looks up CO2 concentration on a file
         path = trim(paths%weath_fold)//trim(paths%co2_conc)
-        call open_input_file(path, args%reckless, unit)
+        call open_input_file(path, arg%reckless, unit)
         i = 0
         do
             i = i + 1

@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_stray_types, only: soil_layer_status
-use mod_settings, only: pars, args
+use mod_settings, only: pars, arg
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, fao56_eq72, calculate_stress
@@ -52,7 +52,7 @@ subroutine solve_cell_balance(h_rain, h_forecast, h_et0, &!<--weather
     h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
     h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
 
-    ! Calculates runoff of rain and/or irrigation
+    ! Calculates runoff from rain and/or irrigation
     cn = get_cn(s_id, c_id, lai, slope, lyr(1)%h_, cn_pheno)
     h_runoff = get_runoff(cn, h_rain_ground) ! Currently, runoff is not calculated for below-canopy irrigation. Todo: implement in a way that is reasonable
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
@@ -165,9 +165,9 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             ! steady state not reached. Updating h_ to be used in the next iteration
             lyr%h_ = ((h_new + h_old) / 2._rk+ h_og) / 2._rk! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
 
-            if (args%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
+            if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
-            if (i == pars%n_iterations .and. args%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
+            if (i == pars%n_iterations .and. arg%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
                 print *, date, ", hour", itoa(hr), "- Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
                 print *, "                     did not reach stable state after", itoa(i), "iterations."
                 print *, "                     Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."

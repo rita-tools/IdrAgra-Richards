@@ -1,7 +1,7 @@
 module mod_irrigation
 use mod_utility, only: rk, ftoa
 use mod_databases, only: irr_db, soil_db, crop_db
-use mod_settings, only: opts, args
+use mod_settings, only: opts, arg
 use mod_et, only: distribute_et, fao56_eq72, adjust_p
 use mod_decision_tables, only: consult_decision_table
 implicit none
@@ -40,7 +40,7 @@ end subroutine
 
 subroutine take_from_sources(h_irr)
     real(rk), intent(in) :: h_irr
-    if (.not. args%verbose) return
+    if (.not. arg%verbose) return
     print *, "trying to take irrigation amount", ftoa(h_irr), "from water sources, but this feature is not implemented yet!"
 end subroutine take_from_sources
 

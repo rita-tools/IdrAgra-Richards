@@ -1,6 +1,6 @@
 module mod_output
 use mod_stray_types, only: soil_status, cell_information
-use mod_settings, only: opts, paths, args
+use mod_settings, only: opts, paths, arg
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
 use mod_utility, only: rk, itoa, ftoa, VERSION, is_control_cell
@@ -47,9 +47,9 @@ subroutine prepare_output_files(cell_i)
         call open_output_file(i)
 
         ! Decides whether to keep the file (cycle) or not
-        if (args%verbose) cycle                                    ! keeps all files            (debug mode)     | progressively |
-        if (.not. args%succint .and. .not. file(i)%is_debug) cycle ! keeps only non-debug files (normal mode)    |     more      |
-        if (args%succint .and. file(i)%is_essential) cycle         ! keeps only essential files (succint mode)   v   selective   v
+        if (arg%verbose) cycle                                    ! keeps all files            (debug mode)     | progressively |
+        if (.not. arg%succint .and. .not. file(i)%is_debug) cycle ! keeps only non-debug files (normal mode)    |     more      |
+        if (arg%succint .and. file(i)%is_essential) cycle         ! keeps only essential files (succint mode)   v   selective   v
 
         ! If still in the loop, deletes the file and set its unit to 0 (later used to check if the file is open)
         close(file(i)%unit, status='delete')

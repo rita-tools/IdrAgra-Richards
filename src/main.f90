@@ -5,7 +5,7 @@
 ! Global variables are acceptable in order to reduce clutter when calling procedures.
 ! Currently used global variables are (Sep 2025):
 !   1- simulation settings:     pars%, opts%, paths%                            they mostly come from the idragraparameters.txt file
-!   2- command line arguments:  args%
+!   2- command line arguments:  arg%
 !   3- "databases*":            crop_db%, irr_db%, soil_db%, land_db%           *i.e. crop/irr. methods/soil/landuse parameters storages; todo: consider renaming
 !   4- technical:               delimiter (\\ or /), os
 !   5- other:                   cn_table%, irr_schedule%
@@ -26,7 +26,7 @@ use mod_crop, only: crop_time_series, set_starting_crops
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files
 use mod_weather, only: weather_time_series
-use mod_settings, only: args, look_for_arguments, print_arguments_help, opts
+use mod_settings, only: arg, look_for_arguments, print_arguments_help, opts
 use mod_decision_tables, only: debug_decision_tables
 use mod_stray_types, only: soil_status, cell_information
 use mod_technical, only: init_fp
@@ -60,7 +60,7 @@ implicit none
 
     ! Looks for command line arguments and stores them in global variable 'arg'
     call look_for_arguments()
-    if (args%help) call print_arguments_help
+    if (arg%help) call print_arguments_help
 
     print *, ''
     print*, "======================================================================="
@@ -80,7 +80,7 @@ implicit none
     ! Opens all output files needed for this simulation
     call prepare_output_files(cell_i)
 
-    if (args%preview) then
+    if (arg%preview) then
         call print_parameters()        ! prints most parameters on screen
         call debug_decision_tables()
         call print_initial_condition() ! prints starting condition for control cells on screen
@@ -88,7 +88,7 @@ implicit none
 
     print *, ''
     print *, "Simulation initialization complete."
-    if (args%preview) then; print *, "Press any key to continue..."; read *; end if ! todo: add .or. arg%cautious
+    if (arg%preview) then; print *, "Press any key to continue..."; read *; end if
 
     print *, ''
     print*, "======================================================================="
@@ -107,7 +107,7 @@ implicit none
     print *, ''
 
     ! Prints final condition for selected cells on screen
-    if (.not. args%succint) call print_final_condition(soil_st)
+    if (.not. arg%succint) call print_final_condition(soil_st)
 
     ! Calculates and prints execution time
     call get_execution_time(clock_start, exec_time)

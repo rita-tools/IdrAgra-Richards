@@ -4,7 +4,7 @@ use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_i
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_arguments, args, dtbls_column_indices
+public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_arguments, arg, dtbls_column_indices
 
 type parameters
     real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
@@ -86,7 +86,7 @@ type command_line_arguments
     logical :: custom_filename ! Reads arg%options_file instead of "idragra_parameters.txt"
     character(len=32) :: options_file
 end type
-type(command_line_arguments) :: args !GLOBAL VARIABLE!
+type(command_line_arguments) :: arg !GLOBAL VARIABLE!
 
 contains
 
@@ -96,8 +96,8 @@ subroutine look_for_arguments()
     character(len=32) :: argument
 
     ! Assumes that there are no arguments by default
-    args%verbose = .false.; args%succint = .false.; args%reckless = .false.
-    args%help = .false.; args%preview = .false.; args%custom_filename = .false.
+    arg%verbose = .false.; arg%succint = .false.; arg%reckless = .false.
+    arg%help = .false.; arg%preview = .false.; arg%custom_filename = .false.
 
     ! Looks for arguments (i.e. words starting with "-") and switches appropriate flags if found
     do while (ios == 0)
@@ -107,28 +107,28 @@ subroutine look_for_arguments()
         argument = lower_case(argument)
         select case(argument)
             case('-verbose', '-v')
-                args%verbose = .true.
+                arg%verbose = .true.
             case('-summary', '-succint', '-s')
-                args%succint = .true.
+                arg%succint = .true.
             case('-help', '-h')
-                args%help = .true.
+                arg%help = .true.
             case('-preview', '-parameters', '-p')
-                args%preview = .true.
+                arg%preview = .true.
             case('-reckless', '-r')
-                args%reckless = .true.
+                arg%reckless = .true.
             case('-filename', '-f')
                 call get_command_argument(i+1, argument)
-                args%custom_filename = .true.
-                args%options_file = argument
+                arg%custom_filename = .true.
+                arg%options_file = argument
             case default
                 print *, 'Command line argument <',trim(argument),'> is not recognized.'
                 call print_arguments_help()
         end select
     end do
 
-    if (args%verbose .and. args%succint) then
+    if (arg%verbose .and. arg%succint) then
         print *, 'Warning: arguments -v and -s are mutually exclusive. -s will be ignored.'
-        args%succint = .false.
+        arg%succint = .false.
     end if
 end subroutine look_for_arguments
 
@@ -156,7 +156,7 @@ subroutine read_user_options(filename)
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
         print *, 'Warning: the specified output directory already exists and will be overwritten.'
-        if (.not. args%reckless) then
+        if (.not. arg%reckless) then
             print *, 'Press any key if you whish to continue.'
             read *
         end if

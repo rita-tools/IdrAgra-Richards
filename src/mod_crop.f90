@@ -3,7 +3,7 @@ use mod_databases, only: land_db, crop_db
 use mod_utility, only: rk, pi, no_value, pause_and_stop, itoa, no_value_i, ftoa
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
-use mod_settings, only: opts, pars, args
+use mod_settings, only: opts, pars, arg
 use mod_stray_types, only: cell_information
 implicit none
 private
@@ -84,7 +84,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     logical :: is_growing
 
     print *, ''
-    print *, 
+    print *, "Setting initial crop condition..."
 
     if (opts%sim_length < 365) then
         print *, "Error - simulation length can't be less than 365 days, due to needing a full year"
@@ -255,7 +255,7 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kcb, height, root_z)
 
     ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
     if (kcb < pars%kc_min) then
-        if (args%verbose) then
+        if (arg%verbose) then
             print *, 'Warning - estimated kcb (', ftoa(kcb), ') is below the minimum allowed (', ftoa(pars%kc_min), ').'
             print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itoa(c_id)
         end if

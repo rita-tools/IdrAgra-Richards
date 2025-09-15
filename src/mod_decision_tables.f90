@@ -4,7 +4,7 @@ use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_v
                      & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, &
                      & is_control_cell
 use mod_databases, only: soil_db, crop_db, irr_db
-use mod_settings, only: paths, opts, dtbls_column_indices, args
+use mod_settings, only: paths, opts, dtbls_column_indices, arg
 implicit none
 private
 public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
@@ -335,7 +335,8 @@ subroutine split_cell_conditions(cell, parts)
         pos_and = index(upper_case(work), ' AND ')
         pos_amp = index(work, '&')
         if (pos_and > 0) then
-            call split_string(work, 'AND', left, right)
+            !call split_string(work, 'AND', left, right) [wrong - only splits on uppercase "AND"]
+            call split_string(work, work(pos_and:pos_and+4), left, right)
             parts(p) = trim(left)
             call append_str(parts, trim(right))
             did = .true.; exit
@@ -583,7 +584,7 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
     integer :: i
 
     ! In verbose mode, makes sure that the optional arguments needed to access the keywords were passed to the subroutine
-    if (args%verbose) then 
+    if (arg%verbose) then 
         call check_keyword_accessibility(keywords, s_id, c_id, irr_method, et_frac, p_raw)
     end if
 
@@ -615,6 +616,10 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = crop_db(c_id)%temp_base
             case('irr_method')
                 values(i) = real(irr_method, rk)
+            case('irrstart')
+                values(i) = real(opts%irr_s_start%doy, rk)
+            case('irrend')
+                values(i) = real(opts%irr_s_end%doy, rk)
             case default
                 print *, "Error - Couldn't assign a value to keyword '", trim(keywords(i)), "' when interpreting decision table."
                 print *, "        Doublecheck that the keyword is spelled correctly."

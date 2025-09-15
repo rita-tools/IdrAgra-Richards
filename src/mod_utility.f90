@@ -31,7 +31,7 @@ interface add_padding
 end interface
 
 interface pad_2d
-    module procedure pad_2d_int, pad_2d_real
+    module procedure pad_2d_int, pad_2d_real, pad_2d_bool
 end interface
 
 interface assign_value
@@ -665,30 +665,62 @@ subroutine pad_2d_real(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     real(rk), allocatable :: newarr(:,:)
-    integer :: ncol, nrow, c, og_size, nrep, i, pos
+    integer :: lb1, ub1, lb2, ub2
+    integer :: og_size, data_len, nrep, nrow
+    integer :: c, i, pos
 
-    ncol = size(arr,2)
-    og_size = size(arr(:,1))
-    nrep = window / og_size
+    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
+    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
+    og_size = ub1 - lb1 + 1
 
-    if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
-        print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
-    end if
+    if (lb1 == 0) then
+        ! Keep row 0; pad only rows 1:ub1
+        data_len = og_size - 1
+        if (data_len <= 0) then
+            print *, 'pad2d_real: nothing to pad (no data rows beyond 0).'
+            return
+        end if
 
-    nrow = og_size * (nrep + 1)
-    allocate(newarr(nrow, ncol))
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
 
-    do c = 1, ncol
-        pos = 1
-        ! Repeat the original data nrep times at the beginning
-        do i = 1, nrep
-            newarr(pos:pos+og_size-1, c) = arr(:,c)
-            pos = pos + og_size
+        nrow = 1 + data_len * (nrep + 1)  ! +1 for the preserved row 0
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            newarr(0, c) = arr(0, c)  ! preserve zeroth row
+            pos = 1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
         end do
-        ! Copy the original data for the "real" period
-        newarr(pos:pos+og_size-1, c) = arr(:,c)
-    end do
+
+    else
+        ! Normal 1-based (or other positive lower bound) array
+        data_len = og_size
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
+
+        nrow = data_len * (nrep + 1)
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            pos = lb1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+        end do
+    end if
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_real
@@ -697,33 +729,123 @@ subroutine pad_2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     integer, allocatable :: newarr(:,:)
-    integer :: ncol, nrow, c, og_size, nrep, i, pos
+    integer :: lb1, ub1, lb2, ub2
+    integer :: og_size, data_len, nrep, nrow
+    integer :: c, i, pos
 
-    ncol = size(arr,2)
-    og_size = size(arr(:,1))
-    nrep = window / og_size
+    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
+    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
+    og_size = ub1 - lb1 + 1
 
-    if (mod(window, og_size) /= 0) then
-        print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(og_size)//').'
-        print *, 'Ignoring last ', itoa(mod(window, og_size)), ' days.'
-    end if
+    if (lb1 == 0) then
+        data_len = og_size - 1
+        if (data_len <= 0) then
+            print *, 'pad2d_int: nothing to pad (no data rows beyond 0).'
+            return
+        end if
 
-    nrow = og_size * (nrep + 1)
-    allocate(newarr(nrow, ncol))
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
 
-    do c = 1, ncol
-        pos = 1
-        ! Repeat the original data nrep times at the beginning
-        do i = 1, nrep
-            newarr(pos:pos+og_size-1, c) = arr(:,c)
-            pos = pos + og_size
+        nrow = 1 + data_len * (nrep + 1)
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            newarr(0, c) = arr(0, c)
+            pos = 1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
         end do
-        ! Copy the original data for the "real" period
-        newarr(pos:pos+og_size-1, c) = arr(:,c)
-    end do
+    else
+        data_len = og_size
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
+
+        nrow = data_len * (nrep + 1)
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            pos = lb1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+        end do
+    end if
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_int
+
+subroutine pad_2d_bool(arr, window)
+    logical, allocatable, intent(inout) :: arr(:,:)
+    integer, intent(in) :: window
+    logical, allocatable :: newarr(:,:)
+    integer :: lb1, ub1, lb2, ub2
+    integer :: og_size, data_len, nrep, nrow
+    integer :: c, i, pos
+
+    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
+    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
+    og_size = ub1 - lb1 + 1
+
+    if (lb1 == 0) then
+        data_len = og_size - 1
+        if (data_len <= 0) then
+            print *, 'pad2d_bool: nothing to pad (no data rows beyond 0).'
+            return
+        end if
+
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
+
+        nrow = 1 + data_len * (nrep + 1)
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            newarr(0, c) = arr(0, c)
+            pos = 1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
+        end do
+    else
+        data_len = og_size
+        nrep = window / data_len
+        if (mod(window, data_len) /= 0) then
+            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+        end if
+
+        nrow = data_len * (nrep + 1)
+        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
+
+        do c = lb2, ub2
+            pos = lb1
+            do i = 1, nrep
+                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+                pos = pos + data_len
+            end do
+            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
+        end do
+    end if
+
+    call move_alloc(newarr, arr)
+end subroutine pad_2d_bool
 
 subroutine pause_and_stop()
     print *, ''

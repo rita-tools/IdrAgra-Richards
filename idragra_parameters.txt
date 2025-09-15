@@ -46,12 +46,12 @@ ControlCells = 2 1 4
 # NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
  	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
  	# NeedsWarmup = F --> initial moisture condition read from external file
-NeedsWarmup = F
+NeedsWarmup = T
 
  	# if T, specify:
  	# WarmupYears: number of full years to run before the actual start of the simulation.
  	#	       Warmup years use the first year's weather and other data, copied.
- 	WarmupYears = 30
+ 	WarmupYears = 10
 
  	# if F, specify:
  	# InitConditionFile: Name of the file which stores the initial moisture condition for each cell.
