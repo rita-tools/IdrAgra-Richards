@@ -4,7 +4,7 @@ use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_i
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, options, params, paths, print_arguments_help, look_for_arguments, arg, dtbls_column_indices
+public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_arguments, args, dtbls_column_indices
 
 type parameters
     real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
@@ -17,7 +17,7 @@ type parameters
     integer :: cropcoeff_mov_mean!
     integer :: rand_sow_days     ! number of days of window for sowing date randomization
 end type
-type(parameters) :: params          !GLOBAL VARIABLE!
+type(parameters) :: pars          !GLOBAL VARIABLE!
 
 type file_paths
     character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file and the input folders are located)
@@ -75,7 +75,7 @@ type simulation_options
     type(dtbls_column_indices) :: dtbls_col_idx ! Indices of the columns in the decision tables
     integer :: dtbls_col_n = 0                  ! Canonical number of columns in decision tables - set in import_decision_tables()
 end type
-type(simulation_options) :: options !GLOBAL VARIABLE!
+type(simulation_options) :: opts !GLOBAL VARIABLE!
 
 type command_line_arguments
     logical :: verbose         ! "debug mode"; prints extra information on screen and in output ! todo: consider splitting this into "verbose" and "cautious", where cautious handes time-consuming checks (e.g. file format, arguments present ik keyword evaluation) and verbose is all about printing more stuff
@@ -86,7 +86,7 @@ type command_line_arguments
     logical :: custom_filename ! Reads arg%options_file instead of "idragra_parameters.txt"
     character(len=32) :: options_file
 end type
-type(command_line_arguments) :: arg !GLOBAL VARIABLE!
+type(command_line_arguments) :: args !GLOBAL VARIABLE!
 
 contains
 
@@ -96,8 +96,8 @@ subroutine look_for_arguments()
     character(len=32) :: argument
 
     ! Assumes that there are no arguments by default
-    arg%verbose = .false.; arg%succint = .false.; arg%reckless = .false.
-    arg%help = .false.; arg%preview = .false.; arg%custom_filename = .false.
+    args%verbose = .false.; args%succint = .false.; args%reckless = .false.
+    args%help = .false.; args%preview = .false.; args%custom_filename = .false.
 
     ! Looks for arguments (i.e. words starting with "-") and switches appropriate flags if found
     do while (ios == 0)
@@ -107,28 +107,28 @@ subroutine look_for_arguments()
         argument = lower_case(argument)
         select case(argument)
             case('-verbose', '-v')
-                arg%verbose = .true.
+                args%verbose = .true.
             case('-summary', '-succint', '-s')
-                arg%succint = .true.
+                args%succint = .true.
             case('-help', '-h')
-                arg%help = .true.
+                args%help = .true.
             case('-preview', '-parameters', '-p')
-                arg%preview = .true.
+                args%preview = .true.
             case('-reckless', '-r')
-                arg%reckless = .true.
+                args%reckless = .true.
             case('-filename', '-f')
                 call get_command_argument(i+1, argument)
-                arg%custom_filename = .true.
-                arg%options_file = argument
+                args%custom_filename = .true.
+                args%options_file = argument
             case default
                 print *, 'Command line argument <',trim(argument),'> is not recognized.'
                 call print_arguments_help()
         end select
     end do
 
-    if (arg%verbose .and. arg%succint) then
+    if (args%verbose .and. args%succint) then
         print *, 'Warning: arguments -v and -s are mutually exclusive. -s will be ignored.'
-        arg%succint = .false.
+        args%succint = .false.
     end if
 end subroutine look_for_arguments
 
@@ -151,12 +151,12 @@ subroutine read_user_options(filename)
     character(len=*), intent(in) :: filename
     logical :: overwriting
 
-    call read_settings_file(filename, options, params, paths)
+    call read_settings_file(filename, opts, pars, paths)
 
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
         print *, 'Warning: the specified output directory already exists and will be overwritten.'
-        if (.not. arg%reckless) then
+        if (.not. args%reckless) then
             print *, 'Press any key if you whish to continue.'
             read *
         end if

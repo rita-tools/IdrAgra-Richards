@@ -4,7 +4,7 @@ use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, f
                      & pause_and_stop, itoa
 use mod_spacetime, only: date, add_days, get_daylight_hrs_OLD, is_leap
 use mod_weather, only: weather_time_series
-use mod_settings, only: options, params
+use mod_settings, only: opts, pars
 implicit none
 private
 public :: launch_cropcoeff, crop_time_series
@@ -36,12 +36,12 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
     type(date) :: st_dt
     type(crop_properties_database), allocatable :: crop_par(:)
 
-    tot_cells = options%tot_cells
-    sim_length = options%sim_length
-    start_date = options%start_date
-    kc_min = params%kc_min
+    tot_cells = opts%tot_cells
+    sim_length = opts%sim_length
+    start_date = opts%start_date
+    kc_min = pars%kc_min
 
-    pad = params%cropcoeff_padding
+    pad = pars%cropcoeff_padding
     allocate (temp_max(sim_length + 2*pad), temp_min(sim_length + 2*pad), hum_min(sim_length + 2*pad), wind(sim_length + 2*pad))
     allocate (crop_ts%root_z(sim_length, tot_cells), crop_ts%kcb(sim_length, tot_cells), crop_ts%id(sim_length, tot_cells),     &
             & crop_ts%height(sim_length, tot_cells), crop_ts%lai(sim_length, tot_cells), crop_ts%cn_pheno(sim_length, tot_cells))
@@ -155,7 +155,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
 
     ! calculates temperature moving mean
     Tave = 0.5 * (temp_max + temp_min)
-    Tave = get_moving_mean(Tave, params%cropcoeff_mov_mean)
+    Tave = get_moving_mean(Tave, pars%cropcoeff_mov_mean)
 
     ! calculate daylength
     dlh = get_daylight_hrs_OLD(DoY, latitude)

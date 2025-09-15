@@ -107,7 +107,7 @@ SoilDB         = soil_db.txt
 LandDB         = landuse_db.txt
 CellInfo       = cell_info.txt
 
-# Weather variables files
+# Weather variables file names
 MaxHumidity    = hum_max.txt
 MinHumidity    = hum_min.txt
 MaxTemperature = temp_max.txt

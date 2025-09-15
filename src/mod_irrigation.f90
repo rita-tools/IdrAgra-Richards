@@ -1,7 +1,7 @@
 module mod_irrigation
 use mod_utility, only: rk, ftoa
 use mod_databases, only: irr_db, soil_db, crop_db
-use mod_settings, only: options, arg
+use mod_settings, only: opts, args
 use mod_et, only: distribute_et, fao56_eq72, adjust_p
 use mod_decision_tables, only: consult_decision_table
 implicit none
@@ -28,7 +28,7 @@ subroutine calc_daily_irrigation(sim_mode, is_growing, method, s_id, date, c, c_
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
 
-    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, decision_amount = h_irr, sim_mode = sim_mode, &
+    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, decision_amount = h_irr, &
                                & c_id = c_id, s_id = s_id, p_raw = p_raw, et_frac = et_frac, irr_method = method    )
 
     if (.not. irrigating) return
@@ -40,7 +40,7 @@ end subroutine
 
 subroutine take_from_sources(h_irr)
     real(rk), intent(in) :: h_irr
-    if (.not. arg%verbose) return
+    if (.not. args%verbose) return
     print *, "trying to take irrigation amount", ftoa(h_irr), "from water sources, but this feature is not implemented yet!"
 end subroutine take_from_sources
 

@@ -1,17 +1,17 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, ftoa, itoa, no_value, get_os_information, pad2d, pause_and_stop, &
+use mod_utility, only: rk, ftoa, itoa, no_value, get_os_information, pad_2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace
 use mod_cn_table, only: import_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: options, params, paths, read_user_options, arg
+use mod_settings, only: opts, pars, paths, read_user_options, args
 use mod_decision_tables, only: import_decision_tables
 use mod_stray_types, only: soil_status, cell_information
 implicit none
 private
-public :: initialize_sim, options, cell_information, soil_status, irr_schedule &
+public :: initialize_sim, opts, cell_information, soil_status, irr_schedule &
         & , print_initial_condition, print_parameters, pad_data_for_warmup
 
 ! used in simulation mode 4 (todo: implement)
@@ -30,8 +30,8 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     type(cell_information), allocatable, intent(out) :: cell(:)
     character(len=32) :: options_file
 
-    if (arg%custom_filename) then
-        options_file = arg%options_file
+    if (args%custom_filename) then
+        options_file = args%options_file
     else
         options_file = 'idragra_parameters.txt'
     end if
@@ -42,9 +42,9 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! reads simulation options as well as user-defined parameters
     print *, 'Reading ', trim(options_file), '...'
     call read_user_options(options_file)
-    options%sim_length = get_sim_length(options%start_date, options%end_date)
-    options%warmup_days = merge(options%warmup_years*366, options%warmup_years*365, is_leap(options%start_date%year))
-    print *, trim(options_file), ' succesfully imported! Simulation length is', itoa(options%sim_length), 'days.'
+    opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
+    opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
+    print *, trim(options_file), ' succesfully imported! Simulation length is', itoa(opts%sim_length), 'days.'
 
     ! creates the global variables soil_db, crop_db and irr_db
     print *, ''
@@ -56,8 +56,8 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, ''
     print *, 'Importing cell information...'
     call import_cell_info(cell)
-    options%tot_cells = size(cell)
-    print *, 'Found information about', itoa(options%tot_cells), 'simulation cells.'
+    opts%tot_cells = size(cell)
+    print *, 'Found information about', itoa(opts%tot_cells), 'simulation cells.'
 
     ! reads weather data from input files and calculates weather_ts%et0
     print *, ''
@@ -104,14 +104,14 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
     integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens
     logical :: first_iteration = .true.
 
-    allocate(soil_stat(options%tot_cells))
+    allocate(soil_stat(opts%tot_cells))
     c = 0
-    do while (c < options%tot_cells) ! alternative to do c=1, options%tot_cells to allow c=c-1 within loop
+    do while (c < opts%tot_cells) ! alternative to do c=1, options%tot_cells to allow c=c-1 within loop
         c = c + 1
         soil_stat(c)%h_pond = 0.0
         soil_stat(c)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
 
-        if (options%needs_warmup .or. paths%init_condition == '') then ! <-- default condition
+        if (opts%needs_warmup .or. paths%init_condition == '') then ! <-- default condition
 
             if (first_iteration) then
                 print *, 'Setting default values for initial moisture condition.'
@@ -131,21 +131,21 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
                 path = trim(paths%soil_fold)//trim(paths%init_condition)
                 print *, 'Importing custom initial condition from file: ', trim(path)
                 first_iteration = .false.
-                call open_input_file(path, arg%reckless, unit)
+                call open_input_file(path, args%reckless, unit)
             end if
 
             read(unit, '(A)', iostat=ios) line
             if (ios /= 0) then
                 print *, 'Error - reached end of file ', paths%init_condition, ' before reading all cells.'
-                print *, '        Verify that the file has the correct number of entries (', itoa(options%tot_cells), ').'
+                print *, '        Verify that the file has the correct number of entries (', itoa(opts%tot_cells), ').'
                 call pause_and_stop ! todo: another possibility is to fill the remaining cells with default values
             end if
 
             call split_into_tokens(line, tokens, n_tokens)
             read(tokens(1), *) cell_n
-            if (cell_n > options%tot_cells) then
+            if (cell_n > opts%tot_cells) then
                 print *, 'Warning - initial condition file references cell ', itoa(cell_n), ", which is higher than"
-                print *, '          the total cell number (', itoa(options%tot_cells), ').'
+                print *, '          the total cell number (', itoa(opts%tot_cells), ').'
                 c = c - 1
                 cycle
             end if
@@ -219,7 +219,7 @@ subroutine import_cell_info(cell)
     end do
     close(unit)
 
-    if (any(options%control_cells > size(cell))) then
+    if (any(opts%control_cells > size(cell))) then
         print *, 'Error: control cells IDs cannot be greater than the total number of cells (', size(cell), ').'
         call pause_and_stop
     end if
@@ -231,26 +231,26 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     type(crop_time_series), intent(inout) :: crop_ts
     integer :: pad
 
-    pad = options%warmup_days
+    pad = opts%warmup_days
     print *, 'Padding data for warmup period of', itoa(pad), 'days...'
 
-    call pad2d(weather_ts%temp_max, pad)
-    call pad2d(weather_ts%temp_min, pad)
-    call pad2d(weather_ts%hum_min, pad)
-    call pad2d(weather_ts%hum_max, pad)
-    call pad2d(weather_ts%wind, pad)
-    call pad2d(weather_ts%h_rain, pad)
-    call pad2d(weather_ts%rad, pad)
-    call pad2d(weather_ts%et0, pad)
+    call pad_2d(weather_ts%temp_max, pad)
+    call pad_2d(weather_ts%temp_min, pad)
+    call pad_2d(weather_ts%hum_min,  pad)
+    call pad_2d(weather_ts%hum_max,  pad)
+    call pad_2d(weather_ts%wind,     pad)
+    call pad_2d(weather_ts%h_rain,   pad)
+    call pad_2d(weather_ts%rad,      pad)
+    call pad_2d(weather_ts%et0,      pad)
 
     ! todo: modify this to be consistent with the daily cropcoeff approach. Possibly initialize the array to be defined in the (-pad, sim_length) range,
-    !   , then run a simplified version of update_daily_pheno
-    call pad2d(crop_ts%id, pad)
-    call pad2d(crop_ts%root_z, pad)
-    call pad2d(crop_ts%lai, pad)
-    call pad2d(crop_ts%kcb, pad)
-    call pad2d(crop_ts%height, pad)
-    call pad2d(crop_ts%cn_pheno, pad)
+    !   , then run a simplified version of update_crop_status
+    call pad_2d(crop_ts%id, pad)
+    call pad_2d(crop_ts%root_z, pad)
+    call pad_2d(crop_ts%lai, pad)
+    call pad_2d(crop_ts%kcb, pad)
+    call pad_2d(crop_ts%height, pad)
+    call pad_2d(crop_ts%cn_pheno, pad)
 
     print *, 'Padding complete!'
 end subroutine pad_data_for_warmup

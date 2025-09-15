@@ -18,7 +18,7 @@ GIT_VERSION := $(shell git describe --abbrev=4 --dirty --always --tags)
 FC = gfortran
 
 ifdef debug
-	FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens -Wextra -Wmaybe-uninitialized -Wuninitialized
+	FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized
 else
 	FFLAGS = -g -O0 -Wall
 endif

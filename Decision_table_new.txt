@@ -12,4 +12,4 @@ Action		Out1	Out2	Out3	DOY						GDD		h_pond		h_lyr1		h_forecast	t_soil_weighted	
 
 # Uses Out1: irrigation amount [mm]
 'Irrigate'	'100'	'-'	'-'	'-'						'-'		'-'		'-'		'-'		'< t_trigger'	'-'		'-'
-'Irrigate'	'10'	'-'	'-'	'-'						'-'		'-'		'-'		'-'		'< t_sat'	'> 27'		'> 1.5 AND < 2.5'
+'Irrigate'	'10'	'-'	'-'	'-'						'-'		'-'		'-'		'-'		'< t_sat'	'> 30'		'= 2'

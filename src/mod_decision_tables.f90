@@ -1,9 +1,10 @@
 module mod_decision_tables
-use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,    &
-                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,         &
-                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array
+use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,     &
+                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itoa,          &
+                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, &
+                     & is_control_cell
 use mod_databases, only: soil_db, crop_db, irr_db
-use mod_settings, only: paths, options, dtbls_column_indices, arg
+use mod_settings, only: paths, opts, dtbls_column_indices, args
 implicit none
 private
 public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
@@ -37,7 +38,7 @@ type decision_table
     type(cond_cell), allocatable :: cell(:,:)   ! List of all the conditions in the table
     type(outcome) :: out                        ! Boolean and numeric decision. Could be expanded.
     logical :: returns_amount = .false.         ! .true. if the decision table has an "amount" column (e.g. irrigation amount)
-    character(len=64), allocatable :: amounts(:)! Lists the decision amounts for each row, if the table has an "amount" column.
+    character(len=256), allocatable :: amounts(:)! Lists the decision amounts for each row, if the table has an "amount" column.
 end type decision_table
 
 type(decision_table), allocatable :: dtbls(:) ! accessible at the module level
@@ -88,7 +89,7 @@ subroutine import_decision_tables(filename)
     call build_string_array(default_names, &
          'DOY','GDD','h_pond','h_lyr1','h_forecast','t_soil_weighted','temp_avg','irr_method')
     n_canon = size(default_names)
-    call set_canonical_indices(default_names, options%dtbls_col_idx, options%dtbls_col_n)
+    call set_canonical_indices(default_names, opts%dtbls_col_idx, opts%dtbls_col_n)
 
     ! ---------- first pass: header + counts ----------
     header_seen = .false.
@@ -193,7 +194,7 @@ subroutine import_decision_tables(filename)
         end if
 
         if (size(tok) /= n_cols) then
-            print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+            print *, 'Error - row has ', size(tok), ' columns; expected ', n_cols
             call pause_and_stop()
         end if
 
@@ -201,7 +202,7 @@ subroutine import_decision_tables(filename)
         cell = tok(icol_action)
         t = find_action(actions, cell)
         if (t == 0) then
-            print *, 'Internal error: unknown action: "', trim(cell),'".'
+            print *, 'Error - unknown action: "', trim(cell),'".'
             call pause_and_stop()
         end if
 
@@ -229,6 +230,7 @@ subroutine import_decision_tables(filename)
                 cycle
             end if
 
+            ! Splits on " AND " or "&" (case-insensitive) into parts(:)
             call split_cell_conditions(cell, parts)
 
             if (allocated(dtbls(t)%cell(r,c)%items)) deallocate(dtbls(t)%cell(r,c)%items)
@@ -401,7 +403,7 @@ subroutine collect_keywords_from_table(tab)
 end subroutine collect_keywords_from_table
 
 subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, decision_amount, &
-                                 & c_id, s_id, irr_method, et_frac, p_raw, sim_mode              )!<-- optional input arguments
+                                 & c_id, s_id, irr_method, et_frac, p_raw                        )!<-- optional input arguments
     character(len=*), intent(in) :: name
     real(rk), intent(in) :: arguments(:)
     integer, intent(in) :: cell_n
@@ -409,7 +411,6 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
     integer, optional, intent(in) :: s_id              ! Soil id (might be needed for some decisions, e.g. looking up the vol. water content at field capacity)
     integer, optional, intent(in) :: c_id              ! Crop id (might be needed for some decisions, e.g. looking up crop parameters))
     integer, optional, intent(in) :: irr_method        ! Irrigation method id
-    integer, optional, intent(in) :: sim_mode          ! simulation mode code (1-4)
     real(rk), optional, intent(in) :: et_frac(:)
     real(rk), optional, intent(in) :: p_raw
     logical, intent(out) :: decision_bool              ! yes/no decision - always returned
@@ -442,10 +443,6 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
                 table%cell(r,c)%items(:)%is_satisfied = .false.
                 do i = 1, size(table%cell(r,c)%items)
                     call compare_condition(arguments(c), table%kwords(:)%name, table%kwords(:)%value, table%cell(r,c)%items(i))
-                    if (t == 3 .and. r == 2) then
-!print*,'Comparing arg(', c, ')=', arguments(c), ' with cond ',table%cell(r,c)%items(i)%sign,trim(table%cell(r,c)%items(i)%value)&
-!&, ' => is_satisfied =', table%cell(r,c)%items(i)%is_satisfied
-                    end if
                     if (all(table%cell(r,c)%items(:)%is_satisfied)) then
                         table%cell(r,c)%is_satisfied = .true.
                     else
@@ -459,12 +456,16 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision_bool, 
 
         if (all(table%cell(r,:)%is_satisfied)) then
             table%out%perform_action = .true.
-            print *, date, ' - Decided to perform action "', trim(name), '" [',trim(adjustl(itoa(r))),'] in cell', itoa(cell_n)
+            if (is_control_cell(cell_n, opts%control_cells)) then
+                print *, date, ' - Performing action "', trim(name), '" [',trim(adjustl(itoa(r))),'] in cell', itoa(cell_n)
+            end if
             if (table%returns_amount) then
                 ! If the decision table has an "amount" column, assign the value to decision_amount todo needs fixing
                 ! table%out%amount = ...
                 read(table%amounts(r), *) table%out%amount
-                print *, "Decision amount:", table%out%amount
+                if (is_control_cell(cell_n, opts%control_cells)) then
+                    print *, "             Decision amount:", table%out%amount
+                end if
             end if
             exit ! exits the loop early after deciding to perform the action
         end if
@@ -582,7 +583,7 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
     integer :: i
 
     ! In verbose mode, makes sure that the optional arguments needed to access the keywords were passed to the subroutine
-    if (arg%verbose) then 
+    if (args%verbose) then 
         call check_keyword_accessibility(keywords, s_id, c_id, irr_method, et_frac, p_raw)
     end if
 
@@ -823,17 +824,17 @@ pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_so
     real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
     real(rk), allocatable, intent(out) :: dtbls_args(:)
 
-    allocate(dtbls_args(options%dtbls_col_n))
+    allocate(dtbls_args(opts%dtbls_col_n))
     dtbls_args = no_value
 
-    dtbls_args(options%dtbls_col_idx%doy)             = real(doy, rk)
-    dtbls_args(options%dtbls_col_idx%gdd)             = gdd
-    dtbls_args(options%dtbls_col_idx%h_pond)          = h_pond
-    dtbls_args(options%dtbls_col_idx%h_lyr1)          = h_lyr1
-    dtbls_args(options%dtbls_col_idx%h_forecast)      = h_forecast
-    dtbls_args(options%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
-    dtbls_args(options%dtbls_col_idx%temp_avg)        = temp_avg
-    dtbls_args(options%dtbls_col_idx%irr_method)      = real(irr_method, rk)
+    dtbls_args(opts%dtbls_col_idx%doy)             = real(doy, rk)
+    dtbls_args(opts%dtbls_col_idx%gdd)             = gdd
+    dtbls_args(opts%dtbls_col_idx%h_pond)          = h_pond
+    dtbls_args(opts%dtbls_col_idx%h_lyr1)          = h_lyr1
+    dtbls_args(opts%dtbls_col_idx%h_forecast)      = h_forecast
+    dtbls_args(opts%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
+    dtbls_args(opts%dtbls_col_idx%temp_avg)        = temp_avg
+    dtbls_args(opts%dtbls_col_idx%irr_method)      = real(irr_method, rk)
 end subroutine
 
 pure subroutine update_arg_real(args, icol, value)

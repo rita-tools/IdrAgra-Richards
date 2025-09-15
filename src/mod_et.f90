@@ -1,6 +1,6 @@
 module mod_et
 use mod_stray_types, only: soil_layer_status
-use mod_settings, only: params
+use mod_settings, only: pars
 use mod_utility, only: rk, itoa, ftoa
 use mod_databases, only: soil_db, crop_db, irr_db
 implicit none
@@ -35,12 +35,12 @@ pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result
     ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
     if (h_pond > 0) then
         fw_new = 1.0
-    else if (h_rain > params%signif_rain .and. h_irr > 0) then
+    else if (h_rain > pars%signif_rain .and. h_irr > 0) then
         ! weighted average, as suggested by FAO56
-        fw_new = ((h_rain - params%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2._rk!todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
-    else if (h_rain > params%signif_rain .and. h_irr == 0) then
+        fw_new = ((h_rain - pars%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2._rk!todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+    else if (h_rain > pars%signif_rain .and. h_irr == 0) then
         fw_new = 1.0
-    else if (h_rain < params%signif_rain .and. h_irr > 0) then
+    else if (h_rain < pars%signif_rain .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing.
     else ! No rain or irrigation, and no ponding
@@ -61,7 +61,7 @@ end function fao56_eq72
 pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
     real(rk), intent(in) :: kc_max, kcb, h
     real(rk) :: f_exposed, kc_min, f_covered
-    kc_min = params%kc_min
+    kc_min = pars%kc_min
 
     f_covered = max(0._rk, min(1._rk, ((kcb - kc_min)/(kc_max - kc_min))**(1._rk+ 0.5*h))) ! FAO 56 eq. 76
                                                                                       ! Sometimes results are unrealistic (too low).

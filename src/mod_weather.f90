@@ -1,7 +1,7 @@
 module mod_weather
 use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itoa, split_into_tokens
 use mod_spacetime, only: date, update_doy
-use mod_settings, only: paths, arg, options, params
+use mod_settings, only: paths, args, opts, pars
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
@@ -15,7 +15,7 @@ type weather_time_series  ! each variable is a 2d array (day of simulation, cell
     real(rk), allocatable :: wind (:,:)
     real(rk), allocatable :: h_rain (:,:)
     real(rk), allocatable :: et0 (:,:)
-    ! todo: add c02 conc
+    ! todo: add c02 conc?
 end type
 
 contains
@@ -24,8 +24,8 @@ subroutine read_weather_ts(weather_ts)
     type(weather_time_series), intent(out) :: weather_ts
     integer :: sim_length, tot_cells
 
-    sim_length = options%sim_length
-    tot_cells = options%tot_cells
+    sim_length = opts%sim_length
+    tot_cells = opts%tot_cells
 
     weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max)
     weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min)
@@ -48,7 +48,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     character(256) :: full_path
 
     full_path = trim(path)//trim(file_name)
-    call open_input_file(full_path, arg%reckless, unit)
+    call open_input_file(full_path, args%reckless, unit)
 
     allocate(ts(sim_length, tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
 
@@ -71,15 +71,15 @@ subroutine calc_et0(latitude, altitude, weather)
     integer :: c, d, doy, year
 
     call calc_canopy_res(canopy_res)
-    allocate(weather%et0(options%sim_length, options%tot_cells))
+    allocate(weather%et0(opts%sim_length, opts%tot_cells))
 
-    cell_by_cell: do c = 1, options%tot_cells
-        doy = options%start_date%doy
-        year = options%start_date%year
+    cell_by_cell: do c = 1, opts%tot_cells
+        doy = opts%start_date%doy
+        year = opts%start_date%year
         lat = latitude(c)
         alt = altitude(c)
 
-        day_by_day: do d = 1, options%sim_length
+        day_by_day: do d = 1, opts%sim_length
             temp_max = weather%temp_max(d, c)
             temp_min = weather%temp_min(d, c)
             hum_max = weather%hum_max(d, c)
@@ -102,13 +102,13 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
 
     real(rk) :: et0, T_ave, press_atm, gamma, delta_T, delta, alat, DR, DL, omegaS
     real(rk) :: RA_T, RA, RSO, RNS, RNL_T1, RNL_T2, RNL, RN, W1, W2, W3
-    real(rk)::SVP_max, SVP_min, SVP_ave ! saturation vapour pressure at T_max, T_min and average
-    real(rk)::VP_act ! actual vapour pressure
+    real(rk) :: SVP_max, SVP_min, SVP_ave ! saturation vapour pressure at T_max, T_min and average
+    real(rk) :: VP_act ! actual vapour pressure
 
-    real(rk),parameter::cost_sol = 0.0820 ! solar contant [MJ m-2 min-1]
-    real(rk),parameter::a_s = 0.25, b_s = 0.50    ! Other constants
-    real(rk),parameter::albedo = 0.23  ! albedo [-] = 0.23 for grass reference crop
-    real(rk),parameter::sigma = 4.903E-9  ! Stefan-Boltzmann constant [MJ K-4 m-2 day-1]
+    real(rk), parameter :: cost_sol = 0.0820      ! solar contant [MJ m-2 min-1]
+    real(rk), parameter :: a_s = 0.25, b_s = 0.50 ! Other constants
+    real(rk), parameter :: albedo = 0.23          ! albedo [-] = 0.23 for grass reference crop
+    real(rk), parameter :: sigma = 4.903E-9       ! Stefan-Boltzmann constant [MJ K-4 m-2 day-1]
 
     ! (a) Calculates atmospheric parameters
     T_ave=(T_max+T_min)/2._rk
@@ -153,17 +153,17 @@ subroutine calc_canopy_res(canopy_res)
     character(len=512) :: path, line
     character(len=32), dimension(2) :: tokens
 
-    start_year = options%start_date%year
-    end_year = options%end_date%year
+    start_year = opts%start_date%year
+    end_year = opts%end_date%year
     allocate(canopy_res(start_year:end_year)) ! Allocates the array between e.g. 2019:2025
     canopy_res(:) = no_value
 
-    if (options%is_canopy_res_fixed) then
-        canopy_res(:) = params%canopy_res_fixd ! --> set fixed value read in input for all years; leaves subroutine
+    if (opts%is_canopy_res_fixed) then
+        canopy_res(:) = pars%canopy_res_fixd ! --> set fixed value read in input for all years; leaves subroutine
 
     else ! Looks up CO2 concentration on a file
         path = trim(paths%weath_fold)//trim(paths%co2_conc)
-        call open_input_file(path, arg%reckless, unit)
+        call open_input_file(path, args%reckless, unit)
         i = 0
         do
             i = i + 1

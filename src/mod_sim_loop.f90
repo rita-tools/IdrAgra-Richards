@@ -1,9 +1,9 @@
 module mod_sim_loop
 use mod_stray_types, only: soil_status, cell_information
-use mod_settings, only: options, params, arg
-use mod_crop, only: crop_time_series, update_daily_pheno
+use mod_settings, only: opts, pars, args
+use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
-use mod_spacetime, only: is_leap, get_date_string, update_doy
+use mod_spacetime, only: get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itoa, pause_and_stop, no_value
 use mod_output, only: write_outputs, write_control_cell_balance
@@ -29,7 +29,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     character(len=10) :: date
     logical, save :: warming_up
 
-    if (options%needs_warmup) then
+    if (opts%needs_warmup) then
         warming_up = .true.
         print *, "-----------------------------------------------------------------------"
         print *, "                       Running warmup period...                        "
@@ -38,49 +38,49 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         warming_up = .false.
     end if
 
-    allocate(h_irr_day(options%tot_cells))
+    allocate(h_irr_day(opts%tot_cells))
 
-    doy = options%start_date%doy
-    year = options%start_date%year
+    doy = opts%start_date%doy
+    year = opts%start_date%year
 
-    day_by_day: do d = 1, options%warmup_days + options%sim_length
+    day_by_day: do d = 1, opts%warmup_days + opts%sim_length
 
-        if (warming_up .and. d > options%warmup_days) then
+        if (warming_up .and. d > opts%warmup_days) then
             warming_up = .false.
             print *, "-----------------------------------------------------------------------"
             print *, "            Warmup period ended. Starting simulation loop.             "
             print *, "             From now on, output files will be generated.              "
             print *, "-----------------------------------------------------------------------"
-            doy = options%start_date%doy
-            year = options%start_date%year
+            doy = opts%start_date%doy
+            year = opts%start_date%year
         end if
 
         if (doy == 1) print *, "Simulating year", itoa(year), "..."
-        if (arg%verbose) print *, "Simulating day", itoa(d), "..."
+        if (args%verbose) print *, "Simulating day", itoa(d), "..."
 
-        date = get_date_string(year, doy, options%eu_date)
+        date = get_date_string(year, doy, opts%eu_date)
 
-        cell_by_cell: do c = 1, options%tot_cells
+        cell_by_cell: do c = 1, opts%tot_cells
 
             temp_avg = 0.5 * (w_ts%temp_max(d,c) + w_ts%temp_min(d,c))
 
             ! Calculates forecast rain
-            call calc_forecast_rain(w_ts%h_rain(:,c), params%fc_days, d, options%sim_length, h_forecast)
+            call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, opts%sim_length, h_forecast)
 
             ! Fetches decision table arguments for the current cell (c) on the current day (d) and stores them in dtbls_args
             call fetch_dtbls_arguments(doy, c_ts%gdd(merge(1,d-1,d==1),c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
                                       & no_value, temp_avg, cell(c)%irr_method, dtbls_args              )
 
             ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
-            call update_daily_pheno(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, &
+            call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, &
                                    & date, c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts           )
 
             ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
             call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
-            call update_dtbls_argument(dtbls_args, options%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
+            call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
             ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max)
-            call calc_daily_irrigation(options%sim_mode, c_ts%is_growing(d,c), cell(c)%irr_method, cell(c)%soil_id, date, c, &
+            call calc_daily_irrigation(opts%sim_mode, c_ts%is_growing(d,c), cell(c)%irr_method, cell(c)%soil_id, date, c, &
                                       & c_ts%id(d,c),w_ts%wind(d,c), w_ts%hum_min(d,c), c_ts%height(d,c), c_ts%kcb(d,c),     &
                                       & w_ts%et0(d,c), dtbls_args, soil(c)%lyr(:)%et_frac, h_irr_day(c), kc_max, p_raw       )
 
@@ -112,7 +112,7 @@ subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, cell)
     real(rk), intent(in) :: h_irr_day(:)
 
     ! todo: implement time-steps. Possibly a system with "save" variables to store cumulative daily values to print monthly or yearly
-    if (trim(options%time_step) /= "daily") then
+    if (trim(opts%time_step) /= "daily") then
         print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
         call pause_and_stop
     end if

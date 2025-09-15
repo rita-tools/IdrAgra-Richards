@@ -1,9 +1,9 @@
 module mod_output
 use mod_stray_types, only: soil_status, cell_information
-use mod_settings, only: options, paths, arg
+use mod_settings, only: opts, paths, args
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
-use mod_utility, only: rk, itoa, ftoa, VERSION
+use mod_utility, only: rk, itoa, ftoa, VERSION, is_control_cell
 implicit none
 private
 public :: print_final_condition, write_outputs, print_iterations_log, prepare_output_files, write_control_cell_balance
@@ -47,9 +47,9 @@ subroutine prepare_output_files(cell_i)
         call open_output_file(i)
 
         ! Decides whether to keep the file (cycle) or not
-        if (arg%verbose) cycle                                    ! keeps all files            (debug mode)     | progressively |
-        if (.not. arg%succint .and. .not. file(i)%is_debug) cycle ! keeps only non-debug files (normal mode)    |     more      |
-        if (arg%succint .and. file(i)%is_essential) cycle         ! keeps only essential files (succint mode)   v   selective   v
+        if (args%verbose) cycle                                    ! keeps all files            (debug mode)     | progressively |
+        if (.not. args%succint .and. .not. file(i)%is_debug) cycle ! keeps only non-debug files (normal mode)    |     more      |
+        if (args%succint .and. file(i)%is_essential) cycle         ! keeps only essential files (succint mode)   v   selective   v
 
         ! If still in the loop, deletes the file and set its unit to 0 (later used to check if the file is open)
         close(file(i)%unit, status='delete')
@@ -66,12 +66,12 @@ subroutine read_output_info(cell_i, f)
     integer :: c, n_layers, j, col_idx, i
     character(len=16), allocatable :: columns(:)
 
-    allocate(f(3 + size(options%control_cells))) ! 3 hardcoded files + 1 for each control cell
+    allocate(f(3 + size(opts%control_cells))) ! 3 hardcoded files + 1 for each control cell
 
     ! Single-cell (control cells) outputs
     i = 1
-    do c = 1, options%tot_cells
-        if (.not. any(options%control_cells(:) == c)) cycle ! skips non-control cells
+    do c = 1, opts%tot_cells
+        if (.not. any(opts%control_cells(:) == c)) cycle ! skips non-control cells
 
         n_layers = soil_db(cell_i(c)%soil_id)%num_layers
         allocate(columns(8 + 3*n_layers)) ! 8 hardcoded columns + 3 for each layer
@@ -93,14 +93,14 @@ subroutine read_output_info(cell_i, f)
             write(columns(col_idx), '(A,I0,A)') 'Tran.', j, '(mm)';  col_idx = col_idx + 1
             write(columns(col_idx), '(A,I0,A)') 'Perc.', j, '(mm)';  col_idx = col_idx + 1
         end do
-        i = findloc(options%control_cells, c, dim=1)
-        f(i)%name = 'cell_'//trim(adjustl(itoa(options%control_cells(i))))//'.csv' ! cell_x.csv
+        i = findloc(opts%control_cells, c, dim=1)
+        f(i)%name = 'cell_'//trim(adjustl(itoa(opts%control_cells(i))))//'.csv' ! cell_x.csv
         f(i)%columns = columns
         deallocate(columns)
     end do
 
     ! Other outputs (eventually update/remove)
-    i = size(options%control_cells) + 1
+    i = size(opts%control_cells) + 1
     f(i)%name = 'soil_balance.txt'
     f(i)%columns = [character(len=16) :: 'DOS', 'Date', 'Cell', 'Layer', 'Wcont.(mm)', 'Perc.(mm)' &
                     & , 'Tran.(mm)', 'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)', 'Rain(mm)' ]
@@ -136,19 +136,19 @@ subroutine open_output_file(i)
 
     ! Writes comment line
     call date_and_time(date_ug, time_ug)
-    if (options%eu_date) then
+    if (opts%eu_date) then
         date_pr = date_ug(7:8)//'/'//date_ug(5:6)//'/'//date_ug(1:4)
     else
         date_pr = date_ug(5:6)//'/'//date_ug(7:8)//'/'//date_ug(1:4)
     end if
     time_pr = time_ug(1:2)//':'//time_ug(3:4)
-    header = "Generated on "//date_pr//" at "//time_pr//', within project "'//trim(options%proj_name)//'", by IdrAgra '//VERSION
+    header = "Generated on "//date_pr//" at "//time_pr//', within project "'//trim(opts%proj_name)//'", by IdrAgra '//VERSION
     write(unit, *) header
 
     ! Writes column headers todo: find a way to remove trailing spaces
     columns_string = trim(file(i)%columns(1))
     do j = 2, size(file(i)%columns)
-        columns_string = trim(columns_string)//options%separator//file(i)%columns(j)
+        columns_string = trim(columns_string)//opts%separator//file(i)%columns(j)
     end do
     write(unit, *) columns_string
 end subroutine
@@ -157,8 +157,8 @@ subroutine print_final_condition(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
     integer :: i, j
     print *, "Printing final condition for control cell(s)..."
-    do i = 1, options%tot_cells
-        if (any(options%control_cells(:) == i)) then ! only prints condition if cell ID is found within options%control_cells()
+    do i = 1, opts%tot_cells
+        if (is_control_cell(i, opts%control_cells)) then ! only prints condition if cell ID is found within options%control_cells()
             print *, ''
             print *, "Cell", itoa(i)
             print *, "Pond height:", ftoa(soil_stat(i)%h_pond)
@@ -178,8 +178,8 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day)
 
     integer :: i, cell, lyr_n
     character(len=32), allocatable :: val(:)
-    do cell = 1, options%tot_cells
-        if (.not. any(options%control_cells(:) == cell)) cycle ! only writes balance if cell ID is found within options%control_cells()
+    do cell = 1, opts%tot_cells
+        if (.not. any(opts%control_cells(:) == cell)) cycle ! only writes balance if cell ID is found within options%control_cells()
 
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                                ! day of simulation
@@ -197,7 +197,7 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day)
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
         end do
 
-        i = findloc(options%control_cells, cell, dim=1) ! units order depends on the control_cells array order (see read_output_info)
+        i = findloc(opts%control_cells, cell, dim=1) ! units order depends on the control_cells array order (see read_output_info)
         call write_row(file(i)%unit, val)
     end do
 end subroutine write_control_cell_balance
@@ -210,7 +210,7 @@ subroutine write_row(unit, elements)
         if (j == 1) then
             write(unit, '(A)', advance='no') trim(elements(j))
         else
-            write(unit, '(A)', advance='no') options%separator//trim(elements(j))
+            write(unit, '(A)', advance='no') opts%separator//trim(elements(j))
         end if
     end do
     write(unit, *) ! Newline at the end
@@ -232,7 +232,7 @@ subroutine write_outputs(dos, date, soil, cell, weather, h_irr_day)
     form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
     unit = get_unit_by_filename(file, 'soil_balance.txt')
 
-    do i = 1, options%tot_cells
+    do i = 1, opts%tot_cells
         do layer = 1, soil_db(cell(i)%soil_id)%num_layers
 
             h = soil(i)%lyr(layer)%h_

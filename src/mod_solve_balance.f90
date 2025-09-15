@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_stray_types, only: soil_layer_status
-use mod_settings, only: params, arg
+use mod_settings, only: pars, args
 use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, fao56_eq72, calculate_stress
@@ -132,7 +132,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
                     ! Balance components (e, t, perc, inf_pond) are calculated using this value,
                     ! , which represents the average moisture throughout the hour.
                     ! todo: try h_ = (lyr%h_ + h_before_it)/2
-    do i = 1, max(1, params%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
+    do i = 1, max(1, pars%n_iterations) ! max(1,) assures the compiler that at least one iteration is done, avoiding [-Wmaybe-uninitialized] warnings.
         if (lyr_n == 1) then    ! deals with ponding, infiltration, evaporation
             if (h_pond > 0) then
 !                print *, date, " - pond is present in cell", itoa(cell), "at hour", itoa(hr), "with", h_pond, "mm" ! for testing
@@ -161,17 +161,17 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
         end if
 
         ! checks whether stable-state has been reached
-        if (abs(h_new - h_old) > params%h_converg) then
+        if (abs(h_new - h_old) > pars%h_converg) then
             ! steady state not reached. Updating h_ to be used in the next iteration
             lyr%h_ = ((h_new + h_old) / 2._rk+ h_og) / 2._rk! todo: what happens if we use h_ = (h_new - h_og) / 2.0? h_og is needed, but h_old could be omitted
 
-            if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
+            if (args%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
-            if (i == params%n_iterations .and. arg%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
+            if (i == pars%n_iterations .and. args%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
                 print *, date, ", hour", itoa(hr), "- Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
                 print *, "                     did not reach stable state after", itoa(i), "iterations."
                 print *, "                     Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
-                print *, "                     Acceptable difference:", ftoa(params%h_converg), "mm."
+                print *, "                     Acceptable difference:", ftoa(pars%h_converg), "mm."
             end if
             h_old = h_new
             ! --> new iteration! (unless i > params%n_iterations)

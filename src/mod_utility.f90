@@ -7,9 +7,9 @@ private
 public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,    &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
+        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,         &
-        & parse_by_quotes, build_string_array
+        & parse_by_quotes, build_string_array, is_control_cell
 
 ! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -30,8 +30,8 @@ interface add_padding
     module procedure add_padding_int, add_padding_real
 end interface
 
-interface pad2d
-    module procedure pad2d_int, pad2d_real
+interface pad_2d
+    module procedure pad_2d_int, pad_2d_real
 end interface
 
 interface assign_value
@@ -119,7 +119,7 @@ pure function proportion(a, b) result(c)
     real(rk) :: c, tot
     tot = a + b
     if (tot == 0) then
-        c = 0 ! avoids 0/0 errors
+        c = 0 ! avoids x/0 errors
     else
         c = a / tot
     end if
@@ -661,7 +661,7 @@ pure function add_padding_real(og_array, window, left_only) result (new_array)
     end if
 end function
 
-subroutine pad2d_real(arr, window)
+subroutine pad_2d_real(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     real(rk), allocatable :: newarr(:,:)
@@ -691,9 +691,9 @@ subroutine pad2d_real(arr, window)
     end do
 
     call move_alloc(newarr, arr)
-end subroutine pad2d_real
+end subroutine pad_2d_real
 
-subroutine pad2d_int(arr, window)
+subroutine pad_2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     integer, allocatable :: newarr(:,:)
@@ -723,7 +723,7 @@ subroutine pad2d_int(arr, window)
     end do
 
     call move_alloc(newarr, arr)
-end subroutine pad2d_int
+end subroutine pad_2d_int
 
 subroutine pause_and_stop()
     print *, ''
@@ -1196,4 +1196,18 @@ subroutine build_string_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14
     if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
 end subroutine build_string_array
 
+function is_control_cell(cell_id, control_cells) result(is_control)
+    integer, intent(in) :: cell_id
+    integer, intent(in) :: control_cells(:)
+    logical :: is_control
+    integer :: i
+
+    is_control = .false.
+    do i = 1, size(control_cells)
+        if (cell_id == control_cells(i)) then
+            is_control = .true.
+            exit
+        end if
+    end do
+end function is_control_cell
 end module mod_utility
