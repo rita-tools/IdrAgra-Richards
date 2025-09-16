@@ -4,7 +4,7 @@ use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_i
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_arguments, arg, dtbls_column_indices
+public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices
 
 type parameters
     real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
@@ -91,7 +91,7 @@ type(command_line_arguments) :: arg !GLOBAL VARIABLE!
 contains
 
 ! Reads command-line arguments
-subroutine look_for_arguments()
+subroutine look_for_command_arguments()
     integer :: i = 0, ios = 0
     character(len=32) :: argument
 
@@ -117,7 +117,8 @@ subroutine look_for_arguments()
             case('-reckless', '-r')
                 arg%reckless = .true.
             case('-filename', '-f')
-                call get_command_argument(i+1, argument)
+                i = i + 1
+                call get_command_argument(i, argument)
                 arg%custom_filename = .true.
                 arg%options_file = argument
             case default
@@ -130,7 +131,7 @@ subroutine look_for_arguments()
         print *, 'Warning: arguments -v and -s are mutually exclusive. -s will be ignored.'
         arg%succint = .false.
     end if
-end subroutine look_for_arguments
+end subroutine look_for_command_arguments
 
 subroutine print_arguments_help()
     print *, ''

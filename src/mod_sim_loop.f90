@@ -23,7 +23,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     type(soil_status), intent(inout) :: soil(:)   ! current soil status
     type(cell_information), intent(in) :: cell(:) ! cell information (basic info + ids to look up databases)
 
-    integer :: d, c, doy, year
+    integer :: warmup_year = 0, d, c, doy, year
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg
     real(rk), allocatable :: h_irr_day(:), dtbls_args(:)
     character(len=10) :: date
@@ -55,8 +55,15 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             year = opts%start_date%year
         end if
 
-        if (doy == 1) print *, "Simulating year", itoa(year), "..."
-        if (arg%verbose) print *, "Simulating day", itoa(d), "..."
+        if (doy == 1) then
+            if (warming_up) then
+                warmup_year = warmup_year +1
+                print *, "Simulating warmup year", itoa(year), "[",itoa(warmup_year),"/",itoa(opts%warmup_years),"] ..."
+            else
+                print *, "Simulating year", itoa(year), "..."
+            end if
+        end if
+        if (arg%verbose) print *, "Simulating day", itoa(doy), "..."
 
         date = get_date_string(year, doy, opts%eu_date)
 

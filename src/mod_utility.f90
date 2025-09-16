@@ -7,11 +7,11 @@ private
 public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,    &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
         & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_execution_time, solve_simple_math,       &
+        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,      &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,         &
         & parse_by_quotes, build_string_array, is_control_cell
 
-! rk: real kind. Keep code tighter. Precision is switched here (todo: add a flag to options? Probably pointless because a clean compilation seems to be needed after the change)
+! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
 integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
@@ -683,7 +683,7 @@ subroutine pad_2d_real(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -705,7 +705,7 @@ subroutine pad_2d_real(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -746,7 +746,7 @@ subroutine pad_2d_int(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -766,7 +766,7 @@ subroutine pad_2d_int(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -807,7 +807,7 @@ subroutine pad_2d_bool(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -827,7 +827,7 @@ subroutine pad_2d_bool(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of data length ('//itoa(data_len)//').'
+            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
             print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
         end if
 
@@ -974,17 +974,22 @@ subroutine classify_input_line(line, line_type)
     end if
 end subroutine classify_input_line
 
-subroutine get_execution_time(clock_start, time_string)
+subroutine get_sim_duration(tot_cells, sim_days, clock_start, time_string, time_milliseconds_standard)
     integer(kind=8), intent(in) :: clock_start
+    integer, intent(in) :: tot_cells, sim_days
     character(len=8), intent(out) :: time_string ! time in hh:mm:ss format
+    real(rk), intent(out) :: time_milliseconds_standard
 
     integer(kind=8) :: clock_end, clock_rate ! 64-bit integer is the best practice for system_clock arguments
     real(rk) :: time
     integer :: hours, minutes, seconds
     character(len=2) :: hh, mm, ss
 
+    ! Obtains the total simulation time in seconds
     call system_clock(clock_end, count_rate=clock_rate)
     time = real(clock_end - clock_start, kind = rk)/real(clock_rate, kind = rk)
+
+    time_milliseconds_standard = (time/(tot_cells*(real(sim_days, kind=rk)/365.25_rk)))*1000
 
     hours = int(time / 3600._rk)
     time = time - hours * 3600._rk

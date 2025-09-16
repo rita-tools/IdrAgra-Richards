@@ -331,21 +331,20 @@ subroutine split_cell_conditions(cell, parts)
     do
         did = .false.
         do p = 1, size(parts)
-        work = parts(p)
-        pos_and = index(upper_case(work), ' AND ')
-        pos_amp = index(work, '&')
-        if (pos_and > 0) then
-            !call split_string(work, 'AND', left, right) [wrong - only splits on uppercase "AND"]
-            call split_string(work, work(pos_and:pos_and+4), left, right)
-            parts(p) = trim(left)
-            call append_str(parts, trim(right))
-            did = .true.; exit
-        else if (pos_amp > 0) then
-            call split_string(work, '&', left, right)
-            parts(p) = trim(left)
-            call append_str(parts, trim(right))
-            did = .true.; exit
-        end if
+            work = parts(p)
+            pos_and = index(upper_case(work), ' AND ')
+            pos_amp = index(work, '&')
+            if (pos_and > 0) then
+                call split_string(work, work(pos_and:pos_and+4), left, right)
+                parts(p) = trim(left)
+                call append_str(parts, trim(right))
+                did = .true.; exit
+            else if (pos_amp > 0) then
+                call split_string(work, '&', left, right)
+                parts(p) = trim(left)
+                call append_str(parts, trim(right))
+                did = .true.; exit
+            end if
         end do
         if (.not. did) exit
     end do

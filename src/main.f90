@@ -26,7 +26,7 @@ use mod_crop, only: crop_time_series, set_starting_crops
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files
 use mod_weather, only: weather_time_series
-use mod_settings, only: arg, look_for_arguments, print_arguments_help, opts
+use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
 use mod_decision_tables, only: debug_decision_tables
 use mod_stray_types, only: soil_status, cell_information
 use mod_technical, only: init_fp
@@ -37,7 +37,8 @@ implicit none
     type(soil_status), allocatable :: soil_st(:)
     type(cell_information), allocatable :: cell_i(:)
     integer(kind=8) :: clock_start ! 64-bit integer is the best practice for system_clock arguments
-    character(len=8) :: exec_time
+    character(len=8) :: exec_time_string
+    real(rk) :: exec_time_ms_std
 
     call system_clock(clock_start)
     call init_fp()
@@ -59,7 +60,7 @@ implicit none
     end if
 
     ! Looks for command line arguments and stores them in global variable 'arg'
-    call look_for_arguments()
+    call look_for_command_arguments()
     if (arg%help) call print_arguments_help
 
     print *, ''
@@ -109,11 +110,12 @@ implicit none
     ! Prints final condition for selected cells on screen
     if (.not. arg%succint) call print_final_condition(soil_st)
 
-    ! Calculates and prints execution time
-    call get_execution_time(clock_start, exec_time)
+    ! Calculates and prints execution times
+    call get_sim_duration(opts%tot_cells, opts%sim_length+opts%warmup_days, clock_start, exec_time_string, exec_time_ms_std)
     print *, ''
     print *, "Simulation complete!"
-    print *, "It took ", exec_time, " (hh:mm:ss; includes pauses)."
+    print *, "It took ", exec_time_string, " (hh:mm:ss; includes pauses)."
+    print *, "i.e.", itoa(int(exec_time_ms_std)), "ms per cell per year."
 
     ! Waits for user input before closing
     call pause_and_stop()
