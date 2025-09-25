@@ -1,7 +1,7 @@
 module mod_databases
-use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itoa, ftoa, &
+use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_value
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg
 implicit none
@@ -119,7 +119,7 @@ subroutine import_databases()
     ! Import soil database
     call import_soil_db(soil_db)
     db_entries = count(soil_db(:)%id > 0)
-    print *, "Imported parameters for", itoa(db_entries), "soil profiles"
+    print *, "Imported parameters for", itop(db_entries), "soil profiles"
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_n_brooks(soil_db)
     call calc_hydr_soil_group(soil_db)
@@ -127,20 +127,20 @@ subroutine import_databases()
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)
     db_entries = count(land_db(:)%id > 0)
-    print *, "Imported parameters for", itoa(db_entries), "landuse classes"
+    print *, "Imported parameters for", itop(db_entries), "landuse classes"
     call warn_abt_missing_ids(size(land_db), db_entries, "landuse")
 
     ! Import crop database
     call import_crop_db(crop_file_names, crop_db)
     db_entries = count(crop_db(:)%id > 0)
-    print *, "Imported parameters for", itoa(db_entries), "crops"
+    print *, "Imported parameters for", itop(db_entries), "crops"
     call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
 
     ! Import irrigation database (if irrigation is needed)
     if (opts%sim_mode /= 0) then
         call import_irr_db(irr_db)
         db_entries = count(irr_db(:)%id > 0)
-        print *, "Imported parameters for", itoa(db_entries), "irrigation methods"
+        print *, "Imported parameters for", itop(db_entries), "irrigation methods"
         call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
     end if
 end subroutine import_databases
@@ -152,7 +152,7 @@ subroutine warn_abt_missing_ids(db_size, db_entries, name)
     if (db_entries == db_size .or. (db_size < 99 .and. .not. arg%verbose)) return ! --> doesn't warn
     print *, 'Warning - It appears that the ',trim(name),' database contains missing IDs (i.e. not all IDs are consecutive).'
     print *, '          this is not a problem, but might slow the model down if there are many (>100) missing IDs.'
-    print *, '          There are', itoa(db_entries), 'actual entries, but memory is allocated for', itoa(db_size), 'entries.'
+    print *, '          There are', itop(db_entries), 'actual entries, but memory is allocated for', itop(db_size), 'entries.'
     print *, "          Consider modifying entries' ids to start from 1 and be consecutive."
 end subroutine warn_abt_missing_ids
 
@@ -677,7 +677,7 @@ subroutine read_crop_file(parFilePath, crop)
 
             ! Reading table...
             else if (ncols == 5) then
-                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                val = trim(replace_str(label,'*',ftoa(no_value)))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), &
                           & crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
@@ -686,7 +686,7 @@ subroutine read_crop_file(parFilePath, crop)
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 6) then
-                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                val = trim(replace_str(label,'*',ftoa(no_value)))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
@@ -694,20 +694,20 @@ subroutine read_crop_file(parFilePath, crop)
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 7) then
-                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                val = trim(replace_str(label,'*',ftoa(no_value)))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 8) then
-                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                val = trim(replace_str(label,'*',ftoa(no_value)))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           &crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i)
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 9) then
-                val = trim(replace_str(label,'*',trim(ftoa(no_value))))
+                val = trim(replace_str(label,'*',ftoa(no_value)))
                 read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i), crop%ky_prog(i)
                 i=i+1
@@ -779,8 +779,8 @@ subroutine fill_missing_n_brooks(db)
     end do
     if (arg%verbose) then
         print *, ''
-        print *, 'out of the total', itoa(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
-        print *, itoa(tot-x), 'were read in input, while', itoa(x), 'were calculated by the model (due to missing input data).'
+        print *, 'out of the total', itop(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
+        print *, itop(tot-x), 'were read in input, while', itop(x), 'were calculated by the model (due to missing input data).'
     end if
 end subroutine fill_missing_n_brooks
 

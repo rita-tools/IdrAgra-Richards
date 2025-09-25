@@ -2,7 +2,7 @@ module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_stray_types, only: soil_layer_status
 use mod_settings, only: pars, arg
-use mod_utility, only: rk, no_value, itoa, ftoa, proportion, pause_and_stop
+use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, fao56_eq72, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
@@ -168,10 +168,10 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             if (arg%verbose) call print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
 
             if (i == pars%n_iterations .and. arg%verbose) then ! todo: show even if not verbose. Decide whether to do something about it. Proabably its good to save the sum and print it at the end
-                print *, date, ", hour", itoa(hr), "- Warning: layer", itoa(lyr_n), "in cell", itoa(cell)
-                print *, "                     did not reach stable state after", itoa(i), "iterations."
-                print *, "                     Difference between the last two iterations:", ftoa(abs(h_new - h_old)), "mm."
-                print *, "                     Acceptable difference:", ftoa(pars%h_converg), "mm."
+                print *, date, ", hour", itop(hr), "- Warning: layer", itop(lyr_n), "in cell", itop(cell)
+                print *, "                     did not reach stable state after", itop(i), "iterations."
+                print *, "                     Difference between the last two iterations:", ftop(abs(h_new - h_old)), "mm."
+                print *, "                     Acceptable difference:", ftop(pars%h_converg), "mm."
             end if
             h_old = h_new
             ! --> new iteration! (unless i > params%n_iterations)
@@ -190,7 +190,7 @@ subroutine solve_layer_balance (hr, lyr_n, h_rain, h_et0, kcb, few, s_id, date, 
             h_pond = h_pond + (h_new - h_sat) ! excess water is stored as ponding water
             h_new = h_sat  ! limits h_ to saturation
         else
-            print *, date, " - Layer", itoa(lyr_n), "in cell", itoa(cell), "exceeded saturation by ", ftoa(h_new - h_sat), "mm."
+            print *, date, " - Layer", itop(lyr_n), "in cell", itop(cell), "exceeded saturation by ", ftop(h_new - h_sat), "mm."
             print *, "This is NOT intended behaviour, since water flowing into deep layers should be limited by saturation. &
                     & Please investigate the problem within the code."
                     ! e.g. once the problem was having kcb at -9999 resulting in negative transpiration --> water added to layer

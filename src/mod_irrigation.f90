@@ -1,47 +1,79 @@
 module mod_irrigation
-use mod_utility, only: rk, ftoa
+use mod_utility, only: rk, ftop, ftoa, no_value
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
 use mod_et, only: distribute_et, fao56_eq72, adjust_p
 use mod_decision_tables, only: consult_decision_table
+use mod_stray_types, only: soil_status
 implicit none
 private
 public :: calc_daily_irrigation
 
 contains
 
-subroutine calc_daily_irrigation(sim_mode, is_growing, method, s_id, date, c, c_id, wind, hum_min, height, kcb, h_et0, &
-                                & dtbls_args, et_frac, h_irr, kc_max, p_raw)
+subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weather
+                                is_growing, c_id, height, kcb,         &!<--crop
+                                s_id, et_frac, h_lyr, k_expl,          &!<--soil
+                                sim_mode, method, date, c, dtbls_args, &!<--other
+                                h_irr, kc_max, p_raw                   )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, c
     logical, intent(in) :: is_growing
-    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kcb, h_et0, et_frac(:)
+    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kcb, h_et0, et_frac(:), h_lyr(:), k_expl(:)
     character(len=10), intent(in) :: date
     real(rk), intent(out) :: h_irr, kc_max, p_raw
 
+    real(rk) :: t_target
     logical :: irrigating = .false.
+    h_irr = 0._rk
 
     ! Calculates always needed variables
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
     p_raw = adjust_p(h_et0, kc_max, kcb, c_id)
-    h_irr = 0._rk
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
 
-    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, decision_amount = h_irr, &
+    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, out1 = h_irr, out2 = t_target,         &
                                & c_id = c_id, s_id = s_id, p_raw = p_raw, et_frac = et_frac, irr_method = method    )
 
     if (.not. irrigating) return
-
+    if (t_target /= 0._rk) then
+        if (h_irr /= 0._rk) print *, date, " - Warning: both irrigation amount and target theta found in table. Using theta."
+        h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
+    end if
     if (sim_mode == 2) then
         call take_from_sources(h_irr)
     end if
-end subroutine
+end subroutine calc_daily_irrigation
+
+function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed)
+    real(rk), intent(in) :: t_target
+    real(rk), intent(in) :: h_lyr(:), k_expl(:)
+    integer, intent(in) :: s_id
+    character(len=10), intent(in) :: date
+
+    real(rk) :: h_needed, h_target_i, h_deficit_i
+    integer :: i
+
+    h_needed = 0._rk
+    do i = 1, size(h_lyr)
+        h_target_i = t_target * soil_db(s_id)%thickness(i)
+        h_deficit_i = h_target_i - h_lyr(i)
+        h_needed = h_needed + h_deficit_i * k_expl(i) ! non-explored depths are ignored
+    end do
+    ! todo: check if we also need to correct for irrigation efficiency or other losses
+
+    if (h_needed < 0) then
+        print *, date, " - Warning: target theta for irrigation (", ftoa(t_target), ") is lower than current theta!"
+        print *, "             Irrigation will not be performed. Please doublecheck your decision table. Soil id:", s_id
+        h_needed = 0._rk
+    end if
+end function reach_target_theta
 
 subroutine take_from_sources(h_irr)
     real(rk), intent(in) :: h_irr
     if (.not. arg%verbose) return
-    print *, "trying to take irrigation amount", ftoa(h_irr), "from water sources, but this feature is not implemented yet!"
+    print *, "trying to take", ftop(h_irr), "mm from water sources, but this feature is not implemented yet!"
 end subroutine take_from_sources
 
 end module mod_irrigation

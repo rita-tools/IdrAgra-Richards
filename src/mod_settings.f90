@@ -1,10 +1,11 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & get_work_folder_name, itoa, pause_and_stop, assign_value
+                     & get_work_folder_name, itop, pause_and_stop, assign_value
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
-public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices
+public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
+        & is_control_cell
 
 type parameters
     real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
@@ -43,7 +44,7 @@ type file_paths
 
     character(len=32) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
     character(len=32) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
-    character(len=32) :: init_condition  ! Name of the initial condition file (located in soil_fold)
+    character(len=32) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
     character(len=32) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
@@ -66,7 +67,9 @@ type simulation_options
     character(len=16) :: time_step          ! time step for printing outputs - daily, weekly, monthly, yearly.
     logical :: needs_warmup                 ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
     integer :: warmup_years = 0             ! number of warmup years to run before starting the actual simulation.
+    logical :: print_warmup = .false.       ! if .true., prints outputs relative to the warmup period.
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
+    logical :: legacy_outputs = .true.      ! if .true., prints some more, outdated outputs. Eventually to be removed.
 
     ! filled at runtime
     integer :: sim_length
@@ -248,8 +251,12 @@ subroutine read_settings_file(filename, opt, par, pth)
             case('warmupyears')
                 if (.not. opt%needs_warmup) cycle ! keeps warmup_years = 0
                 call assign_value(val, opt%warmup_years)
+            case('printwarmup')
+                call assign_value(val, opt%print_warmup)
             case('fixedcanopyres')
                 call assign_value(val, opt%is_canopy_res_fixed)
+            case('legacyoutputs')
+                call assign_value(val, opts%legacy_outputs)
 
             ! ########## Parameters ##########)
             case('maxiterations')
@@ -325,5 +332,17 @@ subroutine read_settings_file(filename, opt, par, pth)
     end do
     close(unit)
 end subroutine read_settings_file
+
+! While this would fit well in mod_utility, it needs access to opts%control_cells
+function is_control_cell(cell_id) result(is_control)
+    integer, intent(in) :: cell_id
+    logical :: is_control
+
+    if (any(opts%control_cells == cell_id)) then
+        is_control = .true.
+    else
+        is_control = .false.
+    end if
+end function is_control_cell
 
 end module mod_settings

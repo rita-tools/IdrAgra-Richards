@@ -10,6 +10,6 @@ Action		Out1	Out2	Out3	DOY						GDD		h_pond		h_lyr1		h_forecast	t_soil_weighted	
 'Harvest'	'-'	'-'	'-'	'< HarvDateMax'					'= GddMaturity'	'<= 0'		'<= h_fc1'	'-'		'-'		'-'		'-'
 'Harvest'	'-'	'-'	'-'	'< HarvDateMax'   				'= GddMaturity'	'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'		'-'
 
-# Uses Out1: irrigation amount [mm]
-'Irrigate'	'100'	'-'	'-'	'>= IrrStart and <= IrrEnd'			'-'		'-'		'-'		'-'		'< t_trigger'	'-'		'-'
+# Uses Out1 (irrigation amount [mm]) OR Out2 (target theta [-])
+'Irrigate'	''	't_fc'	'-'	'>= IrrStart and <= IrrEnd'			'-'		'-'		'-'		'-'		'< t_trigger'	'-'		'-'
 'Irrigate'	'10'	'-'	'-'	'>= IrrStart AND <= IrrEnd'			'-'		'-'		'-'		'-'		'< t_sat'	'> 30'		'= 2'

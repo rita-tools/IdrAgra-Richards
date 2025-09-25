@@ -1,5 +1,5 @@
 module mod_weather
-use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itoa, split_into_tokens
+use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itop, split_into_tokens
 use mod_spacetime, only: date, update_doy
 use mod_settings, only: paths, arg, opts, pars
 implicit none
@@ -44,7 +44,7 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     integer, intent(in) :: sim_length, tot_cells
     character(len=*), intent(in) :: path, file_name
     real(rk), allocatable :: ts (:,:)
-    integer :: unit, iostat, i
+    integer :: unit, ios, i
     character(256) :: full_path
 
     full_path = trim(path)//trim(file_name)
@@ -53,8 +53,8 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     allocate(ts(sim_length, tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
 
     do i = 1, sim_length
-        read(unit, *, iostat=iostat) ts(i, :) ! copy the entire row of the file into row "i" of the array
-        if (iostat /= 0) then
+        read(unit, *, iostat=ios) ts(i, :) ! copy the entire row of the file into row "i" of the array
+        if (ios /= 0) then
             print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period."
             call pause_and_stop
         end if
@@ -170,7 +170,7 @@ subroutine calc_canopy_res(canopy_res)
             read(unit, '(A)', iostat=ios) line
             call split_into_tokens(line, tokens, n_tokens)
             if (n_tokens /= 2 .or. ios /= 0) then
-                print *, 'Warning - unexpected format of line', itoa(i), 'in file ', path, ':'
+                print *, 'Warning - unexpected format of line', itop(i), 'in file ', path, ':'
                 print *, line
             end if
             read(tokens(1), *) year

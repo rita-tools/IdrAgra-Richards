@@ -4,12 +4,12 @@ use mod_technical, only: get_cwd
 implicit none
 private
 
-public :: VERSION, rk, no_value, no_value_i, itoa, ftoa, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,    &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,      &
-        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,     &
-        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,      &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,         &
-        & parse_by_quotes, build_string_array, is_control_cell
+public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,   &
+        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,  &
+        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,      &
+        & parse_by_quotes, build_string_array, add_to_array, check_optional_flag, ftoa, itoa
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -46,6 +46,10 @@ interface lower_case
     module procedure lower_case_scalar, lower_case_array
 end interface
 
+interface add_to_array
+    module procedure add_int_to_array, add_real_to_array, add_string_to_array, add_bool_to_array
+end interface
+
 contains
 
 subroutine get_os_information()
@@ -57,23 +61,41 @@ subroutine get_os_information()
     end if
 end subroutine get_os_information
 
-! integer (I) to string (A) conversion - also adds spaces for pretty printing
+! integer (I) to string (A) conversion
 pure function itoa(value) result(string)
     integer, intent(in) :: value
     character(len=:), allocatable :: string
     character(len=32) :: dummy
     write(dummy, '(I0)') value
-    string = ' ' // trim(adjustl(dummy)) // ' '
+    string = trim(adjustl(dummy))
 end function itoa
 
-! real (F) to string (A) conversion - also adds spaces for pretty printing
+! integer (I) to pretty string (P) conversion - like itoa, but also adds spaces for handy console printing
+pure function itop(value) result(string)
+    integer, intent(in) :: value
+    character(len=:), allocatable :: string
+    character(len=32) :: dummy
+    write(dummy, '(I0)') value
+    string = ' ' // trim(adjustl(dummy)) // ' '
+end function itop
+
+! real (F) to string (A) conversion
 pure function ftoa(value) result(string)
     real(rk), intent(in) :: value
     character(len=:), allocatable :: string
     character(len=32) :: dummy
     write(dummy, '(G10.4)') value
-    string = ' ' // trim(adjustl(dummy)) // ' '
+    string = trim(adjustl(dummy))
 end function ftoa
+
+! real (F) to pretty string (P) conversion - like ftoa, but also adds spaces for handy console printing
+pure function ftop(value) result(string)
+    real(rk), intent(in) :: value
+    character(len=:), allocatable :: string
+    character(len=32) :: dummy
+    write(dummy, '(G10.4)') value
+    string = ' ' // trim(adjustl(dummy)) // ' '
+end function ftop
 
 pure function upper_case(str) result(out)
     character(len=*), intent(in) :: str
@@ -683,8 +705,8 @@ subroutine pad_2d_real(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_real - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = 1 + data_len * (nrep + 1)  ! +1 for the preserved row 0
@@ -705,8 +727,8 @@ subroutine pad_2d_real(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_real - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = data_len * (nrep + 1)
@@ -746,8 +768,8 @@ subroutine pad_2d_int(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_int - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = 1 + data_len * (nrep + 1)
@@ -766,8 +788,8 @@ subroutine pad_2d_int(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_int - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = data_len * (nrep + 1)
@@ -807,8 +829,8 @@ subroutine pad_2d_bool(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_bool - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = 1 + data_len * (nrep + 1)
@@ -827,8 +849,8 @@ subroutine pad_2d_bool(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itoa(window)//') is not a multiple of ('//itoa(data_len)//').'
-            print *, 'Ignoring last ', itoa(mod(window, data_len)), ' days.'
+            print *, 'Warning: pad2d_bool - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
+            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
         end if
 
         nrow = data_len * (nrep + 1)
@@ -850,7 +872,7 @@ end subroutine pad_2d_bool
 subroutine pause_and_stop()
     print *, ''
     print *, 'Terminating program. Press any key to close...'
-    read(*, '(A)')  ! Wait for user input
+    read(*, '(A)') ! Waits for user input
     stop
 end subroutine pause_and_stop
 
@@ -925,7 +947,7 @@ subroutine open_input_file(path, reckless, unit)
         call pause_and_stop()
     end if
 
-    print *, "Succesfully opened file ", trim(path), ", whose format seems correct."
+!    print *, "Succesfully opened file ", trim(path), ", whose format seems correct."
     ! Prepare file for reading data (cursor at line 3)
     rewind(unit)
     read(unit,'(A)',iostat=ios) line(1)
@@ -941,7 +963,7 @@ subroutine classify_input_line(line, line_type)
     character(len=100) :: line_temp
     character(len=100), allocatable :: tokens(:)
     integer :: i, ios, nfields, numeric_tokens
-    real :: a_real_number
+    real(rk) :: a_real_number
 
     numeric_tokens = 0
     line_temp = line
@@ -967,7 +989,7 @@ subroutine classify_input_line(line, line_type)
     ! Classifies the line depending on the number of numeric tokens
     if (nfields == 0) then
         line_type = 'empty'
-    else if (numeric_tokens >= nfields-1) then ! -1: small buffer, some input files (e.g. landuse_db.txt as of july 2025) contains a string along numerical data
+    else if (numeric_tokens >= merge(nfields-1, 0, nfields>1)) then ! -1: small buffer, some input files (e.g. landuse_db.txt as of july 2025) contains a string along numerical data
         line_type = 'data'
     else
         line_type = 'string'
@@ -1291,6 +1313,7 @@ subroutine parse_by_quotes(line, fields)
   end do
 end subroutine parse_by_quotes
 
+! todo: this isn't really needed, try to find a work around instead of calling it
 subroutine build_string_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23)
     character(len=*), intent(in) :: s1
     character(len=*), intent(in), optional :: s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23
@@ -1323,18 +1346,63 @@ subroutine build_string_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14
     if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
 end subroutine build_string_array
 
-function is_control_cell(cell_id, control_cells) result(is_control)
-    integer, intent(in) :: cell_id
-    integer, intent(in) :: control_cells(:)
-    logical :: is_control
-    integer :: i
+function add_int_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    integer, intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    write(newval(n+1), '(I0)') x
+end function
 
-    is_control = .false.
-    do i = 1, size(control_cells)
-        if (cell_id == control_cells(i)) then
-            is_control = .true.
-            exit
-        end if
-    end do
-end function is_control_cell
+function add_real_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    real(rk), intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    write(newval(n+1), '(F10.2)') x
+end function
+
+function add_string_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    character(len=*), intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    newval(n+1) = trim(x)
+end function add_string_to_array
+
+function add_bool_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    logical, intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    if (x) then
+        newval(n+1) = 'TRUE'
+    else
+        newval(n+1) = 'FALSE'
+    end if
+end function add_bool_to_array
+
+! todo: extend usage whenever there are optional flags
+pure function check_optional_flag(flag) result(val)
+    logical, intent(in), optional :: flag
+    logical :: val
+    if (present(flag)) then
+        val = flag
+    else
+        val = .false.
+    end if
+end function check_optional_flag
+
 end module mod_utility

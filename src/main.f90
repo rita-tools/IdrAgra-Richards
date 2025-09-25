@@ -2,22 +2,28 @@
 
 ! choose readability over efficiency. The model must be as easily maintainable as possible.
 
+! variables and procedures (functions/subroutines) are lowercase-only
+! modules share the "mod_" prefix
+
+! t_ always refers to volumetric water content (theta, e.g. t_sat).
+!   Temperature is instead referred to as "temp".
+
+! h_ always refers to mm of water (e.g. h_lyr).
+!   Hourly variables are instead referred to as "_24".
+
+! VARIABLES ACCESSIBILITY
+
 ! Global variables are acceptable in order to reduce clutter when calling procedures.
 ! Currently used global variables are (Sep 2025):
 !   1- simulation settings:     pars%, opts%, paths%                            they mostly come from the idragraparameters.txt file
 !   2- command line arguments:  arg%
 !   3- "databases*":            crop_db%, irr_db%, soil_db%, land_db%           *i.e. crop/irr. methods/soil/landuse parameters storages; todo: consider renaming
 !   4- technical:               delimiter (\\ or /), os
-!   5- other:                   cn_table%, irr_schedule%
 
-! variables and procedures (functions/subroutines) are lowercase-only
-! modules share the "mod_" prefix
+! Other variables can be public at the module level if they're used extensively in that module, but not elsewhere
+!   (e.g. cn_table in mod_runoff.f90, dtbls in mod_decision_tables.f90)
 
-! t_ always refers to volumetric water content (theta, e.g. t_sat). 
-!   Temperature is instead referred to as "temp".
-
-! h_ always refers to mm of water (e.g. h_lyr).
-!   Hourly variables are instead referred to as "_24".
+! Aside from these cases, variables should be explicitly passed to procedures.
 
 program main
 use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile, although other modules work fine doing that. todo: investigate
@@ -115,7 +121,7 @@ implicit none
     print *, ''
     print *, "Simulation complete!"
     print *, "It took ", exec_time_string, " (hh:mm:ss; includes pauses)."
-    print *, "i.e.", itoa(int(exec_time_ms_std)), "ms per cell per year."
+    print *, "i.e.", itop(int(exec_time_ms_std)), "ms per cell per year."
 
     ! Waits for user input before closing
     call pause_and_stop()

@@ -1,7 +1,7 @@
 module mod_cropcoeff
 use mod_databases, only: crop_properties_database, land_db, crop_db
 use mod_utility, only: rk, pi, no_value, add_padding, get_moving_mean, cumsum, fillMissingK, fillMissingL, mean, &
-                     & pause_and_stop, itoa
+                     & pause_and_stop, itop
 use mod_spacetime, only: date, add_days, get_daylight_hrs_OLD, is_leap
 use mod_weather, only: weather_time_series
 use mod_settings, only: opts, pars
@@ -73,7 +73,7 @@ subroutine launch_cropcoeff (weather, land_ids, latitude, crop_ts)
                 end if
             end do
         else
-            print *, 'Error - landuse with ID ', itoa(land_ids(i)), " doesn't have any crop_ids allocated"
+            print *, 'Error - landuse with ID ', itop(land_ids(i)), " doesn't have any crop_ids allocated"
             print *, "        (or doesn't exist). Please doublecheck the landuse database."
             call pause_and_stop
         end if

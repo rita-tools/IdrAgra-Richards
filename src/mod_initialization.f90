@@ -1,8 +1,8 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, ftoa, itoa, no_value, get_os_information, pad_2d, pause_and_stop, &
+use mod_utility, only: rk, itoa, itop, no_value, get_os_information, pad_2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace
-use mod_cn_table, only: import_cn_table
+use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
@@ -44,7 +44,10 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call read_user_options(options_file)
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
-    print *, trim(options_file), ' succesfully imported! Simulation length is', itoa(opts%sim_length), 'days.'
+    print *, trim(options_file), ' succesfully imported!'
+    print *, 'Simulation length:', itop(opts%sim_length), 'days.'
+    print *, 'Warmup period:', itop(opts%warmup_days), 'days.'
+    print *, 'control cells: ', opts%control_cells, ' (certain outputs are only printed for these cells.)'
 
     ! creates the global variables soil_db, crop_db and irr_db
     print *, ''
@@ -57,7 +60,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Importing cell information...'
     call import_cell_info(cell)
     opts%tot_cells = size(cell)
-    print *, 'Found information about', itoa(opts%tot_cells), 'simulation cells.'
+    print *, 'Found information about', itop(opts%tot_cells), 'simulation cells.'
 
     ! reads weather data from input files and calculates weather_ts%et0
     print *, ''
@@ -74,15 +77,13 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, 'Allocating crop time series...'
     call initialize_crop_ts(crop_ts)
     print *, 'Crop time series succesfully allocated!'
-    crop_ts%root_z = 1 ! todo! this is for v2 vs v3 testing! remove afterwards
 
-    ! creates the global variable cn_table
-    call import_cn_table() ! todo: eventually read from file, to allow user edits
+    ! fills the cn_table variable (local to mod_runoff)
+    call load_cn_table() ! todo: eventually read from file, to allow user edits
 
     ! sets starting conditions for each cell
     print *, ''
     print *, 'Setting initial moisture condition...'
-    !call set_initial_crop_status(weather_ts, cell(:)%landuse_id, cell(:)%latitude, crop_ts) !todo
     call set_initial_moisture_condition(soil, cell)
     print *, 'Initial moisture condition succesfully set!'
 
@@ -111,10 +112,10 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
         soil_stat(c)%h_pond = 0.0
         soil_stat(c)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
 
-        if (opts%needs_warmup .or. paths%init_condition == '') then ! <-- default condition
+        if (opts%needs_warmup .or. trim(paths%init_condition) == '') then ! <-- default condition
 
             if (first_iteration) then
-                print *, 'Setting default values for initial moisture condition.'
+                print *, 'Setting all layers to field capacity...'
                 first_iteration = .false.
             end if
 
@@ -137,15 +138,15 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             read(unit, '(A)', iostat=ios) line
             if (ios /= 0) then
                 print *, 'Error - reached end of file ', paths%init_condition, ' before reading all cells.'
-                print *, '        Verify that the file has the correct number of entries (', itoa(opts%tot_cells), ').'
+                print *, '        Verify that the file has the correct number of entries (', itop(opts%tot_cells), ').'
                 call pause_and_stop ! todo: another possibility is to fill the remaining cells with default values
             end if
 
             call split_into_tokens(line, tokens, n_tokens)
             read(tokens(1), *) cell_n
             if (cell_n > opts%tot_cells) then
-                print *, 'Warning - initial condition file references cell ', itoa(cell_n), ", which is higher than"
-                print *, '          the total cell number (', itoa(opts%tot_cells), ').'
+                print *, 'Warning - initial condition file references cell ', itop(cell_n), ", which is higher than"
+                print *, '          the total cell number (', itop(opts%tot_cells), ').'
                 c = c - 1
                 cycle
             end if
@@ -156,8 +157,8 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             s_id = cell_info(cell_n)%soil_id
             n_layers = soil_db(s_id)%num_layers
             if (n_layers /= n_tokens-1) then
-                print *, 'Warning - in cell', itoa(cell_n), "the number of entries in InitConditionFile (", itoa(n_tokens-1), ")"
-                print *, "          doesn't match the layers number in the soil database (", itoa(n_layers), ').'
+                print *, 'Warning - in cell', itop(cell_n), "the number of entries in InitConditionFile (", itop(n_tokens-1), ")"
+                print *, "          doesn't match the layers number in the soil database (", itop(n_layers), ').'
             end if
         end if
 
@@ -232,7 +233,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     integer :: pad
 
     pad = opts%warmup_days
-    print *, 'Padding data for warmup period of', itoa(pad), 'days...'
+    print *, 'Padding data for warmup period of', itop(pad), 'days...'
 
     call pad_2d(weather_ts%temp_max, pad)
     call pad_2d(weather_ts%temp_min, pad)

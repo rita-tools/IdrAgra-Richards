@@ -1,6 +1,6 @@
 module mod_crop
 use mod_databases, only: land_db, crop_db
-use mod_utility, only: rk, pi, no_value, pause_and_stop, itoa, no_value_i, ftoa
+use mod_utility, only: rk, pi, no_value, pause_and_stop, itop, no_value_i, ftop
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
 use mod_settings, only: opts, pars, arg
@@ -108,8 +108,9 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
             if (.not. is_growing) then
                 call find_next_crop_id(l_id, doy, next_c_id)
 
-                ! Sowing
-                if (doy == crop_db(next_c_id)%sow_date_min) then
+                ! Sows if the day is within the sowing window of the next crop
+                if (doy >= crop_db(next_c_id)%sow_date_min .and.                              &
+                   & doy <= crop_db(next_c_id)%sow_date_min + crop_db(next_c_id)%sow_delay_max) then
                     is_growing = .true.
                     gdd = 0
                     vern_days = 0
@@ -119,8 +120,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
             else
                 call update_gdd(c_id, temp_max(day,c), temp_min(day,c), doy, cell_i(c)%latitude, vern_days, gdd)
 
-                ! Harvesting
-                if (doy == crop_db(next_c_id)%harv_date_max) then
+                ! Harvests if doy reaches harv_date_max or if gdd reaches the max for the crop
+                if (doy == crop_db(c_id)%harv_date_max .or. gdd == maxval(crop_db(c_id)%gdd_prog(:))) then
                     is_growing = .false.
                     gdd = 0
                     c_id = 0
@@ -129,12 +130,17 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
             end if
 
             if (day == last_day .and. c_id /= 0) then
+                c_ts%is_growing(0,c) = is_growing
+                c_ts%id(0,c) = c_id
+                c_ts%gdd(0,c) = gdd
+                c_ts%vern_days(0,c) = vern_days
                 call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kcb(0,c), c_ts%height(0,c), c_ts%root_z(0,c))
             end if
 
             call update_doy(doy, year)
         end do
     end do
+    print *, "Initial crop condition set!"
 end subroutine set_starting_crops
 
 subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts)
@@ -145,20 +151,19 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     type(crop_time_series), intent(inout) :: c_ts
 
     real(rk) :: gdd, vern_days
-    logical :: harvesting, sowing, is_growing
+    logical :: is_growing
     integer :: c_id
 
     ! Todo: define the difference between sowing and emergence. Is the crop "growing" right after sowing? Or is there a "germinating" stage?
     !   Consider defining a "status" variable that can alternate between bare - germinating - growing - senescing.
     !   This way e.g. irrigation can be triggered only when growing - excluding germination and senescence.
 
-    if (size(land_db(l_id)%crop_ids) == 0) return ! this landuse doesn't allow crops to grow (c_ts remains as initialized: bare soil)
+    if (size(land_db(l_id)%crop_ids) == 0 .or. all(land_db(l_id)%crop_ids == 0)) return ! this landuse doesn't allow crops to grow (c_ts remains as initialized: bare soil)
 
     gdd = c_ts%gdd(d-1,c)
     c_id = c_ts%id(d-1,c)
     vern_days = c_ts%vern_days(d-1,c)
     is_growing = c_ts%is_growing(d-1,c)
-    harvesting = .false.; sowing = .false. ! Avoids undefined behaviour
 
     ! Checks whether to sow or harvest the crop, updates c_ts and c_id accordingly
     call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts)
@@ -189,11 +194,12 @@ subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, 
     integer :: next_c_id
 
     if (is_growing) then
-        ! Crop is present --> decides whether to harvest the crop or not
+        ! Crop is present --> decides whether to harvest it or not
         call consult_decision_table('harvest', dtbls_args, c, date, harvesting, c_id=c_id, s_id=s_id)
         if (harvesting) then
             !call calculate_yield() ?? todo: implement
             call set_baresoil(c_ts, day=d, cell=c)
+            c_id = 0
         else if (.not. harvesting) then
             c_ts%is_growing(d,c) = .true.
         end if
@@ -249,15 +255,16 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kcb, height, root_z)
     lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
     kcb    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kcb_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
-    root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    !root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
     ! todo: add special cases for other variables (e.g. cn_pheno) if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
 
     ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
     if (kcb < pars%kc_min) then
         if (arg%verbose) then
-            print *, 'Warning - estimated kcb (', ftoa(kcb), ') is below the minimum allowed (', ftoa(pars%kc_min), ').'
-            print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itoa(c_id)
+            print *, 'Warning - estimated kcb (', ftop(kcb), ') is below the minimum allowed (', ftop(pars%kc_min), ').'
+            print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itop(c_id)
         end if
         kcb = pars%kc_min
     end if
@@ -332,13 +339,13 @@ subroutine find_next_crop_id(l_id, doy, next_id)
     allocate(id      (size(land_db(l_id)%crop_ids)))
 
     if (l_id < 1 .or. l_id > size(land_db)) then
-        print *, 'Invalid landuse ID: ', itoa(l_id)
+        print *, 'Invalid landuse ID: ', itop(l_id)
         call pause_and_stop
     end if
 
     n_crops = size(land_db(l_id)%crop_ids)
     if (n_crops == 0) then
-        print *, 'Error - No crops found for landuse ID', itoa(l_id),'when trying to choose the next crop to sow'
+        print *, 'Error - No crops found for landuse ID', itop(l_id),'when trying to choose the next crop to sow'
         call pause_and_stop
     end if
 
