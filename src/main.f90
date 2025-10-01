@@ -30,7 +30,7 @@ use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile
 use mod_initialization, only: initialize_sim, print_parameters, print_initial_condition, pad_data_for_warmup
 use mod_crop, only: crop_time_series, set_starting_crops
 use mod_sim_loop, only: execute_sim_loop
-use mod_output, only: print_final_condition, prepare_output_files
+use mod_output, only: print_final_condition, prepare_output_files, close_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
 use mod_decision_tables, only: debug_decision_tables
@@ -112,6 +112,8 @@ implicit none
     print*, "                       Finalizing simulation...                        "
     print*, "======================================================================="
     print *, ''
+
+    call close_output_files()
 
     ! Prints final condition for selected cells on screen
     if (.not. arg%succint) call print_final_condition(soil_st)

@@ -6,7 +6,7 @@ use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itop, pause_and_stop, no_value
-use mod_output, only: write_outputs, write_control_cell_balance, write_control_cell_pheno, write_control_cell_moisture
+use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
 use mod_stray_types, only: soil_status, cell_information
@@ -94,15 +94,16 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
                                       & h_irr_day(c), kc_max, p_raw                                                        )!<-- outputs
 
             ! Solves the balance for the current cell (c) on the current day (d)
-            call solve_cell_balance(w_ts%h_rain(d,c), h_forecast, w_ts%et0(d,c),                                                 &!<-- weather
-                                   & c_ts%id(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c),           &!<-- crop
-                                   & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr, soil(c)%h_e_24, soil(c)%h_inf_24, &!<-- soil
-                                   & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw                     )!<-- misc.
+            call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                                   &!<-- weather
+                                   & c_ts%id(d,c), c_ts%kcb(d,c), c_ts%lai(d,c), c_ts%height(d,c), c_ts%cn_pheno(d,c), &!<-- crop
+                                   & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%lyr,                         &!<-- soil
+                                   & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                               &!<-- fluxes
+                                   & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw           )!<-- misc.
 
         end do cell_by_cell
 
         ! Saves outputs for the current day
-        if (.not. warming_up .or. opts%print_warmup) call pass_outputs(w_ts, soil, d, date, h_irr_day, cell, c_ts)
+        if (.not. warming_up .or. opts%print_warmup) call pass_outputs(w_ts, soil, d, date, h_irr_day, c_ts)
 
         call update_doy(doy, year, warming_up)
     end do day_by_day
@@ -112,8 +113,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 end subroutine execute_sim_loop
 
 ! Acts as a link between the simulation loop and the output module.
-subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, cell, c_ts)
-    type(cell_information), intent(in) :: cell(:)
+subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, c_ts)
     type(weather_time_series), intent(in) :: w_ts
     type(crop_time_series), intent(in) :: c_ts
     type(soil_status), intent(in) :: soil(:)
@@ -127,13 +127,9 @@ subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, cell, c_ts)
         call pause_and_stop
     end if
 
-    call write_control_cell_balance(d, date, soil(:), w_ts, h_irr_day)
+    call write_balance(d, date, soil(:), w_ts, h_irr_day)
     call write_control_cell_pheno(d, date, c_ts)
     call write_control_cell_moisture(d, date, soil(:))
-
-    ! old outputs used in early v3 testing, eventually to be updated/removed
-    call write_outputs(d, date, soil(:), cell, w_ts, h_irr_day)
-
 end subroutine pass_outputs
 
 end module mod_sim_loop

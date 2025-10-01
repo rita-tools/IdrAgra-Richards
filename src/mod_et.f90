@@ -11,14 +11,14 @@ public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fr
 contains
 
 ! Sets the daily p_raw value, adjusting the crop parameter value according to daily et
-pure function adjust_p(h_et0, kc_max, kcb, c_id) result(p)
-    real(rk), intent(in) :: h_et0, kc_max, kcb
+pure function adjust_p(h_et0, kc_max, kcb, c_id, fe) result(p)
+    real(rk), intent(in) :: h_et0, kc_max, kcb, fe
     integer, intent(in) :: c_id
     real(rk) :: p, h_t_pot, h_e_pot
 
     ! calculates daily evapotranspiration assuming unlimited water availability
     h_t_pot = kcb * h_et0
-    h_e_pot = (kc_max - kcb) * h_et0 ! Differently from v2, here the evaporation is considered entirely "potential",
+    h_e_pot = (kc_max - kcb) * h_et0 * fe !ACUTALLY FE seems to be needed todo todo clear up! Differently from v2, here the evaporation is considered entirely "potential",
                                      ! meaning it is not reduced when few < 1.
                                      ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
                                      ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
@@ -31,16 +31,18 @@ end function adjust_p
 pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
     integer, intent(in) :: irr_method
-    real(rk) :: fw_new
+    real(rk) :: fw_new, h_eff_rain
+
+    h_eff_rain = max(0._rk, h_rain - pars%signif_rain)
     ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
     if (h_pond > 0) then
         fw_new = 1.0
-    else if (h_rain > pars%signif_rain .and. h_irr > 0) then
+    else if (h_eff_rain > 0 .and. h_irr > 0) then
         ! weighted average, as suggested by FAO56
-        fw_new = ((h_rain - pars%signif_rain)*1 + h_irr*irr_db(irr_method)%fw) / 2._rk!todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
-    else if (h_rain > pars%signif_rain .and. h_irr == 0) then
+        fw_new = (h_eff_rain * 1._rk + h_irr * irr_db(irr_method)%fw) / (h_eff_rain + h_irr) !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+    else if (h_eff_rain > 0 .and. h_irr == 0) then
         fw_new = 1.0
-    else if (h_rain < pars%signif_rain .and. h_irr > 0) then
+    else if (h_eff_rain == 0 .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing.
     else ! No rain or irrigation, and no ponding

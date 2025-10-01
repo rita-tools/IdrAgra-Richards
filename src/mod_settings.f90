@@ -1,6 +1,7 @@
 module mod_settings
-use mod_utility, only: rk, no_value, replace_str, delimiter, lower_case, parse_input_line, count_string_elements, lower_case, &
+use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
                      & get_work_folder_name, itop, pause_and_stop, assign_value
+use mod_technical, only: os, delimiter
 use mod_spacetime, only: date, fill_date, parse_date
 implicit none
 private
@@ -57,7 +58,7 @@ end type
 
 type simulation_options
     ! read in input
-    character(len=32) :: proj_name          ! name of the project 
+    character(len=32) :: proj_name          ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     logical :: eu_date                      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy) ! todo: consider implementing ISO 8601 format (yyyy-mm-dd) instead
     type(date) :: start_date, end_date      ! simulation start and end dates
@@ -81,7 +82,7 @@ end type
 type(simulation_options) :: opts !GLOBAL VARIABLE!
 
 type command_line_arguments
-    logical :: verbose         ! "debug mode"; prints extra information on screen and in output ! todo: consider splitting this into "verbose" and "cautious", where cautious handes time-consuming checks (e.g. file format, arguments present ik keyword evaluation) and verbose is all about printing more stuff
+    logical :: verbose         ! "debug mode"; prints extra information on screen and in output ! todo: consider splitting this into "verbose" and "cautious", where cautious performs time-consuming checks (e.g. file format, arguments present ik keyword evaluation) and verbose is all about printing more stuff
     logical :: succint         ! Prints minimal outputs, i.e. only those related to irrigation
     logical :: help            ! Prints information regarding possible arguments on startup
     logical :: preview         ! Prints all parameters on screen after finishing initialization
@@ -125,7 +126,7 @@ subroutine look_for_command_arguments()
                 arg%custom_filename = .true.
                 arg%options_file = argument
             case default
-                print *, 'Command line argument <',trim(argument),'> is not recognized.'
+                print *, 'Warning: Command line argument <',trim(argument),'> is not recognized.'
                 call print_arguments_help()
         end select
     end do
@@ -163,12 +164,18 @@ subroutine read_user_options(filename)
         if (.not. arg%reckless) then
             print *, 'Press any key if you whish to continue.'
             read *
+            print *, 'Replacing output directory: ', trim(paths%out_fold)
         end if
     else
         print *, 'Creating output directory: ', trim(paths%out_fold)
-        call execute_command_line('mkdir ' //paths%out_fold) ! todo: does this work on every os?
     end if
-
+    if (os == "Windows" .or. os == 'W') then
+        call execute_command_line('rmdir /s /q "' // trim(paths%out_fold) // '"') ! Windows
+        call execute_command_line('mkdir ' //paths%out_fold)                      ! Windows
+    else
+        call execute_command_line('rm -rf "' // trim(paths%out_fold) // '"') ! Linux/macOS
+        call execute_command_line('mkdir -p ' //paths%out_fold)              ! Linux/macOS
+    end if
 end subroutine read_user_options
 
 ! Adapted from IdrAgra v2 (subroutine read_sim_parameters).
@@ -185,8 +192,6 @@ subroutine read_settings_file(filename, opt, par, pth)
     integer :: ios, line_n = 0, unit, n_contr_cells
     logical :: eu_flag_set = .false. ! warns user if a date is being read before opt%eu_flag has been set
 
-    ! Set defaults (todo: add more)
-    opt%eu_date = .false.
     call get_work_folder_name(opt%proj_name)
 
     open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)

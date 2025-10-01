@@ -388,14 +388,14 @@ end subroutine maybe_add_fragments
 
 
 subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1, out2, out3,  &
-                                 & c_id, s_id, irr_method, et_frac, p_raw)
+                                 & c_id, s_id, irr_method, et_frac, p_raw, next_c_id)
     character(len=*), intent(in) :: name
     real(rk),         intent(in) :: arguments(:)
     integer,          intent(in) :: cell_n
     character(len=10),intent(in) :: date
     logical,          intent(out):: decision
     real(rk), optional, intent(out) :: out1, out2, out3
-    integer,  optional, intent(in) :: s_id, c_id, irr_method
+    integer,  optional, intent(in) :: s_id, c_id, irr_method, next_c_id
     real(rk), optional, intent(in) :: et_frac(:), p_raw
 
     type(decision_table) :: table
@@ -416,8 +416,9 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     table = dtbls(t)
 
     ! resolve keywords used anywhere in this table
-    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value,                              &
-                                & s_id=s_id, c_id=c_id, p_raw=p_raw, irr_method=irr_method, et_frac=et_frac)
+    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value,                                &
+                                & s_id=s_id, c_id=c_id, p_raw=p_raw, irr_method=irr_method, et_frac=et_frac, &
+                                & next_c_id=next_c_id                                                        )
 
     ! evaluate rows
     do r = 1, size(table%cell, 1)
@@ -567,9 +568,9 @@ function find_key(keys, search_key) result(out_key)
     end do
 end function find_key
 
-subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_frac, p_raw)
+subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_frac, p_raw, next_c_id)
     character(len=32), intent(in) :: keywords(:)
-    integer, intent(in), optional :: s_id, c_id, irr_method
+    integer, intent(in), optional :: s_id, c_id, irr_method, next_c_id
     real(rk), intent(in), optional :: p_raw, et_frac(:)
     real(rk), intent(out) :: values(:)
 
@@ -614,6 +615,10 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = real(opts%irr_s_end%doy, rk)
             case('t_fc')
                 values(i) = sum(soil_db(s_id)%t_fc(:) * et_frac(:)) ! todo: check logic
+            case('sowdateminnextcrop')
+                values(i) = crop_db(next_c_id)%sow_date_min
+            case('prepdaysnextcrop')
+                values(i) = crop_db(next_c_id)%crops_overlap
             case default
                 print *, "Error - Couldn't assign a value to keyword '", trim(keywords(i)), "' when interpreting decision table."
                 print *, "        Doublecheck that the keyword is spelled correctly."

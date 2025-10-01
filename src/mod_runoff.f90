@@ -90,28 +90,27 @@ end function get_runoff
 
 ! consults cn_table to get the CN value for the cell/day combination, 
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
- pure function get_cn(s_id, c_id, lai, slope, h_, cn_pheno) result(cn_adj)
+ pure function get_cn(s_id, c_id, slope, h_, cn_pheno) result(cn)
     integer, intent(in) :: s_id, c_id
-    real(rk), intent(in) :: lai, slope, h_, cn_pheno
+    real(rk), intent(in) :: slope, h_, cn_pheno
     integer :: group, class, condition
-    real(rk) :: cn, cn_adj, dummy_please_remove_avoids_LAI_unused
+    real(rk) :: cn
 
-    dummy_please_remove_avoids_LAI_unused = lai
     ! gets the CN value from the table
     group = soil_db(s_id)%cn_group
     class = crop_db(c_id)%cn_class
-    condition = 1 ! this value is usually kept constant at 1 (i.e. silenced); influence of phenology is actualy taken into account using kcb by idragrav2
+    condition = 3 ! Currently silenced as always "good"; phenology is taken into account with cn_pheno instead (see adjust_by_pheno)
     cn = real(cn_table(group, class, condition), kind = rk)
 
     ! adjusts the tabulated value depending on local conditions
-    cn_adj = adjust_by_slope(cn, slope)
-    cn_adj = adjust_by_pheno(cn_adj, cn_table(group, 8, 3), cn_pheno)
-    cn_adj = adjust_by_moisture(cn_adj, s_id, h_)
+    cn = adjust_by_slope(cn, slope)
+    cn = adjust_by_pheno(cn, adjust_by_slope(real(cn_table(group, 1, 3), kind = rk), slope), cn_pheno)
+    cn = adjust_by_moisture(cn, s_id, h_)
 end function get_cn
 
 ! Adjusts cn depending on the slope of the cell.
-! This approach is implemented in EPIC, and is also suggested in the SWAT manual.
-pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird 
+! This approach is implemented in EPIC, and is also suggested in the SWAT2012 manual.
+pure function adjust_by_slope(cn, slope) result(cn_adj) ! todo: are there any better equations for slope adjustment? Relying on cn3 feels weird
     real(rk), intent(in) :: cn
     real(rk), intent(in) :: slope
     real(rk) :: cn3, cn_adj
@@ -122,7 +121,7 @@ end function adjust_by_slope
 ! Mirrors the IdrAgrav2 function. todo : after testing, change! Shouldn't this be taken into account by hydr. condition?
 pure function adjust_by_pheno(cn, cn_residue, cn_input_pheno) result (cn_adj)
     real(rk), intent(in) :: cn, cn_input_pheno
-    integer, intent(in) :: cn_residue
+    real(rk), intent(in) :: cn_residue
     real(rk) :: cn_adj
 
     if (cn_input_pheno == 0._rk) then

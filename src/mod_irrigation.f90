@@ -2,7 +2,7 @@ module mod_irrigation
 use mod_utility, only: rk, ftop, ftoa, no_value
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
-use mod_et, only: distribute_et, fao56_eq72, adjust_p
+use mod_et, only: distribute_et, fao56_eq72, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
 use mod_stray_types, only: soil_status
 implicit none
@@ -22,13 +22,14 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weat
     character(len=10), intent(in) :: date
     real(rk), intent(out) :: h_irr, kc_max, p_raw
 
-    real(rk) :: t_target
+    real(rk) :: t_target, fe
     logical :: irrigating = .false.
     h_irr = 0._rk
 
     ! Calculates always needed variables
     kc_max = fao56_eq72(wind, hum_min, height, kcb)
-    p_raw = adjust_p(h_et0, kc_max, kcb, c_id)
+    fe = get_exposed_fraction(kc_max, kcb, height)
+    p_raw = adjust_p(h_et0, kc_max, kcb, c_id, fe)
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
@@ -41,6 +42,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weat
         if (h_irr /= 0._rk) print *, date, " - Warning: both irrigation amount and target theta found in table. Using theta."
         h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
     end if
+    h_irr = h_irr / irr_db(method)%eff ! corrects for irrigation efficiency
     if (sim_mode == 2) then
         call take_from_sources(h_irr)
     end if

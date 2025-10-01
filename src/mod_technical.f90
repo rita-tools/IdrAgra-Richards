@@ -4,7 +4,7 @@ use, intrinsic :: ieee_arithmetic
 use, intrinsic :: ieee_exceptions
 implicit none
 private
-public :: get_cwd, init_fp
+public :: get_cwd, init_fp, os, delimiter, get_os_information
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -14,6 +14,9 @@ interface
         integer(c_int), value :: size
     end function c_getcwd
 end interface
+
+character(len=7) :: os
+character(len=2) :: delimiter
 
 contains
 
@@ -37,7 +40,16 @@ function get_cwd() result(path)
     end if
 end function get_cwd
 
-! for debugging
+subroutine get_os_information()
+    call get_environment_variable("OS", os)
+    if (os == "Windows" .or. os == 'W') then
+        delimiter = '\\'
+    else
+        delimiter = '/'
+    end if
+end subroutine get_os_information
+
+! for debugging (todo: verify if this actually works/is needed)
 subroutine init_fp()
   logical :: ok
 

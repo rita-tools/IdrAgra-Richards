@@ -29,6 +29,7 @@ type soil_status
     real(rk) :: t_average               ! average volumetric water content (theta) of the profile, weighted by et_frac
     real(rk), dimension(24) :: h_e_24   ! evaporation in the last 24 hours
     real(rk), dimension(24) :: h_inf_24 ! infiltration in the last 24 hours
+    real(rk) :: h_runoff                ! Runoff in the current day
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 

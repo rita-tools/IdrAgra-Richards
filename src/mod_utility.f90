@@ -1,15 +1,15 @@
 module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
-use mod_technical, only: get_cwd
+use mod_technical, only: get_cwd, delimiter
 implicit none
 private
 
 public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, os, pi,   &
-        & get_os_information, delimiter, split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name,  &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
+        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, add_to_array,       &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,      &
-        & parse_by_quotes, build_string_array, add_to_array, check_optional_flag, ftoa, itoa
+        & parse_by_quotes, build_string_array, check_optional_flag
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -19,9 +19,6 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 real(rk), parameter :: no_value = -9999._rk! useful in merge() statements when arguments "must be the same type and kind"
 integer, parameter :: no_value_i = -9999
 real(rk), parameter :: pi = acos(-1._rk)
-
-character(len=7) :: os
-character(len=2) :: delimiter
 
 ! Github version. Will be set at compilation time (see Makefile).
 character(len=*), parameter :: VERSION = "unknown"
@@ -51,15 +48,6 @@ interface add_to_array
 end interface
 
 contains
-
-subroutine get_os_information()
-    call get_environment_variable("OS", os)
-    if (os == "Windows" .or. os == 'W') then
-        delimiter = '\\'
-    else
-        delimiter = '/'
-    end if
-end subroutine get_os_information
 
 ! integer (I) to string (A) conversion
 pure function itoa(value) result(string)
@@ -1365,7 +1353,7 @@ function add_real_to_array(val, x) result(newval)
     n = size(val)
     allocate(newval(n+1))
     if (n > 0) newval(1:n) = val
-    write(newval(n+1), '(F10.2)') x
+    write(newval(n+1), '(F10.4)') x
 end function
 
 function add_string_to_array(val, x) result(newval)

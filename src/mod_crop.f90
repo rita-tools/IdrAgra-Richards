@@ -27,14 +27,14 @@ subroutine initialize_crop_ts(c_ts)
     type(crop_time_series), intent(out) :: c_ts
 
     allocate(c_ts%is_growing(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%id(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%gdd(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%root_z(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%kcb(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%lai(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%height(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%cn_pheno(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%vern_days(0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%id        (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%gdd       (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%root_z    (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%kcb       (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%lai       (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%height    (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%cn_pheno  (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%vern_days (0:opts%sim_length, opts%tot_cells))
 
     ! Initializes the time series for the entire simulation, for each cell, as baresoil condition (will be overwritten day-by-day after sowing)
     call set_baresoil(c_ts)
@@ -124,6 +124,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
                 if (doy == crop_db(c_id)%harv_date_max .or. gdd == maxval(crop_db(c_id)%gdd_prog(:))) then
                     is_growing = .false.
                     gdd = 0
+                    vern_days = 0
                     c_id = 0
                 end if
 
@@ -134,7 +135,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
                 c_ts%id(0,c) = c_id
                 c_ts%gdd(0,c) = gdd
                 c_ts%vern_days(0,c) = vern_days
-                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kcb(0,c), c_ts%height(0,c), c_ts%root_z(0,c))
+                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kcb(0,c), c_ts%height(0,c), &
+                                              & c_ts%root_z(0,c), c_ts%cn_pheno(0,c)                      )
             end if
 
             call update_doy(doy, year)
@@ -151,7 +153,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     type(crop_time_series), intent(inout) :: c_ts
 
     real(rk) :: gdd, vern_days
-    logical :: is_growing
+    logical :: is_growing, sowing
     integer :: c_id
 
     ! Todo: define the difference between sowing and emergence. Is the crop "growing" right after sowing? Or is there a "germinating" stage?
@@ -166,15 +168,17 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     is_growing = c_ts%is_growing(d-1,c)
 
     ! Checks whether to sow or harvest the crop, updates c_ts and c_id accordingly
-    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts)
+    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
     if (c_id == 0) return ! leaves the subroutine if the soil became (or remained) bare
+    if (sowing) then; c_ts%id(d,c) = c_id; return; end if ! Also leaves if the crop just got sown - todo: this is for consistency with v2, but is it the best way to deal with this? Consider reverting.
 
     ! Calculates the GDD gained today and updates the accumulated GDD accordingly
     ! (includes vernalization and photoperiod effect for certain crops)
     call update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd)
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
-    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kcb(d,c), c_ts%height(d,c), c_ts%root_z(d,c))
+    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kcb(d,c), c_ts%height(d,c), &
+                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c)                      )
 
     ! Passes the remaining results of this subroutine to c_ts
     c_ts%id(d,c) = c_id
@@ -182,7 +186,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     c_ts%vern_days(d,c) = vern_days
 end subroutine update_crop_status
 
-subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts)
+subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
     logical, intent(in) :: is_growing
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: d, c, l_id, doy, s_id
@@ -190,12 +194,16 @@ subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, 
     integer, intent(inout) :: c_id
     type(crop_time_series), intent(inout) :: c_ts
 
-    logical :: sowing, harvesting
+    logical, intent(out) :: sowing
+    logical :: harvesting
     integer :: next_c_id
+    call find_next_crop_id(l_id, doy, next_c_id)
+
+    sowing = .false.; harvesting = .false.
 
     if (is_growing) then
         ! Crop is present --> decides whether to harvest it or not
-        call consult_decision_table('harvest', dtbls_args, c, date, harvesting, c_id=c_id, s_id=s_id)
+        call consult_decision_table('harvest', dtbls_args, c, date, harvesting, c_id=c_id, s_id=s_id, next_c_id=next_c_id)
         if (harvesting) then
             !call calculate_yield() ?? todo: implement
             call set_baresoil(c_ts, day=d, cell=c)
@@ -205,7 +213,6 @@ subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, 
         end if
     else
         ! No crop --> decides whether to sow the next one or not
-        call find_next_crop_id(l_id, doy, next_c_id)
         call consult_decision_table('sow', dtbls_args, c, date, sowing, c_id=next_c_id, s_id=s_id)
         if (sowing) then
             c_id = next_c_id
@@ -243,25 +250,26 @@ subroutine update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd_cu
 
     ! Updates GDD
     gdd_day = calc_gdd(temp_max, temp_min, crop_db(c_id)%temp_base, crop_db(c_id)%temp_cutoff)
-    gdd_cum = gdd_cum + (gdd_day * vern_k * photo_k)
+    gdd_cum = gdd_cum + (gdd_day * min(vern_k, photo_k))
 end subroutine
 
 ! Todo: how would this work if measured data was present?
-subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kcb, height, root_z)
+subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kcb, height, root_z, cn_pheno)
     integer, intent(in) :: c_id
     real(rk), intent(in) :: gdd
-    real(rk), intent(out) :: lai, kcb, height, root_z
+    real(rk), intent(out) :: lai, kcb, height, root_z, cn_pheno
 
     lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
     kcb    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kcb_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
     !root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
     root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
-    ! todo: add special cases for other variables (e.g. cn_pheno) if their table is present in crop_db, e.g.:
+    cn_pheno = merge(2, 1, kcb >= maxval(crop_db(c_id)%kcb_prog)) ! todo: eventually rework the cn_pheno system
+    ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
 
     ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
-    if (kcb < pars%kc_min) then
+    if (kcb /= 0 .and. kcb < pars%kc_min) then
         if (arg%verbose) then
             print *, 'Warning - estimated kcb (', ftop(kcb), ') is below the minimum allowed (', ftop(pars%kc_min), ').'
             print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itop(c_id)

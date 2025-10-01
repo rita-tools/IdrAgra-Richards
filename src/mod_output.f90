@@ -7,8 +7,8 @@ use mod_utility, only: rk, itop, ftop, VERSION, add_to_array, check_optional_fla
 use mod_crop, only: crop_time_series
 implicit none
 private
-public :: print_final_condition, write_outputs, print_iterations_log, prepare_output_files, write_control_cell_balance, &
-        & write_control_cell_pheno, write_control_cell_moisture
+public :: print_final_condition, print_iterations_log, prepare_output_files, write_balance, &
+        & write_control_cell_pheno, write_control_cell_moisture, close_output_files
 
 type output_file
     integer :: unit
@@ -65,10 +65,15 @@ subroutine gather_output_info(cell_i, files_list)
     allocate(files_list(0))
 
     ! generic files
-    name = 'soil_balance.txt'
-    cols = [character(len=32) :: 'DoS', 'Date', 'Layer', 'Wcont.(mm)', 'Perc.(mm)', 'Tran.(mm)', &
-           &                     'Evap.(mm)', 'Inf.(mm)', 'Irr.(mm)', 'HPond.(mm)', 'Rain(mm)'   ]
-    call append_output_file_info(files_list, name, cols, is_legacy=.true., is_essential=.true.)
+    name = 'full_balance.csv'
+    cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
+           &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
+        do j = 1, maxval(soil_db(:)%num_layers)
+            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
+            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
+        end do
+    call append_output_file_info(files_list, name, cols, is_legacy=.true.)
 
     name = 'iterations_log.txt'
     cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
@@ -84,8 +89,8 @@ subroutine gather_output_info(cell_i, files_list)
         call append_output_file_info(files_list, name, cols)
 
         name = ('balance_' // itoa(c) // '.csv')
-        cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)', &
-               &                     'rain (mm)', 'Infiltr. (mm)', 'Evap. (mm)'            ]
+        cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
+               &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [cols, 'Tran.'//itoa(j)//'(mm)']
@@ -93,7 +98,7 @@ subroutine gather_output_info(cell_i, files_list)
         end do
         call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
-        name = ('soil_moisture' // itoa(c) // '.csv')
+        name = ('moisture_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [cols, 'h_lyr'//itoa(j)//'(mm)']
@@ -189,7 +194,7 @@ subroutine print_final_condition(soil_stat)
     end do
 end subroutine print_final_condition
 
-subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day)
+subroutine write_balance(dos, date, soil, weather, h_irr_day)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather
@@ -199,7 +204,6 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day)
     integer :: cell, lyr_n
     character(len=32), allocatable :: val(:)
     do cell = 1, opts%tot_cells
-        if (.not. any(opts%control_cells(:) == cell)) cycle ! only writes balance if cell ID is found within options%control_cells()
 
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                                      ! day of simulation
@@ -207,27 +211,29 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day)
         val = add_to_array(val, soil(cell)%h_pond)                        ! pond height
         val = add_to_array(val, h_irr_day(cell))                          ! irrigation
         val = add_to_array(val, weather%h_rain(dos, cell))                ! rain
+        val = add_to_array(val, soil(cell)%h_runoff)                      ! runoff
         val = add_to_array(val, sum(soil(cell)%h_inf_24))                 ! infiltration (into first layer)
         val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (from first layer)
 
         do lyr_n = 1, size(soil(cell)%lyr)
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
+            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
 
-        call write_row('balance_'//itoa(cell)//'.csv', val)
+        call write_row('full_balance.csv', val)                                                     ! general file containing outputs from all cells
+        if (any(opts%control_cells(:) == cell)) call write_row('balance_'//itoa(cell)//'.csv', val) ! cell-specific file (one for each control cell)
     end do
-end subroutine write_control_cell_balance
+end subroutine write_balance
 
 subroutine write_control_cell_pheno(dos, date, crop_ts)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(in) :: crop_ts
-    integer :: cell
+    integer :: cell, i
     character(len=32), allocatable :: val(:)
-    do cell = 1, opts%tot_cells
-        if (.not. is_control_cell(cell)) cycle ! only writes pheno for control cells todo: move check upstream?
+    do i = 1, size(opts%control_cells)
+        cell = opts%control_cells(i)
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                           ! day of simulation
         val = add_to_array(val, date)                          ! date
@@ -248,10 +254,10 @@ subroutine write_control_cell_moisture(dos, date, soil)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(soil_status), intent(in) :: soil(:)
-    integer :: cell, lyr_n
+    integer :: cell, lyr_n, i
     character(len=32), allocatable :: val(:)
-    do cell = 1, opts%tot_cells
-        if (.not. is_control_cell(cell)) cycle ! only writes soil moisture for control cells todo: move this check upstream?
+    do i = 1, size(opts%control_cells)
+        cell = opts%control_cells(i)
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                          ! day of simulation
         val = add_to_array(val, date)                         ! date
@@ -260,7 +266,7 @@ subroutine write_control_cell_moisture(dos, date, soil)
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_) ! water content in layer
         end do
 
-        call write_row('soil_moisture'//itoa(cell)//'.csv', val)
+        call write_row('moisture_'//itoa(cell)//'.csv', val)
     end do
 end subroutine write_control_cell_moisture
 
@@ -277,45 +283,8 @@ subroutine write_row(file_name, row_parts)
         end if
     end do
     if (ios /= 0) print *, 'Error: could not write row in output file "', files(findloc(files%unit, unit))%name, '" (ios /= 0).'
-    write(unit, *) ! Newline at the end
+    write(unit, *) ! Newline at the end (needed because other write statements have advance='no')
 end subroutine write_row
-
-! Old procedure used before the file() variable was introduced.
-subroutine write_outputs(dos, date, soil, cell, weather, h_irr_day)
-    integer, intent(in) :: dos
-    character(len=10), intent(in) :: date
-    type (weather_time_series), intent(in) :: weather
-    type (cell_information), intent(in) :: cell(:)
-    type(soil_status), intent(in) :: soil(:)
-    real(rk), intent(in) :: h_irr_day(:)
-    real(rk) :: h, pond, perc, irr, inf, e, t, rain
-    integer :: i, layer, unit
-    character(len=128) :: form1, form2
-
-    form1='(I10,1X,A10,1X,I10,1X,I10,1X,F10.2,1X,F10.2,1X,F10.2,1X,F10.2,1X,F10.2,1X,F10.2,1X,F10.2,1X,F10.2)'
-    form2='(I10, 1X, A10, 1X, I10, 1X, I10, 1X, F10.2, 1X, F10.2, 1X, F10.2)'
-    unit = get_unit_by_filename('soil_balance.txt', files)
-
-    do i = 1, opts%tot_cells
-        do layer = 1, soil_db(cell(i)%soil_id)%num_layers
-
-            h = soil(i)%lyr(layer)%h_
-            pond = soil(i)%h_pond
-            t = sum(soil(i)%lyr(layer)%h_t_24)
-            e = sum(soil(i)%h_e_24)
-            irr = h_irr_day(i)
-            inf = sum(soil(i)%h_inf_24)
-            perc = sum(soil(i)%lyr(layer)%h_perc_24)
-            rain = weather%h_rain(dos, i)
-
-            if (layer == 1) then
-                write (unit, form1) dos, date, i, layer, h, perc, t, e, inf, irr, pond, rain
-            else
-                write (unit, form2) dos, date, i, layer, h, perc, t
-            end if
-        end do
-    end do
-end subroutine write_outputs
 
 function get_unit_by_filename(file_name, files_list) result(unit)
     character(len=*), intent(in) :: file_name
@@ -331,5 +300,12 @@ function get_unit_by_filename(file_name, files_list) result(unit)
     print *, 'Error: file '//trim(file_name)//' not found in the output files list!'
     unit = 0
 end function get_unit_by_filename
+
+subroutine close_output_files()
+    integer :: i
+    do i = 1, size(files)
+        if (files(i)%is_enabled) close(files(i)%unit)
+    end do
+end subroutine close_output_files
 
 end module mod_output
