@@ -48,7 +48,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     print *, trim(options_file), ' succesfully imported!'
     print *, 'Simulation length:', itop(opts%sim_length), 'days.'
     print *, 'Warmup period:', itop(opts%warmup_days), 'days.'
-    print *, 'control cells: ', opts%control_cells, ' (certain outputs are only printed for these cells.)'
+    print *, 'control cells: ', opts%control_cells, ' (certain outputs are only printed for these cells)'
 
     ! creates the global variables soil_db, crop_db and irr_db
     print *, ''
@@ -248,7 +248,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(crop_ts%id, pad)
     call pad_2d(crop_ts%root_z, pad)
     call pad_2d(crop_ts%lai, pad)
-    call pad_2d(crop_ts%kcb, pad)
+    call pad_2d(crop_ts%kc_b, pad)
     call pad_2d(crop_ts%height, pad)
     call pad_2d(crop_ts%cn_pheno, pad)
     call pad_2d(crop_ts%gdd, pad)

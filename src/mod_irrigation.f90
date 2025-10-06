@@ -2,7 +2,7 @@ module mod_irrigation
 use mod_utility, only: rk, ftop, ftoa, no_value
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
-use mod_et, only: distribute_et, fao56_eq72, adjust_p, get_exposed_fraction
+use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
 use mod_stray_types, only: soil_status
 implicit none
@@ -12,24 +12,25 @@ public :: calc_daily_irrigation
 contains
 
 subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weather
-                                is_growing, c_id, height, kcb,         &!<--crop
-                                s_id, et_frac, h_lyr, k_expl,          &!<--soil
+                                is_growing, c_id, height, kc_b,        &!<--crop
+                                s_id, et_frac, h_lyr, k_expl, fw,      &!<--soil
                                 sim_mode, method, date, c, dtbls_args, &!<--other
-                                h_irr, kc_max, p_raw                   )!<--outputs
+                                h_irr, kc_max, p_raw, fe               )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, c
     logical, intent(in) :: is_growing
-    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kcb, h_et0, et_frac(:), h_lyr(:), k_expl(:)
+    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
     character(len=10), intent(in) :: date
-    real(rk), intent(out) :: h_irr, kc_max, p_raw
+    real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
-    real(rk) :: t_target, fe
+    real(rk) :: t_target, few
     logical :: irrigating = .false.
     h_irr = 0._rk
 
     ! Calculates always needed variables
-    kc_max = fao56_eq72(wind, hum_min, height, kcb)
-    fe = get_exposed_fraction(kc_max, kcb, height)
-    p_raw = adjust_p(h_et0, kc_max, kcb, c_id, fe)
+    kc_max = get_kc_max(wind, hum_min, height, kc_b)
+    fe = get_exposed_fraction(kc_max, kc_b, height)
+    few = min(fe, fw) ! note that, here, fw refers to the day before
+    p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return

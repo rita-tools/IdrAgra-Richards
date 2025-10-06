@@ -14,7 +14,7 @@ type crop_time_series ! (day of simulation, cell)
     integer, allocatable :: id (:,:)
     real(rk), allocatable :: gdd (:,:)       ! accumulated growing degree days
     real(rk), allocatable :: root_z (:,:)
-    real(rk), allocatable :: kcb (:,:)
+    real(rk), allocatable :: kc_b (:,:)
     real(rk), allocatable :: lai (:,:)
     real(rk), allocatable :: height (:,:)
     real(rk), allocatable :: cn_pheno (:,:)
@@ -30,7 +30,7 @@ subroutine initialize_crop_ts(c_ts)
     allocate(c_ts%id        (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%gdd       (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%root_z    (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%kcb       (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%kc_b       (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%lai       (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%height    (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%cn_pheno  (0:opts%sim_length, opts%tot_cells))
@@ -50,7 +50,7 @@ subroutine set_baresoil(c_ts, day, cell)
         c_ts%id = 0
         c_ts%gdd = 0
         c_ts%root_z = 0
-        c_ts%kcb = 0
+        c_ts%kc_b = 0
         c_ts%lai = 0
         c_ts%height = 0
         c_ts%cn_pheno = 0
@@ -63,7 +63,7 @@ subroutine set_baresoil(c_ts, day, cell)
     c_ts%id(day, cell) = 0
     c_ts%gdd(day, cell) = 0
     c_ts%root_z(day, cell) = 0
-    c_ts%kcb(day, cell) = 0
+    c_ts%kc_b(day, cell) = 0
     c_ts%lai(day, cell) = 0
     c_ts%height(day, cell) = 0
     c_ts%cn_pheno(day, cell) = 0
@@ -135,7 +135,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
                 c_ts%id(0,c) = c_id
                 c_ts%gdd(0,c) = gdd
                 c_ts%vern_days(0,c) = vern_days
-                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kcb(0,c), c_ts%height(0,c), &
+                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kc_b(0,c), c_ts%height(0,c), &
                                               & c_ts%root_z(0,c), c_ts%cn_pheno(0,c)                      )
             end if
 
@@ -177,7 +177,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     call update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd)
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
-    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kcb(d,c), c_ts%height(d,c), &
+    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kc_b(d,c), c_ts%height(d,c), &
                                   & c_ts%root_z(d,c), c_ts%cn_pheno(d,c)                      )
 
     ! Passes the remaining results of this subroutine to c_ts
@@ -254,27 +254,27 @@ subroutine update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd_cu
 end subroutine
 
 ! Todo: how would this work if measured data was present?
-subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kcb, height, root_z, cn_pheno)
+subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_pheno)
     integer, intent(in) :: c_id
     real(rk), intent(in) :: gdd
-    real(rk), intent(out) :: lai, kcb, height, root_z, cn_pheno
+    real(rk), intent(out) :: lai, kc_b, height, root_z, cn_pheno
 
     lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
-    kcb    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kcb_prog(:))
+    kc_b   = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kc_b_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
     !root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
     root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
-    cn_pheno = merge(2, 1, kcb >= maxval(crop_db(c_id)%kcb_prog)) ! todo: eventually rework the cn_pheno system
+    cn_pheno = merge(2, 1, kc_b >= maxval(crop_db(c_id)%kc_b_prog)) ! todo: eventually rework the cn_pheno system
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
 
     ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
-    if (kcb /= 0 .and. kcb < pars%kc_min) then
+    if (kc_b /= 0 .and. kc_b < pars%kc_min) then
         if (arg%verbose) then
-            print *, 'Warning - estimated kcb (', ftop(kcb), ') is below the minimum allowed (', ftop(pars%kc_min), ').'
+            print *, 'Warning - estimated kcb (', ftop(kc_b), ') is below the minimum allowed (', ftop(pars%kc_min), ').'
             print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itop(c_id)
         end if
-        kcb = pars%kc_min
+        kc_b = pars%kc_min
     end if
 end subroutine
 
@@ -326,8 +326,8 @@ pure function interpolate_progression(gdd, gdd_prog, var_prog) result(var)
     end if
 
     ! Finds the interval for interpolation
-    do i = 1, size(gdd_prog)-1
-        if (gdd >= gdd_prog(i) .and. gdd < gdd_prog(i+1)) then 
+    do i = 1, size(gdd_prog) - 1
+        if (gdd >= gdd_prog(i) .and. gdd < gdd_prog(i+1)) then
             ! correct interval is found --> interpolates linearly between i and i+1
             var = var_prog(i) + (var_prog(i+1) - var_prog(i)) * (gdd - gdd_prog(i)) / (gdd_prog(i+1) - gdd_prog(i))
             return
@@ -335,8 +335,7 @@ pure function interpolate_progression(gdd, gdd_prog, var_prog) result(var)
     end do
 end function interpolate_progression
 
-! todo: eventually, move to a system in which the model choses the next crop automatically based on a decision table - e.g. if autumn grain couldn't be sown, it will be sown in spring
-! todo: modify logic to avoid unwanted order with short-cycle crops (e.g. orticulture)
+! future: eventually, move to a system in which the model choses the next crop automatically based on a decision table - e.g. if autumn grain couldn't be sown, it will be sown in spring
 subroutine find_next_crop_id(l_id, doy, next_id)
     integer, intent(in) :: l_id, doy
     integer, intent(out) :: next_id
@@ -357,7 +356,7 @@ subroutine find_next_crop_id(l_id, doy, next_id)
         call pause_and_stop
     end if
 
-    ! Finds the crop whose SowDateMin is closest to the current doy
+    ! Finds the crop whose SowDateMin is closest to the current doy !todo: is this method always error-proof?
     next_id = 0
     do i = 1, n_crops
         id(i) = land_db(l_id)%crop_ids(i)
@@ -367,8 +366,8 @@ subroutine find_next_crop_id(l_id, doy, next_id)
     next_id = id(minloc(distance, dim=1))
 end subroutine find_next_crop_id
 
-subroutine check_vernalization(t_ave, t_v_min, t_v_max, v_slope, v_start, v_days, v_end, vern_k_min, vern_k)
-    real(rk), intent(in) :: t_ave, t_v_min, t_v_max, vern_k_min, v_slope
+subroutine check_vernalization(temp_avg, temp_v_min, temp_v_max, v_slope, v_start, v_days, v_end, vern_k_min, vern_k)
+    real(rk), intent(in) :: temp_avg, temp_v_min, temp_v_max, vern_k_min, v_slope
     integer, intent(in) :: v_start, v_end
     real(rk), intent(inout) :: v_days
     real(rk), intent(out) :: vern_k
@@ -378,18 +377,18 @@ subroutine check_vernalization(t_ave, t_v_min, t_v_max, v_slope, v_start, v_days
     v_today = 0._rk
     ! Calculate vernalization contribution of the day
     ! PhD Thesis Anna Borghi: eq i-81 page 172
-    if (t_ave >= (t_v_min - v_slope).and. t_ave < t_v_min) then
-        v_today = 1 - (t_v_min - t_ave) / v_slope
-    else if (t_ave >= t_v_min .and. t_ave < t_v_max) then
-        v_today = 1.
-    else if (t_ave >= t_v_max .and. t_ave < (t_v_max + v_slope)) then
-        v_today = 1 - (t_ave - t_v_max) / v_slope
+    if (temp_avg >= (temp_v_min - v_slope).and. temp_avg < temp_v_min) then
+        v_today = 1._rk - (temp_v_min - temp_avg) / v_slope
+    else if (temp_avg >= temp_v_min .and. temp_avg < temp_v_max) then
+        v_today = 1._rk
+    else if (temp_avg >= temp_v_max .and. temp_avg < (temp_v_max + v_slope)) then
+        v_today = 1._rk - (temp_avg - temp_v_max) / v_slope
     end if
 
     v_days = v_days + v_today
 
     ! Calculate vernalization factor
-    vern_k = vern_k_min + ((1 - vern_k_min) * (v_days - v_start)) / (v_end - v_start)
+    vern_k = vern_k_min + ((1._rk - vern_k_min) * (v_days - v_start)) / (v_end - v_start)
     if (v_days < v_start .or. v_days > v_end) vern_k = 1._rk
 end subroutine
 
@@ -397,23 +396,22 @@ subroutine check_photoperiod(dlh, ph_class, photo_min_hrs, photo_max_hrs, ph_k)
     real(rk), intent(in) :: dlh, photo_min_hrs, photo_max_hrs
     integer, intent(in) :: ph_class
     real(rk), intent(out) :: ph_k
+    ph_k = 1._rk
 
-    ph_k = 1. ! photoperiod factor
     if (ph_class == 1) then ! Long-day plants, PhD Thesis Anna Borghi: eq i-82 page 172
         if (dlh < photo_min_hrs) then
-            ph_k = 0.
+            ph_k = 0._rk
         else if (dlh > photo_max_hrs) then
-            ph_k = 1.
+            ph_k = 1._rk
         else if (dlh >= photo_min_hrs .and. dlh <= photo_max_hrs) then
             ph_k = (dlh - photo_min_hrs) / (photo_max_hrs - photo_min_hrs)
         end if
-    end if
 
-    if (ph_class == 2) then ! Short-day plants, PhD Thesis Anna Borghi: eq i-83 page 172 (Corrected!!! see http://modeling.bsyse.wsu.edu/CS_Suite/cropsyst/manual/simulation/crop/photoperiod.htm)
+    else if (ph_class == 2) then ! Short-day plants, PhD Thesis Anna Borghi: eq i-83 page 172 (Corrected!!! see http://modeling.bsyse.wsu.edu/CS_Suite/cropsyst/manual/simulation/crop/photoperiod.htm)
         if (dlh > photo_min_hrs) then
-            ph_k = 0
+            ph_k = 0._rk
         else if (dlh < photo_max_hrs) then
-            ph_k = 1 !TODO: questa condizione annulla la precedente se daylength_ins > daylength_if. Aggiugere check?
+            ph_k = 1._rk !TODO: questa condizione annulla la precedente se daylength_ins > daylength_if. Aggiugere check?
         else if (dlh >= photo_max_hrs .and. dlh < photo_min_hrs) then
             ph_k = (photo_min_hrs - dlh) / (photo_min_hrs - photo_max_hrs)
         end if

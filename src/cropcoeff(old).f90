@@ -164,7 +164,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
     do c=1, size(crop_par)
         ! make the params with multiple harvest
         parGDD      = repeat_par(crop_par(c)%gdd_prog,    crop_par(c)%harv_n_max, .true.) !<-- behaves differently because it's a cumulated time series
-        parKcb      = repeat_par(crop_par(c)%kcb_prog,    crop_par(c)%harv_n_max, .false.)
+        parKcb      = repeat_par(crop_par(c)%kc_b_prog,    crop_par(c)%harv_n_max, .false.)
         parLAI      = repeat_par(crop_par(c)%lai_prog,    crop_par(c)%harv_n_max, .false.)
         parHc       = repeat_par(crop_par(c)%height_prog, crop_par(c)%harv_n_max, .false.)
         parSr       = repeat_par(crop_par(c)%root_z_prog, crop_par(c)%harv_n_max, .false.)
@@ -279,7 +279,7 @@ subroutine computeCropSeq_v4(latitude, start_date, temp_max, temp_min, hum_min, 
             ! todo: make it so that kcb can't go below kc_min (0,15-0,20; used in covered fraction calculation)
             ! print *, '*** Assign Kcb ***'
             kcb(s:e) = computeParamsDistro_v4(GDD_cum_sub, parGDD, parKcb)
-            if (crop_par(c)%kcb_needs_adj) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
+            if (crop_par(c)%kc_b_needs_adj) kcb(s:e) = adjust_kcb(kcb(s:e),hum_min(s:e), wind(s:e), hc(s:e)) !kcb adjustment!
             kcb(s:e) = fillMissingL(kcb(s:e))
             if ((s-1)>0) kcb(s-1) = minval(parKcb)
             if ((e+1)<nOfDays) kcb(e+1) = minval(parKcb)

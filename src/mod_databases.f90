@@ -55,7 +55,7 @@ type crop_properties_database
     integer :: id
 
     logical :: is_irrig      ! irrigation is only triggered if .true.
-    logical :: kcb_needs_adj ! If .true., kcb values will undergo FAO's correction (they are not valid for the simulation's climate)
+    logical :: kc_b_needs_adj! If .true., kcb values will undergo FAO's correction (they are not valid for the simulation's climate)
     integer :: cn_class      ! 1 = bare soil, 2 = row crops, 3 = small grains, ...
     real(rk) :: p_raw        ! fraction of TAW that is readily available
     real(rk) :: root_distrib ! If 0, roots are distributed uniformly throughout the root depth. If > 0, upper layers have exponentially more roots. !todo: consider adding a second parameter, that reduces root density in the very top layer (e.g 50 mm)
@@ -93,7 +93,7 @@ type crop_properties_database
     ! Todo: make it so that all _prog variables have the same size and correctly fill missing (*) values (interpolate them)
     real(rk), allocatable :: gdd_prog(:)    ! GDD thresholds used to simulate lai, kcb, height and root depth progression.
     real(rk), allocatable :: lai_prog(:)    ! lai values (m/m) at each GDD threshold
-    real(rk), allocatable :: kcb_prog(:)    ! kcb values at each GDD threshold
+    real(rk), allocatable :: kc_b_prog(:)    ! kcb values at each GDD threshold
     real(rk), allocatable :: height_prog(:) ! height (m) at each GDD threshold
     real(rk), allocatable :: root_z_prog(:) ! root depth (m) at each GDD threshold
     real(rk), allocatable :: cn_prog(:)     ! CN phenology progression. Follows a modified approach.
@@ -562,7 +562,7 @@ subroutine read_crop_file(parFilePath, crop)
     crop%name = crop%name(1:p-1)
     crop%file_name = parFilePath
 
-    allocate(crop%gdd_prog(dummy_size), crop%kcb_prog(dummy_size), crop%lai_prog(dummy_size), crop%height_prog(dummy_size) &
+    allocate(crop%gdd_prog(dummy_size), crop%kc_b_prog(dummy_size), crop%lai_prog(dummy_size), crop%height_prog(dummy_size) &
             & , crop%root_z_prog(dummy_size), crop%ky_prog(dummy_size), crop%cn_prog(dummy_size), crop%fc_prog(dummy_size) &
             & , crop%r_stress(dummy_size))
 
@@ -650,7 +650,7 @@ subroutine read_crop_file(parFilePath, crop)
                     case('irrigation')
                         call assign_value(val, crop%is_irrig)
                     case('adj_flag')
-                        call assign_value(val, crop%kcb_needs_adj)
+                        call assign_value(val, crop%kc_b_needs_adj)
                     case('root_distrib')
                         call assign_value(val, crop%root_distrib)
 
@@ -678,7 +678,7 @@ subroutine read_crop_file(parFilePath, crop)
             ! Reading table...
             else if (ncols == 5) then
                 val = trim(replace_str(label,'*',ftoa(no_value)))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), &
+                read(val,*) crop%gdd_prog(i), crop%kc_b_prog(i), crop%lai_prog(i), &
                           & crop%height_prog(i), crop%root_z_prog(i)
                 crop%cn_prog(i) = no_value
                 crop%fc_prog(i) = no_value
@@ -687,7 +687,7 @@ subroutine read_crop_file(parFilePath, crop)
                 i=i+1
             else if (ncols == 6) then
                 val = trim(replace_str(label,'*',ftoa(no_value)))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                read(val,*) crop%gdd_prog(i), crop%kc_b_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i)
                 crop%fc_prog(i) = no_value
                 crop%r_stress(i) = 0.0
@@ -695,20 +695,20 @@ subroutine read_crop_file(parFilePath, crop)
                 i=i+1
             else if (ncols == 7) then
                 val = trim(replace_str(label,'*',ftoa(no_value)))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                read(val,*) crop%gdd_prog(i), crop%kc_b_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i),crop%cn_prog(i),crop%fc_prog(i)
                 crop%r_stress(i) = 0.0
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 8) then
                 val = trim(replace_str(label,'*',ftoa(no_value)))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                read(val,*) crop%gdd_prog(i), crop%kc_b_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           &crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i)
                 crop%ky_prog(i) = no_value
                 i=i+1
             else if (ncols == 9) then
                 val = trim(replace_str(label,'*',ftoa(no_value)))
-                read(val,*) crop%gdd_prog(i), crop%kcb_prog(i), crop%lai_prog(i), crop%height_prog(i), &
+                read(val,*) crop%gdd_prog(i), crop%kc_b_prog(i), crop%lai_prog(i), crop%height_prog(i), &
                           & crop%root_z_prog(i), crop%cn_prog(i), crop%fc_prog(i), crop%r_stress(i), crop%ky_prog(i)
                 i=i+1
             end if
@@ -718,7 +718,7 @@ subroutine read_crop_file(parFilePath, crop)
 
     ! resize parameters array
     call resize_1d_array(crop%gdd_prog,   i)
-    call resize_1d_array(crop%kcb_prog,   i)
+    call resize_1d_array(crop%kc_b_prog,   i)
     call resize_1d_array(crop%lai_prog,   i)
     call resize_1d_array(crop%height_prog,i)
     call resize_1d_array(crop%root_z_prog,i)
@@ -728,7 +728,7 @@ subroutine read_crop_file(parFilePath, crop)
     call resize_1d_array(crop%r_stress,   i)
 
     ! replace nodata with interpolated values
-    crop%kcb_prog    = fillMissingL(crop%kcb_prog, crop%gdd_prog)
+    crop%kc_b_prog    = fillMissingL(crop%kc_b_prog, crop%gdd_prog)
     crop%lai_prog    = fillMissingL(crop%lai_prog, crop%gdd_prog)
     crop%height_prog = fillMissingL(crop%height_prog, crop%gdd_prog)
     crop%root_z_prog = fillMissingL(crop%root_z_prog, crop%gdd_prog)
@@ -737,21 +737,21 @@ subroutine read_crop_file(parFilePath, crop)
     crop%r_stress    = fillMissingL(crop%r_stress) ! use linear because plant stress resistance can gradually change according to the maturity
 
     ! adjust CN
-    do i=1, size(crop%kcb_prog)
+    do i=1, size(crop%kc_b_prog)
         if (crop%cn_prog(i) == no_value) then
             crop%cn_prog(i) = 1.
-            if (crop%kcb_prog(i) == 0.) crop%cn_prog(i) = 0.
-            if (crop%kcb_prog(i) >= 0.45) crop%cn_prog(i) = 2.
+            if (crop%kc_b_prog(i) == 0.) crop%cn_prog(i) = 0.
+            if (crop%kc_b_prog(i) >= 0.45) crop%cn_prog(i) = 2.
         end if
     end do
 
     ! TODO: check if this method is correct
     crop%ky_prog(1) = crop%ky1 ! start phase
     crop%ky_prog(size(crop%ky_prog)) = crop%ky4  ! ending phase
-    do i=1, size(crop%kcb_prog)
+    do i=1, size(crop%kc_b_prog)
         if (crop%ky_prog(i) == no_value) then
-            if (crop%kcb_prog(i) < 0.45) crop%ky_prog(i) = crop%ky2 ! in the low-middle development
-            if (crop%kcb_prog(i) >= 0.45) crop%ky_prog(i) = crop%ky3 ! in the high-middle development
+            if (crop%kc_b_prog(i) < 0.45) crop%ky_prog(i) = crop%ky2 ! in the low-middle development
+            if (crop%kc_b_prog(i) >= 0.45) crop%ky_prog(i) = crop%ky3 ! in the high-middle development
         end if
     end do
 

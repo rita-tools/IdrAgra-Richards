@@ -5,25 +5,24 @@ use mod_utility, only: rk, itop, ftop, itoa, ftoa
 use mod_databases, only: soil_db, crop_db, irr_db
 implicit none
 private
-public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, fao56_eq72 &
+public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, get_kc_max &
         & , get_exposed_fraction, adjust_p
 
 contains
 
 ! Sets the daily p_raw value, adjusting the crop parameter value according to daily et
-pure function adjust_p(h_et0, kc_max, kcb, c_id, fe) result(p)
-    real(rk), intent(in) :: h_et0, kc_max, kcb, fe
+pure function adjust_p(h_et0, kc_max, kc_b, c_id, few) result(p)
+    real(rk), intent(in) :: h_et0, kc_max, kc_b, few
     integer, intent(in) :: c_id
     real(rk) :: p, h_t_pot, h_e_pot
 
     ! calculates daily evapotranspiration assuming unlimited water availability
-    h_t_pot = kcb * h_et0
-    h_e_pot = (kc_max - kcb) * h_et0 * fe !ACUTALLY FE seems to be needed todo todo clear up! Differently from v2, here the evaporation is considered entirely "potential",
-                                     ! meaning it is not reduced when few < 1.
-                                     ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
-                                     ! this correction only depends on weather (hot-dry weather --> plants stressed earlier)
-                                     ! On the other hand, few does have an effect on the field's micro-climate. 
-                                     ! Todo: figure this out once and for all!
+    h_t_pot = kc_b * h_et0
+    h_e_pot = (kc_max - kc_b) * h_et0 * few ! for evaporation to be considered entirely "potential", it should not reduced when few < 1.
+                                           ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
+                                           ! p's adjustment only depends on weather (hot-dry weather --> plants stressed earlier)
+                                           ! On the other hand, few does have an effect on the field's micro-climate.
+                                           ! Todo: figure this out once and for all!
     p = max(0.1_rk, min(0.8_rk, crop_db(c_id)%p_raw + 0.04_rk * (5._rk- (h_e_pot + h_t_pot))))
 end function adjust_p
 
@@ -34,45 +33,50 @@ pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result
     real(rk) :: fw_new, h_eff_rain
 
     h_eff_rain = max(0._rk, h_rain - pars%signif_rain)
-    ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
+
     if (h_pond > 0) then
-        fw_new = 1.0
-    else if (h_eff_rain > 0 .and. h_irr > 0) then
-        ! weighted average, as suggested by FAO56
-        fw_new = (h_eff_rain * 1._rk + h_irr * irr_db(irr_method)%fw) / (h_eff_rain + h_irr) !todo: reduce h_irr by uninfiltrated amount (depends on irrigation method!)
+        fw_new = 1._rk
+
+    else if (h_eff_rain > 0 .and. h_irr > 0) then ! weighted average, as suggested by FAO56
+        fw_new = (h_eff_rain * 1._rk + h_irr * irr_db(irr_method)%fw) / (h_eff_rain + h_irr)
+
     else if (h_eff_rain > 0 .and. h_irr == 0) then
-        fw_new = 1.0
+        fw_new = 1._rk
+
     else if (h_eff_rain == 0 .and. h_irr > 0) then
         fw_new = irr_db(irr_method)%fw ! with trickle irrigation, fw actually varies with irrigation amount and soil type - https://doi.org/10.2166/ws.2020.005
                                        ! todo: consider implementing.
+
     else ! No rain or irrigation, and no ponding
-        fw_new = fw_old
+        fw_new = fw_old ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
+
     end if
 end function get_wet_fraction
 
 !estimates kc_max for the day
-pure function fao56_eq72(wind, hum_min, height, kcb) result(kc_max)
-    real(rk), intent(in) :: wind, hum_min, height, kcb
-    real(rk) :: Kc_max1, Kc_max2, kc_max
-    Kc_max1 = 1.2_rk + (0.04_rk * (wind - 2._rk) - 0.004_rk * (hum_min - 45._rk)) * ((height / 3._rk)**0.3_rk)
-    Kc_max2 = kcb + 0.05_rk
-    kc_max = max(Kc_max1, Kc_max2)
-end function fao56_eq72
+pure function get_kc_max(wind, hum_min, height, kc_b) result(kc_max)
+    real(rk), intent(in) :: wind, hum_min, height, kc_b
+    real(rk) :: kc_max1, kc_max2, kc_max
+
+    ! Reference: FAO56, eq. 72
+    kc_max1 = 1.2_rk + (0.04_rk * (wind - 2._rk) - 0.004_rk * (hum_min - 45._rk)) * ((height / 3._rk)**0.3_rk)
+    kc_max2 = kc_b + 0.05_rk
+    kc_max = max(kc_max1, kc_max2)
+end function get_kc_max
 
 ! estimates fe based on FAO56 approach
-pure function get_exposed_fraction(kc_max, kcb, h) result(f_exposed)
-    real(rk), intent(in) :: kc_max, kcb, h
+pure function get_exposed_fraction(kc_max, kc_b, h) result(f_exposed)
+    real(rk), intent(in) :: kc_max, kc_b, h
     real(rk) :: f_exposed, kc_min, f_covered
     kc_min = pars%kc_min
 
-    f_covered = max(0._rk, min(1._rk, ((kcb - kc_min)/(kc_max - kc_min))**(1._rk+ 0.5*h))) ! FAO 56 eq. 76
-                                                                                      ! Sometimes results are unrealistic (too low).
-                                                                                      ! todo: verify goodness + alternatives.
+    ! FAO 56 eq. 76. Sometimes results are unrealistic (too low) future: verify goodness + alternatives.
+    f_covered = max(0._rk, min(1._rk, ((kc_b - kc_min)/(kc_max - kc_min))**(1._rk + 0.5_rk*h))) 
     f_exposed = 1._rk - f_covered
 end function get_exposed_fraction
 
-pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
-    real(rk), intent(in) :: kcb, h_, kc_max, h_et0, few
+pure function evaporate(kc_b, h_, few, id, kc_max, h_et0) result(h_e)
+    real(rk), intent(in) :: kc_b, h_, kc_max, h_et0, few
     integer, intent(in) :: id
     real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, h_fc
     ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
@@ -96,7 +100,7 @@ pure function evaporate(kcb, h_, few, id, kc_max, h_et0) result(h_e)
     end if
 
 !    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71.
-    ke = kr * (kc_max - kcb) * few ! IdrAgra_v2 approach (todo: verify the logic behind this - is this better than FAO56?)
+    ke = kr * (kc_max - kc_b) * few ! IdrAgra_v2 approach (todo: verify the logic behind this - is this better than FAO56?)
     h_e = ke * h_et0
 end function evaporate
 
