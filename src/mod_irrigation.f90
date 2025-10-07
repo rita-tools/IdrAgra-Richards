@@ -1,5 +1,5 @@
 module mod_irrigation
-use mod_utility, only: rk, ftop, ftoa, no_value
+use mod_utility, only: rk, ftop, ftoa, no_value, msg
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
 use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
@@ -40,7 +40,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weat
 
     if (.not. irrigating) return
     if (t_target /= 0._rk) then
-        if (h_irr /= 0._rk) print *, date, " - Warning: both irrigation amount and target theta found in table. Using theta."
+        if (h_irr /= 0._rk) print *, msg("w", date), "both irrigation amount and target theta found in table. Ignoring out 1."
         h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
     end if
     h_irr = h_irr / irr_db(method)%eff ! corrects for irrigation efficiency
@@ -67,8 +67,8 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed
     ! todo: check if we also need to correct for irrigation efficiency or other losses
 
     if (h_needed < 0) then
-        print *, date, " - Warning: target theta for irrigation (", ftoa(t_target), ") is lower than current theta!"
-        print *, "             Irrigation will not be performed. Please doublecheck your decision table. Soil id:", s_id
+        print *, msg("w", date), "target theta for irrigation (", ftoa(t_target), ") is lower than current theta!", &
+                 & "Irrigation will not be performed. Please doublecheck your decision table. Soil id:", s_id
         h_needed = 0._rk
     end if
 end function reach_target_theta

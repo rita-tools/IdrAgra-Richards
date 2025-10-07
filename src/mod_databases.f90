@@ -1,7 +1,7 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, msg
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg
 implicit none
@@ -374,7 +374,7 @@ subroutine import_crop_db(crop_file_names, db)
         if (split > 1) then
             read(filename(:split-1), *, iostat=ios) id
             if (ios /= 0) then
-                print *, 'Error reading crop parameter file: ', trim(filepath)
+                print *, msg("e"), 'Reading crop parameter file: ', trim(filepath)
             else if (id >= 0 .and. id <= max_id) then
                 filepath = trim(folder)//filename
                 call read_crop_file(filepath, db(id))
@@ -406,7 +406,7 @@ subroutine import_irr_db(db)
     full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, "Error opening irrigation methods master file: ", trim(full_path)
+        print *, msg("e"), "Opening irrigation methods master file: ", trim(full_path)
         call pause_and_stop
     end if
 
@@ -464,10 +464,10 @@ subroutine import_irr_db(db)
                 call read_irr_method_file(method_path, db(idx))
                 db(idx)%id = idx
             else
-                print *, "Invalid irrigation method file name: ", filename
+                print *, msg("e"), "Invalid irrigation method file name: ", filename
             end if
         else
-            print *, "Irrigation method file name does not start with a number: ", filename
+            print *, msg("e"), "Irrigation method file name does not start with a number: ", filename
         end if
     end do
 
@@ -492,7 +492,7 @@ subroutine read_irr_method_file(filename, irr)
 
     open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, "Error opening irrigation method file: ", trim(filename)
+        print *, msg("e"), "Couldn't open irrigation method file: ", trim(filename)
         return
     end if
 

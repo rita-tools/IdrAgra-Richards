@@ -1,7 +1,7 @@
 module mod_et
 use mod_stray_types, only: soil_layer_status
 use mod_settings, only: pars
-use mod_utility, only: rk, itop, ftop, itoa, ftoa
+use mod_utility, only: rk, itop, ftop, itoa, ftoa, msg
 use mod_databases, only: soil_db, crop_db, irr_db
 implicit none
 private
@@ -150,10 +150,8 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_average)
         if (depth >= root_z) exit
     end do
     if (depth < root_z .and. .not. warned) then
-        print *, date, " - Warning: root depth (", ftoa(root_z), " mm) exceeds total soil depth (", ftoa(depth), &
-               & " mm) in cell ", itoa(cell), "."
-        print *, "             Root depth will be temporarily considered equal to soil depth."
-        print *, "             Further instances of this warning will not be printed."
+        print *, msg("w", date, cell), "root depth (", ftoa(root_z), " mm) exceeds total soil depth (", ftoa(depth), " mm). ", &
+               & "Root depth will be set equal to soil depth for the day. Further instances of this warning will not be printed."
         warned = .true. ! prints warning only once per simulation, to keep terminal tidy
     end if
     t_average = 0._rk

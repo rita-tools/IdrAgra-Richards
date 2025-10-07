@@ -56,6 +56,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         end if
 
         if (doy == 1) then
+            print *, "" ! blank line for clarity
             if (warming_up) then
                 warmup_year = warmup_year + 1
                 print *, "Simulating warmup year", itop(year), "[",itop(warmup_year),"/",itop(opts%warmup_years),"] ..."

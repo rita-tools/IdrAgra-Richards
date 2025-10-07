@@ -1,6 +1,6 @@
 module mod_crop
 use mod_databases, only: land_db, crop_db
-use mod_utility, only: rk, pi, no_value, pause_and_stop, itop, no_value_i, ftop
+use mod_utility, only: rk, pi, no_value, pause_and_stop, itop, no_value_i, ftop, msg
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
 use mod_settings, only: opts, pars, arg
@@ -87,8 +87,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     print *, "Setting initial crop condition..."
 
     if (opts%sim_length < 365) then
-        print *, "Error - simulation length can't be less than 365 days, due to needing a full year"
-        print *, "        of weather data in order to set a reasonable starting condition for crops."
+        print *, msg("e"), "simulation length can't be less than 365 days, due to needing a full year", &
+                 & "of weather data in order to set a reasonable starting condition for crops."
         call pause_and_stop
     end if
     last_day = merge(366, 365, is_leap(opts%start_date%year))
@@ -352,7 +352,7 @@ subroutine find_next_crop_id(l_id, doy, next_id)
 
     n_crops = size(land_db(l_id)%crop_ids)
     if (n_crops == 0) then
-        print *, 'Error - No crops found for landuse ID', itop(l_id),'when trying to choose the next crop to sow'
+        print *, msg("e"), 'No crops found for landuse ID', itop(l_id),'when trying to choose the next crop to sow'
         call pause_and_stop
     end if
 

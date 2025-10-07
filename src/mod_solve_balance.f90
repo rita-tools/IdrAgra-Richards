@@ -2,7 +2,7 @@ module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_stray_types, only: soil_layer_status
 use mod_settings, only: pars, arg
-use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
+use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop, msg
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
@@ -110,7 +110,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     integer, intent(in) :: hr, cell, lyr_n, s_id ! Hour of the day, cell ID, number of soil layer, soil ID
     type(soil_layer_status), intent(inout) :: lyr
     real(rk), intent(in) :: h_surf_net   ! "net surface water", i.e. rain and/or irrigation (mm) minus runoff, this hour. Actual infiltration will depend on ponding (see h_inf).
-    real(rk), intent(in) :: h_et0        ! water (mm) that can potentially leave the profile through evapotranspiration this hour
+    real(rk), intent(in) :: h_et0        ! Reference evapotranspiration (mm) as defined by FAO56
     real(rk), intent(in) :: kc_b, kc_max ! today's base and maximum crop coefficients
     real(rk), intent(in) :: p_raw        ! fraction of total available water that is readily available (RAW)
     real(rk), intent(in) :: few          ! fraction of soil that is exposed and (potentially) wet
@@ -132,7 +132,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
 
     ! Tries to solve the balance at a hourly time-step
     h_pond_temp = h_pond
-    call iterate_lyr_balance(h_surf_net, h_et0,                         &
+    call iterate_lyr_balance(hr, h_surf_net, h_et0,                         &
                             & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
                             & h_next_lyr, h_perc_in, h_pond_temp,                     &
                             & h_e_temp, h_t, h_perc_out, h_inf_temp, is_stable        )
@@ -146,7 +146,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
 
             do f = 1, hr_fracs
 
-                call iterate_lyr_balance(h_surf_net/hr_fracs, h_et0/hr_fracs, &
+                call iterate_lyr_balance(hr, h_surf_net/hr_fracs, h_et0/hr_fracs, &
                                         & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b,             &
                                         & h_next_lyr, h_perc_in/hr_fracs, h_pond_temp,                        &
                                         & h_e_f, h_t_f, h_perc_f, h_inf_f, is_stable, hour_fractions = hr_fracs)
@@ -170,8 +170,8 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     end if
 
     if (.not. is_stable .or. unstable_flag) then
-        print *, date, " - Warning: layer", itop(lyr_n), "cell", itop(cell), "hour", itop(hr), "didn't reach stable state after"&
-              & , itop(pars%n_iterations), "iterations performed at a", ftop(60._rk/real(max_hr_frac)), "minutes time-step."
+        print *, msg("w", date, cell, lyr_n, hr), "soil moisture didn't reach stable state after", itop(pars%n_iterations), &
+                 & "iterations performed at a", ftop(60._rk/real(max_hr_frac)), "minutes time-step."
     end if
 
     ! Passes outputs
@@ -184,13 +184,13 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     lyr%h_perc_24(hr) = h_perc_out ! percolation
 end subroutine solve_layer_balance
 
-subroutine iterate_lyr_balance(h_surf_net, et0_in, &
+subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
                               lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
                               h_next_lyr, h_perc_in, h_pond,                &
                               h_e, h_t, h_perc_out, h_inf, is_stable, hour_fractions)
     type(soil_layer_status), intent(inout) :: lyr
-    real(rk), intent(in)    :: h_surf_net, et0_in, kc_max, p_raw, few, h_next_lyr, kc_b
-    integer,  intent(in)    :: lyr_n, s_id, cell
+    real(rk), intent(in)    :: h_surf_net, h_et0, kc_max, p_raw, few, h_next_lyr, kc_b
+    integer,  intent(in)    :: lyr_n, s_id, cell, hr
     character(len=10), intent(in) :: date
     real(rk), intent(in)    :: h_perc_in
     real(rk), intent(inout) :: h_pond
@@ -199,11 +199,9 @@ subroutine iterate_lyr_balance(h_surf_net, et0_in, &
     integer, optional, intent(in) :: hour_fractions
 
     integer  :: i, fr
-    real(rk) :: h_sat, h_res, ksat_loc, h_inf_from_pond
-    real(rk) :: h_0, h_old, h_new, h_before_it
-    real(rk) :: h_est, h_mean, h_inputs_raw, h_inputs_eff, cap_this_hour, infil_cap
+    real(rk) :: h_sat, h_res, h_inf_pond, h_inf_rain, pond_scale, h_pond_new, h_e_pond, h_e_soil, k_sat
+    real(rk) :: h_0, h_old, h_new, h_mean
     real(rk) :: h_free_next_lyr, k_stress
-    real(rk) :: deficit, giveback
 
     if (present(hour_fractions)) then
         fr = hour_fractions
@@ -213,109 +211,163 @@ subroutine iterate_lyr_balance(h_surf_net, et0_in, &
 
     h_sat = soil_db(s_id)%t_sat(lyr_n) * soil_db(s_id)%thickness(lyr_n)
     h_res = soil_db(s_id)%t_res(lyr_n) * soil_db(s_id)%thickness(lyr_n)
-    ksat_loc  = soil_db(s_id)%k_sat(lyr_n) / fr
+    k_sat = soil_db(s_id)%k_sat(lyr_n) / fr
 
-    h_e = 0._rk; h_t = 0._rk; h_perc_out = 0._rk; h_inf_from_pond = 0._rk
-
-    h_0 = lyr%h_
-    if (lyr_n == 1 .and. h_pond > 0._rk) then
-        h_before_it = h_0                         ! rain/irr go to pond; infiltration from pond handled below
-    else if (lyr_n == 1) then
-        h_before_it = h_0 + h_surf_net
-    else
-        h_before_it = h_0 + h_perc_in     ! << explicit hand-off from the layer above
-    end if
-
-    h_old = h_0
-    h_new = h_0
     is_stable = .false.
 
-    do i = 1, max(1, pars%n_iterations)
-        ! ---- robust mean (capped inputs) ----
-        h_est = 0.25_rk*(h_new + h_old) + 0.5_rk*h_0
-        if (lyr_n == 1) then
-            if (h_pond > 0._rk) then
-                h_inputs_raw = 0._rk
-            else
-                h_inputs_raw = h_surf_net
-            end if
+    h_0 = lyr%h_
+    h_old = h_0
+    h_new = no_value
+
+    ! Currently, infiltration from rain and irrigation (h_surf_net) is only capped by the layer's saturation, while infiltration from pond is also capped by the layer's k_sat.
+    ! This is a compromise to allow reasonable comparisons with v2 (where infiltration is not capped by k_sat) while still simulating ponding in a semi-realistic way
+
+    ! If at the start of the hour there is ponding, rain and irrigation go towards raising it
+    if (lyr_n == 1) then
+        if (h_pond > 0._rk) then
+            h_pond = h_pond + h_surf_net
+            h_inf_rain = 0._rk
         else
-            h_inputs_raw = h_perc_in
+            h_inf_rain = h_surf_net
         end if
-        infil_cap     = ksat_loc / fr
-        cap_this_hour = max(0._rk, h_sat - h_est) + infil_cap
-        h_inputs_eff  = min(h_inputs_raw, cap_this_hour)
-        h_mean        = 0.25_rk*(h_new + h_old) + 0.5_rk*(h_0 + 0.5_rk*h_inputs_eff)
-        h_mean        = min(h_sat , max(h_res, h_mean))
-        ! -------------------------------------
+    else
+        h_inf = 0; h_inf_rain = 0._rk; h_inf_pond = 0._rk
+    end if
 
-        ! fluxes from h_mean
+    ! Performing the first iteration assuming h_mean = h_0 is sound - if after computing fluxes h_new = h_old, it means inputs and outputs balance out.
+    h_mean = h_0 ! future: generally, it's more common for soils to be drying rather than being at a stable/increasing moisture:
+                 !         could initializing h_mean < h_0 help reaching stable state earlier --> improve performance?
+
+    do i = 1, max(1, pars%n_iterations)
+
+        h_e = 0._rk; h_t = 0._rk; h_perc_out = 0._rk; h_inf_pond = 0._rk; h_e_pond = 0._rk; h_e_soil = 0._rk
+        h_pond_new = h_pond
+
+        ! Deals with infiltration and evaporation
         if (lyr_n == 1) then
+            pond_scale = 0._rk
+
             if (h_pond > 0._rk) then
-                h_e = evaporate_pond(et0_in)
-                h_inf_from_pond = min( h_pond, h_sat - h_mean, soil_db(s_id)%k_sat(1) / fr )
-            else
-                h_e = evaporate(kc_b, h_mean, few, s_id, kc_max, et0_in)
+                h_e_pond = h_et0 * (kc_max - kc_b) * few ! Uses all of the "evaporation power of the atmosphere" that is not used for transpiration.
+                                                         ! (this is equal to using evaporate() with kr = 1) [using fc would be clearer but if pond is present few = fc]
+                                                         ! todo: consider using "h_e = h_et0*kc_max - h_t" instead (make sure this is after h_t calculation)
+                h_inf_pond = min(h_pond, k_sat)
+
+                if (h_pond < h_e_pond + h_inf_pond) then
+                    pond_scale = h_pond / max(h_e_pond + h_inf_pond, tiny(1._rk)) ! "tiny()" guards against divide-by-zero if values are really small
+                    h_e_pond   = h_e_pond   * pond_scale
+                    h_inf_pond = h_inf_pond * pond_scale ! todo: can we do this using redistribute_fluxes() instead? Seems cleaner, but how would we deal with h_e scale correction (see below)?
+                    h_pond_new = 0._rk
+                else
+                    h_pond_new = h_pond - (h_e_pond + h_inf_pond)
+                end if
             end if
+
+            if (h_pond_new == 0._rk) then ! Not an "else" statement - pond might have disappeared midway through the hour
+                h_e_soil = evaporate(kc_b, h_mean, few, s_id, kc_max, h_et0) * (1._rk - pond_scale) ! Scale correction might not be 100% sound, but should be close enough todo: verify logic
+            end if
+            h_e = h_e_pond + h_e_soil
+            h_inf = h_inf_pond + h_inf_rain
         end if
 
+        ! Deals with transpiration
         if (lyr%k_expl > 0._rk) then
             k_stress = calculate_stress(h_mean, lyr%k_expl, s_id, lyr_n, p_raw)
-            h_t = et0_in * lyr%et_frac * k_stress * kc_b
+            h_t = h_et0 * lyr%et_frac * k_stress * kc_b
             if (lyr_n == 1) h_t = 0._rk ! todo remove, for testing only
         else
             h_t = 0._rk
         end if
 
+        ! Deals with percolation (out of the layer)
         h_perc_out = percolate(h_mean, s_id, lyr_n) / fr
-        if (h_next_lyr /= no_value) then
+        if (h_next_lyr /= no_value) then ! If this isn't the last layer, percolation is capped by the next layer's saturation
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
             h_perc_out = min(h_perc_out, max(0._rk, h_free_next_lyr))
         end if
 
-        ! balance
-        if (lyr_n == 1) then
-            h_new = h_before_it - h_t - h_perc_out - h_e + h_inf_from_pond
-        else
-            h_new = h_before_it - h_t - h_perc_out
+        ! Solves the balance equation, updating h_new
+        h_new = h_0 - h_t - h_perc_out - h_e + h_inf + h_perc_in ! for layer 1 we have h_perc_in == 0 and for layers >1 we have h_e == h_inf == 0
+
+        ! Ensures mass balance is conserved if the calculated humidity is above saturation or below residual humidity
+        if (h_new > h_sat .or. h_new < h_res) then
+            call fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond_new)
         end if
 
-        ! enforce residual lower bound (mass-conserving)
-        if (h_new < h_res) then
-            deficit     = h_res - h_new
-            giveback    = min(deficit, h_perc_out)
-            h_perc_out  = h_perc_out - giveback
-            h_new       = h_new      + giveback
-            if (h_new < h_res) h_new = h_res
-        end if
-
+        ! Checks whether the difference with the previous iteration is low enough - if so, stable state has been reached
         if (abs(h_new - h_old) <= pars%h_converg) then
-            is_stable = .true.; exit
+            is_stable = .true.
+            exit
         else
             if (arg%verbose) then
-                call print_iterations_log(i, h_new, h_old, h_0, h_perc_out, h_t, h_e, h_inf_from_pond, h_surf_net, date)
+                call print_iterations_log(i, h_new, h_old, h_0, h_perc_out, h_t, h_e, h_inf_pond, h_surf_net, date)
             end if
+
+            ! Preparations for the next iteration
+            h_mean = ((h_old + h_new)/2._rk + h_mean)/2._rk
             h_old = h_new
         end if
     end do
-
-    ! pond > sat handling
-    if (h_new > h_sat) then
-        if (lyr_n == 1) then
-            h_pond = h_pond + (h_new - h_sat)
-            h_new  = h_sat
-        else
-            print *, date, " - Layer", itop(lyr_n), "in cell", itop(cell), "exceeded saturation by ", ftop(h_new - h_sat), "mm."
-            call pause_and_stop
-        end if
-    end if
-
+ 
     ! update state
     if (lyr_n == 1) then
-        h_inf = merge(h_inf_from_pond, h_surf_net, h_pond > 0)
-        h_pond = h_pond - h_inf_from_pond
+        h_pond = h_pond_new
     end if
     lyr%h_ = h_new
 end subroutine iterate_lyr_balance
+
+subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: lyr_n, cell, hr
+    real(rk), intent(in) :: h_sat, h_res
+    real(rk), intent(inout) :: h_new, h_perc_out, h_t, h_e, h_pond
+
+    real(rk) :: surplus, deficit
+
+    if (h_new > h_sat) then
+        surplus = h_new - h_sat
+        if (lyr_n == 1) then
+            h_pond = h_pond + surplus
+        else
+            ! future: after implementing capillary uptake, this will probably not hold true
+            print *, msg("w", date, cell, lyr_n, hr), "exceeds saturation by", ftop(h_new - h_sat), "mm. ",             &
+                    & "This should not happen: water entering deeper layers should be capped by saturation. Investigate!"
+        end if
+        h_new = h_sat
+    end if
+
+    if (h_new < h_res) then
+        deficit = h_res - h_new
+        if (lyr_n == 1) then
+            call redistribute_fluxes(deficit, h_perc_out, h_t, h_e)
+        else
+            call redistribute_fluxes(deficit, h_perc_out, h_t)
+        end if
+        h_new = h_res
+    end if
+end subroutine fix_out_of_bounds_h
+
+! decreases output fluxes proportionally so that the total reduction equals the deficit
+subroutine redistribute_fluxes(deficit, flux1, flux2, flux3)
+    real(rk), intent(in) :: deficit ! (positive) todo: consider using abs()
+    real(rk), intent(inout) :: flux1, flux2
+    real(rk), optional, intent(inout) :: flux3
+
+    real(rk) :: total_flux, scale
+
+    total_flux = flux1 + flux2
+    if (present(flux3)) total_flux = total_flux + flux3
+
+    if (total_flux > 0._rk) then
+        scale = max(0._rk, (total_flux - deficit) / total_flux)
+        flux1 = flux1 * scale
+        flux2 = flux2 * scale
+        if (present(flux3)) flux3 = flux3 * scale
+    else
+        flux1 = 0._rk
+        flux2 = 0._rk
+        if (present(flux3)) flux3 = 0._rk
+    end if
+end subroutine redistribute_fluxes
 
 end module mod_solve_balance

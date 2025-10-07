@@ -2,7 +2,7 @@ module mod_decision_tables
 use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,     &
                      & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itop,          &
                      & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, &
-                     & itoa, ftoa
+                     & itoa, ftoa, msg
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: paths, opts, dtbls_column_indices, arg, is_control_cell
 implicit none
@@ -442,7 +442,7 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
         if (all(table%cell(r,:)%is_satisfied)) then
             decision = .true.
             if (is_control_cell(cell_n)) then
-                print *, date, ' - Performing action "', trim(name), '" [', itoa(r), '] in cell', itop(cell_n)
+                print *, msg("i", date, cell_n), 'Performing action "', trim(name), '" [', itoa(r), ']'
             end if
 
             ! Evaluate outputs on demand
@@ -450,19 +450,16 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
                 s = trim(table%out%val1(r))
                 if (s /= '' .and. s /= '-' .and. s /= '~') &
                     call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out1)
-                if (is_control_cell(cell_n)) print *, "             Out1:", out1
             end if
             if (present(out2)) then
                 s = trim(table%out%val2(r))
                 if (s /= '' .and. s /= '-' .and. s /= '~') &
                     call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out2)
-                if (is_control_cell(cell_n)) print *, "             Out2:", out2
             end if
             if (present(out3)) then
                 s = trim(table%out%val3(r))
                 if (s /= '' .and. s /= '-' .and. s /= '~') &
                     call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out3)
-                if (is_control_cell(cell_n)) print *, "             Out3:", out3
             end if
 
             exit
