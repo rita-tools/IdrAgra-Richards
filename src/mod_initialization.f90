@@ -10,6 +10,7 @@ use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
 use mod_stray_types, only: soil_status, cell_information
+use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: initialize_sim, opts, cell_information, soil_status, irr_schedule &
@@ -146,8 +147,8 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             call split_into_tokens(line, tokens, n_tokens)
             read(tokens(1), *) cell_n
             if (cell_n > opts%tot_cells) then
-                print *, 'Warning - initial condition file references cell ', itop(cell_n), ", which is higher than"
-                print *, '          the total cell number (', itop(opts%tot_cells), ').'
+                call logw("initial condition file references cell "//itop(cell_n)//", which is higher than &
+                         &the total cell number ("//itop(opts%tot_cells)//").")
                 c = c - 1
                 cycle
             end if
@@ -158,8 +159,8 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             s_id = cell_info(cell_n)%soil_id
             n_layers = soil_db(s_id)%num_layers
             if (n_layers /= n_tokens-1) then
-                print *, 'Warning - in cell', itop(cell_n), "the number of entries in InitConditionFile (", itop(n_tokens-1), ")"
-                print *, "          doesn't match the layers number in the soil database (", itop(n_layers), ').'
+                call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
+                         &") doesn't match the layers number in the soil database ("//itop(n_layers)//').')
             end if
         end if
 
@@ -179,7 +180,7 @@ subroutine import_cell_info(cell)
 
     open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
     if (iostat /= 0) then
-        print *, "Couldn't open file: ", paths%cell_info, " in root folder."
+        call loge("Couldn't open file: "//paths%cell_info//" in root folder.")
         call pause_and_stop
     end if
     max_cell_id = 0
@@ -222,7 +223,7 @@ subroutine import_cell_info(cell)
     close(unit)
 
     if (any(opts%control_cells > size(cell))) then
-        print *, 'Error: control cells IDs cannot be greater than the total number of cells (', size(cell), ').'
+        call loge('Control cells IDs cannot be greater than the total number of cells ('//itoa(size(cell))//').')
         call pause_and_stop
     end if
 
@@ -234,7 +235,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     integer :: pad
 
     pad = opts%warmup_days
-    print *, 'Padding data for warmup period of', itop(pad), 'days...'
+    call logi('Padding data for warmup period of'//itop(pad)//'days...')
 
     call pad_2d(weather_ts%temp_max, pad)
     call pad_2d(weather_ts%temp_min, pad)

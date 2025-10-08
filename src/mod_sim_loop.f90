@@ -47,6 +47,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 
         if (warming_up .and. d > opts%warmup_days) then
             warming_up = .false.
+            print *, ""
             print *, "-----------------------------------------------------------------------"
             print *, "            Warmup period ended. Starting simulation loop.             "
             print *, "             From now on, output files will be generated.              "

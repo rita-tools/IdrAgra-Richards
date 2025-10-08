@@ -2,7 +2,8 @@ module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_stray_types, only: soil_layer_status
 use mod_settings, only: pars, arg
-use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop, msg
+use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
+use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
@@ -170,8 +171,8 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     end if
 
     if (.not. is_stable .or. unstable_flag) then
-        print *, msg("w", date, cell, lyr_n, hr), "soil moisture didn't reach stable state after", itop(pars%n_iterations), &
-                 & "iterations performed at a", ftop(60._rk/real(max_hr_frac)), "minutes time-step."
+        call logw("soil moisture didn't reach stable state after"//itop(pars%n_iterations)//"iterations performed at a"//&
+                 &ftop(60._rk/real(max_hr_frac))//"minutes time-step.", date, cell, lyr_n, hr)
     end if
 
     ! Passes outputs
@@ -330,8 +331,8 @@ subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_per
             h_pond = h_pond + surplus
         else
             ! future: after implementing capillary uptake, this will probably not hold true
-            print *, msg("w", date, cell, lyr_n, hr), "exceeds saturation by", ftop(h_new - h_sat), "mm. ",             &
-                    & "This should not happen: water entering deeper layers should be capped by saturation. Investigate!"
+            call logw("exceeding saturation by"//ftop(h_new - h_sat)//"mm. This should not happen: water entering deeper &
+                     &layers should be capped by saturation. Investigate!", date, cell, lyr_n, hr)
         end if
         h_new = h_sat
     end if

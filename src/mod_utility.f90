@@ -9,7 +9,7 @@ public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding
         & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, add_to_array,       &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,      &
-        & parse_by_quotes, build_string_array, check_optional_flag, msg
+        & parse_by_quotes, build_string_array, check_optional_flag
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -1392,70 +1392,5 @@ pure function check_optional_flag(flag) result(val)
         val = .false.
     end if
 end function check_optional_flag
-
-function msg(prefix, date, cell, lyr_n, hour) result(info)
-    character(len=1), intent(in) :: prefix ! 'E', 'W', or 'I', case-insensitive
-    character(len=10), optional, intent(in) :: date
-    integer,           optional, intent(in) :: cell
-    integer,           optional, intent(in) :: lyr_n
-    integer,           optional, intent(in) :: hour
-
-    character(len=:), allocatable :: info, pfx
-    character(len=32) :: hour_str
-    character(len=16) :: cell_str, lyr_str
-    character(len=128) :: tmp
-
-    ! --- Prefix ---
-    select case (prefix)
-    case ('E','e'); pfx = colorize_msg('[E]', 'E')
-    case ('W','w'); pfx = colorize_msg('[W]', 'W')
-    case default  ; pfx = colorize_msg('[I]', 'I')
-    end select
-
-    ! --- Date/Hour ---
-    if (present(date)) then
-        if (present(hour)) then
-            write(hour_str, '(I2.2,":00")') hour
-            tmp = pfx//' '//trim(date)//', '//trim(hour_str)
-        else
-            tmp = pfx//' '//trim(date)
-        end if
-    else
-        tmp = pfx//' '
-    end if
-
-    ! --- Cell ---
-    if (present(cell)) then
-        write(cell_str, '(I0)') cell
-        tmp = trim(tmp)//' - Cell '//trim(cell_str)
-    end if
-
-    ! --- Layer ---
-    if (present(lyr_n)) then
-        write(lyr_str, '(I0)') lyr_n
-        tmp = trim(tmp)//', layer '//trim(lyr_str)
-    end if
-
-    info = trim(tmp)//': '
-end function msg
-
-pure function colorize_msg(tag, kind) result(colored)
-    ! Wraps tag (e.g., "[E]") with an ANSI color based on kind: E/W/I
-    character(len=*), intent(in) :: tag
-    character(len=*), intent(in) :: kind
-    character(len=:), allocatable :: colored
-    character(len=2), parameter :: ESC   = achar(27)//'['         ! "\x1b["
-    character(len=4), parameter :: RESET = ESC//'0m'              ! "\x1b[0m"
-    character(len=5), parameter :: RED   = ESC//'31m'             ! "\x1b[31m"
-    character(len=5), parameter :: YEL   = ESC//'33m'             ! "\x1b[33m"
-    character(len=5), parameter :: GRN   = ESC//'32m'             ! "\x1b[32m"
-
-    select case (kind(1:1))
-    case ('E','e'); colored = RED//tag//RESET
-    case ('W','w'); colored = YEL//tag//RESET
-    case default; colored = GRN//tag//RESET
-    !case default; colored = tag ! Switch for non-colorized infos [I]
-    end select
-end function colorize_msg
 
 end module mod_utility

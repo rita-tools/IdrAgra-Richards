@@ -3,6 +3,7 @@ use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, 
                      & get_work_folder_name, itop, pause_and_stop, assign_value
 use mod_technical, only: os, delimiter
 use mod_spacetime, only: date, fill_date, parse_date
+use mod_logger, only: log_error, log_warn, log_info, log_level
 implicit none
 private
 public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
@@ -125,6 +126,17 @@ subroutine look_for_command_arguments()
                 call get_command_argument(i, argument)
                 arg%custom_filename = .true.
                 arg%options_file = argument
+            case('-log', '-l')
+                i = i + 1
+                call get_command_argument(i, argument)
+                select case(lower_case(argument))
+                    case('error', 'err', 'e');    log_level = log_error
+                    case('warning', 'warn', 'w'); log_level = log_warn
+                    case('info', 'i', 'all');     log_level = log_info
+                    case default
+                        print *, 'Warning: Command line argument <',trim(argument),'> is not recognized. Using default log level (info).'
+                        log_level = log_info
+                end select
             case default
                 print *, 'Warning: Command line argument <',trim(argument),'> is not recognized.'
                 call print_arguments_help()

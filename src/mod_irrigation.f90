@@ -1,5 +1,6 @@
 module mod_irrigation
-use mod_utility, only: rk, ftop, ftoa, no_value, msg
+use mod_utility, only: rk, ftop, ftoa, no_value, itoa
+use mod_logger, only: loge, logw, logi
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
 use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
@@ -40,7 +41,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weat
 
     if (.not. irrigating) return
     if (t_target /= 0._rk) then
-        if (h_irr /= 0._rk) print *, msg("w", date), "both irrigation amount and target theta found in table. Ignoring out 1."
+        if (h_irr /= 0._rk) call logw("both irrigation amount and target theta found in table. Ignoring out 1.", date)
         h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
     end if
     h_irr = h_irr / irr_db(method)%eff ! corrects for irrigation efficiency
@@ -67,8 +68,8 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed
     ! todo: check if we also need to correct for irrigation efficiency or other losses
 
     if (h_needed < 0) then
-        print *, msg("w", date), "target theta for irrigation (", ftoa(t_target), ") is lower than current theta!", &
-                 & "Irrigation will not be performed. Please doublecheck your decision table. Soil id:", s_id
+        call logw("target theta for irrigation ("//ftoa(t_target)//") is lower than current theta! &
+                 &Irrigation will not be performed. Please doublecheck your decision table. Soil id:"//itoa(s_id), date) ! todo add cell
         h_needed = 0._rk
     end if
 end function reach_target_theta
@@ -76,7 +77,7 @@ end function reach_target_theta
 subroutine take_from_sources(h_irr)
     real(rk), intent(in) :: h_irr
     if (.not. arg%verbose) return
-    print *, "trying to take", ftop(h_irr), "mm from water sources, but this feature is not implemented yet!"
+    call logw("trying to take"//ftop(h_irr)//"mm from water sources, but this feature is not implemented yet!")
 end subroutine take_from_sources
 
 end module mod_irrigation

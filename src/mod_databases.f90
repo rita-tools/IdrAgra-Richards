@@ -1,7 +1,8 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, msg
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa
+use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg
 implicit none
@@ -119,7 +120,7 @@ subroutine import_databases()
     ! Import soil database
     call import_soil_db(soil_db)
     db_entries = count(soil_db(:)%id > 0)
-    print *, "Imported parameters for", itop(db_entries), "soil profiles"
+    call logi("Imported parameters for"//itop(db_entries)//"soil profiles")
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_n_brooks(soil_db)
     call calc_hydr_soil_group(soil_db)
@@ -127,20 +128,20 @@ subroutine import_databases()
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)
     db_entries = count(land_db(:)%id > 0)
-    print *, "Imported parameters for", itop(db_entries), "landuse classes"
+    call logi("Imported parameters for"//itop(db_entries)//"landuse classes")
     call warn_abt_missing_ids(size(land_db), db_entries, "landuse")
 
     ! Import crop database
     call import_crop_db(crop_file_names, crop_db)
     db_entries = count(crop_db(:)%id > 0)
-    print *, "Imported parameters for", itop(db_entries), "crops"
+    call logi("Imported parameters for"//itop(db_entries)//"crops")
     call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
 
     ! Import irrigation database (if irrigation is needed)
     if (opts%sim_mode /= 0) then
         call import_irr_db(irr_db)
         db_entries = count(irr_db(:)%id > 0)
-        print *, "Imported parameters for", itop(db_entries), "irrigation methods"
+        call logi("Imported parameters for"//itop(db_entries)//"irrigation methods")
         call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
     end if
 end subroutine import_databases
@@ -150,10 +151,10 @@ subroutine warn_abt_missing_ids(db_size, db_entries, name)
     integer, intent(in) :: db_size, db_entries
     character(len=*), intent(in) :: name
     if (db_entries == db_size .or. (db_size < 99 .and. .not. arg%verbose)) return ! --> doesn't warn
-    print *, 'Warning - It appears that the ',trim(name),' database contains missing IDs (i.e. not all IDs are consecutive).'
-    print *, '          this is not a problem, but might slow the model down if there are many (>100) missing IDs.'
-    print *, '          There are', itop(db_entries), 'actual entries, but memory is allocated for', itop(db_size), 'entries.'
-    print *, "          Consider modifying entries' ids to start from 1 and be consecutive."
+    call logw("It appears that the "//trim(name)//" database contains missing IDs (i.e. not all IDs are consecutive). &
+             &this is not a problem, but might slow the model down if there are many (>100) missing IDs. &
+             &There are"//itop(db_entries)//"actual entries, but memory is allocated for"//itop(db_size)//"entries. &
+             &Consider modifying entries' ids to start from 1 and be consecutive.")
 end subroutine warn_abt_missing_ids
 
 ! Imports soil information from a .txt database. The resulting db is indexed according to soil_id.
@@ -304,8 +305,8 @@ subroutine import_landuse_db(db, crop_file_names)
                             db(id)%crop_ids(n_crops) = -1 ! fallback for parsing error
                         end if
                     else ! "_" not found in filename
-                        print *, "Unexpected crop file. Make sure that all crop files start with x_, where x is crop number."
-                        print *, "Also check crop references in the landuse database - they should match the crop filename."
+                        call loge("Unexpected crop file. Make sure that all crop files start with x_, where x is crop number. &
+                                 &Also check crop references in the landuse database - they should match the crop filename.")
                         call pause_and_stop
                     end if
                 end if
@@ -360,7 +361,7 @@ subroutine import_crop_db(crop_file_names, db)
         end if
     end do
     if (max_id < 0) then
-        print *, "No valid crop files found in crop_file_names."
+        call logw("No valid crop files found in crop_file_names.")
         allocate(db(0:-1))
         return
     end if
@@ -374,7 +375,7 @@ subroutine import_crop_db(crop_file_names, db)
         if (split > 1) then
             read(filename(:split-1), *, iostat=ios) id
             if (ios /= 0) then
-                print *, msg("e"), 'Reading crop parameter file: ', trim(filepath)
+                call loge('Error reading crop parameter file: '//trim(filepath))
             else if (id >= 0 .and. id <= max_id) then
                 filepath = trim(folder)//filename
                 call read_crop_file(filepath, db(id))
@@ -388,7 +389,7 @@ subroutine import_crop_db(crop_file_names, db)
                 end if
             end if
         else
-            print *, 'Filename does not start with a number: ', trim(filename)
+            call loge('Filename does not start with a number: '//trim(filename))
         end if
     end do
 end subroutine import_crop_db
@@ -406,7 +407,7 @@ subroutine import_irr_db(db)
     full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, msg("e"), "Opening irrigation methods master file: ", trim(full_path)
+        call loge("Couldn't open irrigation methods list file: "//trim(full_path))
         call pause_and_stop
     end if
 
@@ -431,7 +432,7 @@ subroutine import_irr_db(db)
     end do
     close(unit)
     if (n_methods == 0) then
-        print *, "No irrigation method files found in master file."
+        call logw("No irrigation method files found in the irrigation methods list file.")
         call pause_and_stop
     end if
 
@@ -446,7 +447,7 @@ subroutine import_irr_db(db)
         end if
     end do
     if (max_id < 1) then
-        print *, "No valid irrigation method IDs found."
+        call logw("No valid irrigation method IDs found in the irrigation methods list file.")
         call pause_and_stop
     end if
 
@@ -464,10 +465,10 @@ subroutine import_irr_db(db)
                 call read_irr_method_file(method_path, db(idx))
                 db(idx)%id = idx
             else
-                print *, msg("e"), "Invalid irrigation method file name: ", filename
+                call loge("Invalid irrigation method file name: "//trim(filename))
             end if
         else
-            print *, msg("e"), "Irrigation method file name does not start with a number: ", filename
+            call loge("Irrigation method file name does not start with a number: "//trim(filename))
         end if
     end do
 
@@ -492,7 +493,7 @@ subroutine read_irr_method_file(filename, irr)
 
     open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, msg("e"), "Couldn't open irrigation method file: ", trim(filename)
+        call loge("Couldn't open irrigation method file: "//trim(filename))
         return
     end if
 
@@ -530,7 +531,7 @@ subroutine read_irr_method_file(filename, irr)
                     irr%above_canopy = .false.
                 end if
             case default
-                print *, "WARNING: Unrecognized variable in irrigation method file", trim(filename), ": ", trim(label)
+                call logw("Unrecognized variable in irrigation method file "//trim(filename)//": "//trim(label))
         end select
     end do
     close(unit)
@@ -552,8 +553,8 @@ subroutine read_crop_file(parFilePath, crop)
 
     open (file=trim(parFilePath), newunit=unit, status='old', action="read", iostat=ios)
     if (ios /= 0) then
-        print *, "Error opening file", parFilePath, ". Verify that the file exists and is readable."
-        print *, "Note that the file names in crop folder should match the ones in the landuse database."
+        call logw("Couldn't open file"//parFilePath//". Verify that the file exists and is readable. &
+                 &Note that the file names in crop folder should match the ones in the landuse database.")
     end if
 
     p = scan(parFilePath, '/',.true.)
@@ -672,7 +673,7 @@ subroutine read_crop_file(parFilePath, crop)
                         ncols = -1
 
                     case default
-                        print *, "Warning - Unrecognized variable in crop file", parFilePath, ": ", label
+                        call logw("Unrecognized variable in crop file"//parFilePath//": "//label)
                 end select
 
             ! Reading table...
@@ -779,8 +780,8 @@ subroutine fill_missing_n_brooks(db)
     end do
     if (arg%verbose) then
         print *, ''
-        print *, 'out of the total', itop(tot), 'Brooks "N" percolation parameters needed (== total number of soil layers),'
-        print *, itop(tot-x), 'were read in input, while', itop(x), 'were calculated by the model (due to missing input data).'
+        call logi('out of the total'//itop(tot)//'Brooks "N" percolation parameters needed (== total number of soil layers),'//&
+                 &itop(tot-x)//'were read in input, while'//itop(x)//'were calculated by the model (due to missing input data).')
     end if
 end subroutine fill_missing_n_brooks
 

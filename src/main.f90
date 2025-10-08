@@ -33,9 +33,9 @@ use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files, close_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
-use mod_decision_tables, only: debug_decision_tables
 use mod_stray_types, only: soil_status, cell_information
 use mod_technical, only: init_fp
+use mod_logger, only: log_info, log_level
 implicit none
 
     type(weather_time_series) :: weather_ts
@@ -65,6 +65,8 @@ implicit none
         print *, "Release version is unknown. If you compiled the code yourself, doublecheck the Makefile."
     end if
 
+    log_level = log_info ! default log level
+
     ! Looks for command line arguments and stores them in global variable 'arg'
     call look_for_command_arguments()
     if (arg%help) call print_arguments_help
@@ -89,7 +91,7 @@ implicit none
 
     if (arg%preview) then
         call print_parameters()        ! prints most parameters on screen
-        call debug_decision_tables()
+!        call debug_decision_tables()
         call print_initial_condition() ! prints starting condition for control cells on screen
     end if
 

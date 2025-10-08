@@ -1,6 +1,7 @@
 module mod_crop
 use mod_databases, only: land_db, crop_db
-use mod_utility, only: rk, pi, no_value, pause_and_stop, itop, no_value_i, ftop, msg
+use mod_utility, only: rk, pi, no_value, pause_and_stop, itop, no_value_i, ftop, ftoa
+use mod_logger, only: loge, logi, logw
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
 use mod_settings, only: opts, pars, arg
@@ -84,11 +85,11 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     logical :: is_growing
 
     print *, ''
-    print *, "Setting initial crop condition..."
+    call logi("Setting initial crop condition...")
 
     if (opts%sim_length < 365) then
-        print *, msg("e"), "simulation length can't be less than 365 days, due to needing a full year", &
-                 & "of weather data in order to set a reasonable starting condition for crops."
+        call loge("simulation length can't be less than 365 days, due to needing a full year &
+                  &of weather data in order to set a reasonable starting condition for crops.")
         call pause_and_stop
     end if
     last_day = merge(366, 365, is_leap(opts%start_date%year))
@@ -142,7 +143,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
             call update_doy(doy, year)
         end do
     end do
-    print *, "Initial crop condition set!"
+    call logi("Initial crop condition set!")
 end subroutine set_starting_crops
 
 subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts)
@@ -271,8 +272,8 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
     if (kc_b /= 0 .and. kc_b < pars%kc_min) then
         if (arg%verbose) then
-            print *, 'Warning - estimated kcb (', ftop(kc_b), ') is below the minimum allowed (', ftop(pars%kc_min), ').'
-            print *, '          kcb will be set equal to the minimum (can be edited the parameters file). Crop:', itop(c_id)
+            call logw('Estimated kcb ('//ftoa(kc_b)//') is below the minimum allowed ('//ftoa(pars%kc_min)//'). &
+                     &kcb will be set equal to the minimum (can be edited the parameters file). Crop:'//itop(c_id))
         end if
         kc_b = pars%kc_min
     end if
@@ -346,13 +347,13 @@ subroutine find_next_crop_id(l_id, doy, next_id)
     allocate(id      (size(land_db(l_id)%crop_ids)))
 
     if (l_id < 1 .or. l_id > size(land_db)) then
-        print *, 'Invalid landuse ID: ', itop(l_id)
+        call loge('Invalid landuse ID:'//itop(l_id))
         call pause_and_stop
     end if
 
     n_crops = size(land_db(l_id)%crop_ids)
     if (n_crops == 0) then
-        print *, msg("e"), 'No crops found for landuse ID', itop(l_id),'when trying to choose the next crop to sow'
+        call loge('No crops found for landuse ID'//itop(l_id)//'when trying to choose the next crop to sow')
         call pause_and_stop
     end if
 

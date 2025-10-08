@@ -2,12 +2,13 @@ module mod_decision_tables
 use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,     &
                      & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itop,          &
                      & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, &
-                     & itoa, ftoa, msg
+                     & itoa, ftoa
+use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: paths, opts, dtbls_column_indices, arg, is_control_cell
 implicit none
 private
-public :: import_decision_tables, consult_decision_table, debug_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
+public :: import_decision_tables, consult_decision_table, fetch_dtbls_arguments, update_dtbls_argument
 
 type keyword
     character(len=32) :: name = ""
@@ -76,7 +77,7 @@ subroutine import_decision_tables(filename)
 
     open(newunit=unit, file=trim(filename), status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, 'Error opening ', trim(filename), '. Is this file present in the working directory?'
+        call loge('Error opening '//trim(filename)//'. Is this file present in the working directory?')
         return
     end if
 
@@ -96,7 +97,7 @@ subroutine import_decision_tables(filename)
             icol_out2   = find_col(tok, 'out2')
             icol_out3   = find_col(tok, 'out3')
             if (icol_action == 0 .or. icol_out1 == 0 .or. icol_out2 == 0 .or. icol_out3 == 0) then
-                print *, 'Error: header must contain Action, Out1, Out2, Out3.'
+                call loge('Error: decision table header must contain Action, Out1, Out2, Out3.')
                 call pause_and_stop()
             end if
 
@@ -106,7 +107,7 @@ subroutine import_decision_tables(filename)
                 if (pos > 0) then
                     map_canon_to_file(j) = pos
                 else
-                    print *, 'Warning: column "', trim(default_names(j)), '" not found. Treated as dontcare.'
+                    call logw('Column "'//trim(default_names(j))//'" not found in decision table. Will be treated as dontcare')
                     map_canon_to_file(j) = 0
                 end if
             end do
@@ -116,7 +117,7 @@ subroutine import_decision_tables(filename)
 
         call parse_by_quotes(line, tok)
         if (size(tok) /= n_cols) then
-            print *, 'Error: row has ', size(tok), ' columns; expected ', n_cols
+            call loge('Decision table appears to have'//itop(size(tok))//'columns; expected'//itop(n_cols)//'instead')
             call pause_and_stop()
         end if
 
@@ -130,7 +131,7 @@ subroutine import_decision_tables(filename)
     end do
 
     if (.not. header_seen) then
-        print *, 'Error: no header found in ', trim(filename)
+        call loge('Error: no header found in '//trim(filename))
         call pause_and_stop()
     end if
 
@@ -161,14 +162,14 @@ subroutine import_decision_tables(filename)
         end if
 
         if (size(tok) /= n_cols) then
-            print *, 'Error - row has ', size(tok), ' columns; expected ', n_cols
+            call loge('Decision table appears to have'//itop(size(tok))//'columns; expected'//itop(n_cols)//'instead')
             call pause_and_stop()
         end if
 
         cell = tok(icol_action)
         t = find_action(actions, cell)
         if (t == 0) then
-            print *, 'Error - unknown action: "', trim(cell),'".'
+            call loge('Unknown action ("'//trim(cell)//'") found in decision table')
             call pause_and_stop()
         end if
 
@@ -234,7 +235,7 @@ subroutine set_canonical_indices(names, idx, ncanon)
     case('temp_avg');        idx%temp_avg = i
     case('irr_method');      idx%irr_method = i
     case default
-        print *, 'Warning: no matching options%dtbls_col_idx field for canonical decision table column name "', names(i), '".'
+        call logw('There are no matching options%dtbls_col_idx field for canonical decision table column name "'//names(i)//'".')
     end select
   end do
 end subroutine set_canonical_indices
@@ -410,7 +411,7 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     ! find table
     t = findloc(dtbls%name, name, dim=1)
     if (t == 0) then
-        print *, "Error - Decision table named ", trim(name), " not found."
+        call loge("Decision table named "//trim(name)//" not found.")
         call pause_and_stop()
     end if
     table = dtbls(t)
@@ -442,7 +443,7 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
         if (all(table%cell(r,:)%is_satisfied)) then
             decision = .true.
             if (is_control_cell(cell_n)) then
-                print *, msg("i", date, cell_n), 'Performing action "', trim(name), '" [', itoa(r), ']'
+                call logi('Performing action "'//trim(name)//'" ['//itoa(r)//']', date, cell_n)
             end if
 
             ! Evaluate outputs on demand
@@ -495,7 +496,7 @@ subroutine compare_condition(argument, kwords_names, kwords_values, cond)
         case('/=', '!=', '=/=', '<>')
             cond%is_satisfied = (argument /= num_value)
         case default
-            print *, "Error - Unknown sign in condition:", trim(cond%sign), "when interpreting decision table."
+            call loge('Found an unknown sign ("'//trim(cond%sign)//'")when interpreting decision table.')
             call pause_and_stop()
     end select
 
@@ -538,8 +539,8 @@ subroutine parse_condition_string(string, kwords_names, kwords_values, num_value
             if (kword_idx > 0) then
                 val(i) = kwords_values(kword_idx)
             else
-                print *, 'Error - Unable to parse string "', trim(part(i)), '" as a numeric value or keyword.'
-                print *, '        It appears to be a non-numeric string not present in the keyword list.'
+                call loge('Unable to parse string "'//trim(part(i))//'" as a numeric value or keyword. &
+                         &It appears to be a non-numeric string not present in the keyword list.')
                 call pause_and_stop()
             end if
         end if
@@ -574,7 +575,7 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
     integer :: i
 
     ! In verbose mode, makes sure that the optional arguments needed to access the keywords were passed to the subroutine
-    if (arg%verbose) then 
+    if (arg%verbose) then
         call check_keyword_accessibility(keywords, s_id, c_id, irr_method, et_frac, p_raw)
     end if
 
@@ -617,10 +618,10 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
             case('prepdaysnextcrop')
                 values(i) = crop_db(next_c_id)%crops_overlap
             case default
-                print *, "Error - Couldn't assign a value to keyword '", trim(keywords(i)), "' when interpreting decision table."
-                print *, "        Doublecheck that the keyword is spelled correctly."
-                print *, "        If you whish to add a new keyword, look for this error message in the code;"
-                print *, "        there, add a new case for your keyword following the commented-out preset (just below)."
+                call loge('Could not assign a value to keyword "'//trim(keywords(i))//'" when interpreting decision table. &
+                         &Doublecheck that the keyword is spelled correctly. &
+                         &If you whish to add a new keyword, look for this error message in the code; &
+                         &there, add a new case for your keyword following the commented-out preset (just below).')
                 call pause_and_stop()
 !           case('yourkeyword') note: lowercase is required
 !               values(i) = keyword_value(within)%the_code (note that it might be necessary to pass additional arguments to this subroutine)
@@ -629,7 +630,6 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
 end subroutine keywords_to_real_values
 
 subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, p_raw)
-    implicit none
     character(len=*), intent(in) :: kwords(:)
     integer,           intent(in), optional :: s_id, c_id, irr_method
     real(rk),          intent(in), optional :: p_raw, et_frac(:)
@@ -669,7 +669,7 @@ subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, 
              (req%et   .and. .not. has_et  ) .or. &
              (req%praw .and. .not. has_praw) ) then
 
-            print *, "Missing required arguments for keyword '", trim(kw), "':"
+            call logw("Missing required arguments for keyword '"//trim(kw)//"':")
             if (req%sid  .and. .not. has_sid ) print *, "  -> needs s_id"
             if (req%cid  .and. .not. has_cid ) print *, "  -> needs c_id"
             if (req%irr  .and. .not. has_irr ) print *, "  -> needs irr_method"
@@ -682,7 +682,6 @@ subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, 
             call pause_and_stop()
         end if
     end do
-
 contains
     pure function keywords_requirements(kw_in) result(r)
         character(len=*), intent(in) :: kw_in
@@ -714,100 +713,6 @@ contains
         end select
     end function keywords_requirements
 end subroutine check_keyword_accessibility
-
-subroutine debug_decision_tables(max_rows_to_show)
-    ! Print the contents and order of decision tables.
-    !
-    ! Usage:
-    !   call dump_decision_tables(dtbls)             ! all rows
-    !   call dump_decision_tables(dtbls, 5)          ! first 5 rows only
-    !
-    integer, intent(in), optional :: max_rows_to_show
-
-    integer :: t, r, c, i, nr, nc, ni, rmax
-    character(len=128) :: sgn, valstr
-    character(len=2048) :: line, piece
-
-    if (.not. allocated(dtbls)) then
-        print *, 'dump_decision_tables: dtbls is not allocated.'
-        return
-    end if
-    if (size(dtbls) == 0) then
-        print *, 'dump_decision_tables: dtbls has size 0.'
-        return
-    end if
-
-    print *, '--- Decision tables dump ---'
-    print *, 'Count =', size(dtbls)
-
-    do t = 1, size(dtbls)
-        print *
-        print '(a,i0,a,a)', 'Table [', t, ']  name = "', trim(dtbls(t)%name), '"'
-        if (allocated(dtbls(t)%cell)) then
-            nr = size(dtbls(t)%cell, 1)
-            nc = size(dtbls(t)%cell, 2)
-            print '(a,3(i0,a))', '  cond shape: ', nr, ' x ', nc
-        else
-            nr = 0; nc = 0; ni = 0
-            print *, '  cond: <unallocated>'
-        end if
-
-        ! Decide how many rows to show
-        if (present(max_rows_to_show)) then
-            rmax = min(max_rows_to_show, nr)
-        else
-            rmax = nr
-        end if
-
-        ! Print rows
-        do r = 1, rmax
-            line = '  Row '//itoa(r)//': '
-            if (allocated(dtbls(t)%out%val1)) then
-                print '(a)', '    Out1: ' // trim(adjustl(dtbls(t)%out%val1(r)))
-                print '(a)', '    Out2: ' // trim(adjustl(dtbls(t)%out%val2(r)))
-                print '(a)', '    Out3: ' // trim(adjustl(dtbls(t)%out%val3(r)))
-            end if
-            print '(a)', trim(line)
-
-            do c = 1, nc
-                piece = ''
-
-                ni = size(dtbls(t)%cell(r,c)%items(:))
-                do i = 1, ni
-
-                valstr = trim(dtbls(t)%cell(r, c)%items(i)%value)
-                if (valstr == '' .or. valstr == '-') cycle
-                sgn = trim(dtbls(t)%cell(r, c)%items(i)%sign)
-                if (len_trim(piece) > 0) piece = trim(piece)//' & '
-                if (sgn /= '') then
-                    piece = trim(piece)//' '//trim(sgn)//' '//trim(valstr)
-                else
-                    piece = trim(piece)//' '//trim(valstr)
-                end if
-                end do
-                if (len_trim(piece) > 0) then
-                print '(a,i0,a,a)', '    C', c, ': ', trim(piece)
-                else
-                print '(a,i0,a)', '    C', c, ': -'
-                end if
-            end do
-        end do
-
-        ! Keywords (if any)
-        if (allocated(dtbls(t)%kwords)) then
-            print '(a,i0)', '  keywords: ', size(dtbls(t)%kwords)
-            if (size(dtbls(t)%kwords) > 0) then
-                line = '    '
-                do i = 1, size(dtbls(t)%kwords)
-                if (i > 1) line = trim(line)//','
-                line = trim(line)//' '//trim(dtbls(t)%kwords(i)%name)
-                end do
-                print '(a)', trim(line)
-            end if
-        end if
-    end do
-    print *, '--- end dump ---'
-end subroutine debug_decision_tables
 
 pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, &
                                      & dtbls_args)

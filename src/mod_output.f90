@@ -242,7 +242,7 @@ subroutine write_control_cell_pheno(dos, date, crop_ts)
         val = add_to_array(val, crop_ts%gdd(dos, cell))        ! growing degree days
         val = add_to_array(val, crop_ts%height(dos, cell))     ! crop height
         val = add_to_array(val, crop_ts%lai(dos, cell))        ! leaf area index
-        val = add_to_array(val, crop_ts%kc_b(dos, cell))        ! basal crop coefficient
+        val = add_to_array(val, crop_ts%kc_b(dos, cell))       ! basal crop coefficient
         val = add_to_array(val, crop_ts%root_z(dos, cell))     ! root depth
         val = add_to_array(val, crop_ts%cn_pheno(dos, cell))   ! cn pheno
 
