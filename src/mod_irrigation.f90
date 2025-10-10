@@ -68,8 +68,8 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed
     ! todo: check if we also need to correct for irrigation efficiency or other losses
 
     if (h_needed < 0) then
-        call logw("target theta for irrigation ("//ftoa(t_target)//") is lower than current theta! &
-                 &Irrigation will not be performed. Please doublecheck your decision table. Soil id:"//itoa(s_id), date) ! todo add cell
+        call logw("target theta for irrigation ("//ftoa(t_target)//") is lower than current theta! Irrigation will not &
+                 & be performed. Please doublecheck your decision table. Soil id:"//itoa(s_id), date) ! todo add cell
         h_needed = 0._rk
     end if
 end function reach_target_theta

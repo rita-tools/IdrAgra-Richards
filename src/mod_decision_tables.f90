@@ -77,7 +77,7 @@ subroutine import_decision_tables(filename)
 
     open(newunit=unit, file=trim(filename), status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        call loge('Error opening '//trim(filename)//'. Is this file present in the working directory?')
+        call loge('Could not open file "'//trim(filename)//'". Is this file present in the working directory?')
         return
     end if
 
@@ -97,7 +97,7 @@ subroutine import_decision_tables(filename)
             icol_out2   = find_col(tok, 'out2')
             icol_out3   = find_col(tok, 'out3')
             if (icol_action == 0 .or. icol_out1 == 0 .or. icol_out2 == 0 .or. icol_out3 == 0) then
-                call loge('Error: decision table header must contain Action, Out1, Out2, Out3.')
+                call loge('Decision table header must contain Action, Out1, Out2, Out3.')
                 call pause_and_stop()
             end if
 

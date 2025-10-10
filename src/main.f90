@@ -35,7 +35,7 @@ use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
 use mod_stray_types, only: soil_status, cell_information
 use mod_technical, only: init_fp
-use mod_logger, only: log_info, log_level
+use mod_logger, only: log_info, log_level, logi, loge, logw
 implicit none
 
     type(weather_time_series) :: weather_ts
@@ -96,7 +96,7 @@ implicit none
     end if
 
     print *, ''
-    print *, "Simulation initialization complete."
+    call logi("Simulation initialization complete.")
     if (arg%preview) then; print *, "Press any key to continue..."; read *; end if
 
     print *, ''
@@ -123,9 +123,9 @@ implicit none
     ! Calculates and prints execution times
     call get_sim_duration(opts%tot_cells, opts%sim_length+opts%warmup_days, clock_start, exec_time_string, exec_time_ms_std)
     print *, ''
-    print *, "Simulation complete!"
-    print *, "It took ", exec_time_string, " (hh:mm:ss; includes pauses)."
-    print *, "i.e.", itop(int(exec_time_ms_std)), "ms per cell per year."
+    call logi("Simulation complete!")
+    call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
+    call logi("i.e."//itop(int(exec_time_ms_std))//"ms per cell per year.")
 
     ! Waits for user input before closing
     call pause_and_stop()

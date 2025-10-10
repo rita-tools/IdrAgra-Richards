@@ -5,6 +5,7 @@ use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db
 use mod_utility, only: rk, itop, ftop, VERSION, add_to_array, check_optional_flag, itoa
 use mod_crop, only: crop_time_series
+use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_iterations_log, prepare_output_files, write_balance, &
@@ -37,7 +38,7 @@ subroutine prepare_output_files(cell_i)
     type(cell_information), intent(in) :: cell_i(:)
     integer :: i
     print *, ''
-    print *, 'Preparing output files...'
+    call logi('Preparing output files...')
 
     ! Sets name, columns names, path and other information for each output file
     call gather_output_info(cell_i, files)
@@ -50,7 +51,7 @@ subroutine prepare_output_files(cell_i)
         call open_output_file(i)
     end do
 
-    print *, 'Output files are ready!'
+    call logi('Output files are ready!')
 end subroutine prepare_output_files
 
 ! Fills the file() array. Currently hardcoded, but could be read from a database in the future. Todo?
@@ -181,7 +182,7 @@ end subroutine
 subroutine print_final_condition(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
     integer :: i, j
-    print *, "Printing final condition for control cell(s)..."
+    call logi("Printing final condition for control cell(s)...")
     do i = 1, opts%tot_cells
         if (is_control_cell(i)) then ! only prints condition if cell ID is found within options%control_cells()
             print *, ''
@@ -282,7 +283,7 @@ subroutine write_row(file_name, row_parts)
             write(unit, '(A)', advance='no', iostat=ios) opts%separator//trim(row_parts(i))
         end if
     end do
-    if (ios /= 0) print *, 'Error: could not write row in output file "', files(findloc(files%unit, unit))%name, '" (ios /= 0).'
+    if (ios /= 0) call loge('Could not write row in out file "'//files(findloc(files%unit, unit, dim=1))%name//'" (ios /= 0).')
     write(unit, *) ! Newline at the end (needed because other write statements have advance='no')
 end subroutine write_row
 
@@ -297,7 +298,7 @@ function get_unit_by_filename(file_name, files_list) result(unit)
             return
         end if
     end do
-    print *, 'Error: file '//trim(file_name)//' not found in the output files list!'
+    call loge('File '//trim(file_name)//' was not found in the output files list!')
     unit = 0
 end function get_unit_by_filename
 

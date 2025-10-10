@@ -2,6 +2,7 @@ module mod_weather
 use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itop, split_into_tokens
 use mod_spacetime, only: date, update_doy
 use mod_settings, only: paths, arg, opts, pars
+use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
@@ -170,8 +171,7 @@ subroutine calc_canopy_res(canopy_res)
             read(unit, '(A)', iostat=ios) line
             call split_into_tokens(line, tokens, n_tokens)
             if (n_tokens /= 2 .or. ios /= 0) then
-                print *, 'Warning - unexpected format of line', itop(i), 'in file ', path, ':'
-                print *, line
+                call logw('Unexpected format of line'//itop(i)//'in file '//trim(path)//': '//trim(line))
             end if
             read(tokens(1), *) year
             read(tokens(2), *) co2_conc

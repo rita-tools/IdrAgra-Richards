@@ -1,7 +1,7 @@
 module mod_initialization
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
 use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, &
-                     & open_input_file, split_into_tokens, clean_whitespace
+                     & open_input_file, split_into_tokens, clean_whitespace, array_to_string
 use mod_technical, only: get_os_information
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db
@@ -42,58 +42,58 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call get_os_information()
 
     ! reads simulation options as well as user-defined parameters
-    print *, 'Reading ', trim(options_file), '...'
+    call logi('Reading '//trim(options_file)//'...')
     call read_user_options(options_file)
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
-    print *, trim(options_file), ' succesfully imported!'
-    print *, 'Simulation length:', itop(opts%sim_length), 'days.'
-    print *, 'Warmup period:', itop(opts%warmup_days), 'days.'
-    print *, 'control cells: ', opts%control_cells, ' (certain outputs are only printed for these cells)'
+    call logi(trim(options_file), ' succesfully imported!')
+    call logi('Simulation length:'//itop(opts%sim_length)//'days.')
+    call logi('Warmup period:'//itop(opts%warmup_days)//'days.')
+    call logi('control cells: '//array_to_string(opts%control_cells, ",")//' (certain outputs are only printed for these cells)')
 
     ! creates the global variables soil_db, crop_db and irr_db
     print *, ''
-    print *, 'Reading databases...'
+    call logi('Reading databases...')
     call import_databases()
-    print *, 'Finished reading databases!'
+    call logi('Finished reading databases!')
 
     ! imports information about each cell (soil_id, coordinates, landuse, etc.)
     print *, ''
-    print *, 'Importing cell information...'
+    call logi('Importing cell information...')
     call import_cell_info(cell)
     opts%tot_cells = size(cell)
-    print *, 'Found information about', itop(opts%tot_cells), 'simulation cells.'
+    call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     ! reads weather data from input files and calculates weather_ts%et0
     print *, ''
-    print *, 'Importing weather time series...'
+    call logi('Importing weather time series...')
     call read_weather_ts(weather_ts)
     call calc_et0(cell(:)%latitude, cell(:)%altitude, weather_ts)
-    print *, 'Weather time series succesfully imported!'
+    call logi('Weather time series succesfully imported!')
 
     ! if needed, corrects the kcb values in the crop database to better reflect local climate
     ! call correct_kcb_for_climate() ! todo: implement
 
     ! builds crop time series (LAI, kcb...) for each cell
     print *, ''
-    print *, 'Allocating crop time series...'
+    call logi('Allocating crop time series...')
     call initialize_crop_ts(crop_ts)
-    print *, 'Crop time series succesfully allocated!'
+    call logi('Crop time series succesfully allocated!')
 
     ! fills the cn_table variable (local to mod_runoff)
     call load_cn_table() ! todo: eventually read from file, to allow user edits
 
     ! sets starting conditions for each cell
     print *, ''
-    print *, 'Setting initial moisture condition...'
+    call logi('Setting initial moisture condition...')
     call set_initial_moisture_condition(soil, cell)
-    print *, 'Initial moisture condition succesfully set!'
+    call logi('Initial moisture condition succesfully set!')
 
     ! Reads the decision tables' files
     print *, ''
-    print *, 'Importing decision tables...'
+    call logi('Importing decision tables...')
     call import_decision_tables(paths%dtbls)
-    print *, 'Decision tables succesfully imported!'
+    call logi('Decision tables succesfully imported!')
 end subroutine initialize_sim ! --> goes back to main.f90
 
 ! Initializes the soil_stat variable for each cell, according to user options
@@ -117,7 +117,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
         if (opts%needs_warmup .or. trim(paths%init_condition) == '') then ! <-- default condition
 
             if (first_iteration) then
-                print *, 'Setting all layers to field capacity...'
+                call logi('Setting all layers to field capacity...')
                 first_iteration = .false.
             end if
 
@@ -132,15 +132,15 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
 
             if (first_iteration) then
                 path = trim(paths%soil_fold)//trim(paths%init_condition)
-                print *, 'Importing custom initial condition from file: ', trim(path)
+                call logi('Importing custom initial condition from file: '//trim(path))
                 first_iteration = .false.
                 call open_input_file(path, arg%reckless, unit)
             end if
 
             read(unit, '(A)', iostat=ios) line
             if (ios /= 0) then
-                print *, 'Error - reached end of file ', paths%init_condition, ' before reading all cells.'
-                print *, '        Verify that the file has the correct number of entries (', itop(opts%tot_cells), ').'
+                call loge('Reached end of file '//trim(path)//' before reading all cells. &
+                         &Verify that the file has the correct number of entries ('//itoa(opts%tot_cells)//').')
                 call pause_and_stop ! todo: another possibility is to fill the remaining cells with default values
             end if
 
@@ -256,7 +256,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(crop_ts%is_growing, pad)
     call pad_2d(crop_ts%vern_days, pad)
 
-    print *, 'Padding complete!'
+    call logi('Padding complete!')
 end subroutine pad_data_for_warmup
 
 ! Only called if arg%preview = .true.

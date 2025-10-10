@@ -1,6 +1,7 @@
 module mod_utility
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
 use mod_technical, only: get_cwd, delimiter
+use mod_logger, only: loge, logw, logi
 implicit none
 private
 
@@ -9,7 +10,7 @@ public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding
         & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, add_to_array,       &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,      &
-        & parse_by_quotes, build_string_array, check_optional_flag
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -45,6 +46,12 @@ end interface
 
 interface add_to_array
     module procedure add_int_to_array, add_real_to_array, add_string_to_array, add_bool_to_array
+end interface
+
+interface array_to_string
+    module procedure array_to_string_int
+    module procedure array_to_string_real
+    module procedure array_to_string_string
 end interface
 
 contains
@@ -380,7 +387,7 @@ subroutine split_string(in_string, separator, first_part, second_part)
   l   = len(sep)
 
   if (l == 0) then
-    print *, 'Warning - split_string did not receive a separator. String will be assigned to first_part.'
+    call logw('Subroutine "split_string" did not receive a separator. The second part of the output will be empty.')
      first_part = s; second_part = ''; return
   end if
 
@@ -442,7 +449,8 @@ subroutine assign_value_real(token, destination)
     else
         read(token, *, iostat=ios) destination
         if (ios /= 0) then
-            print *, 'Warning - Trying to read "',token,'" as a real number, which it is not.', no_value,'will be used instead'
+            call logw('Trying to read "'//trim(token)//'" as a real number, which it is not.'&
+                     &//ftop(no_value)//'will be used instead')
             destination = no_value
         end if
     end if
@@ -458,7 +466,8 @@ subroutine assign_value_int(token, destination)
     else
         read(token, *, iostat=ios) destination
         if (ios /= 0) then
-            print *, 'Warning - Trying to read "',token,'" as an integer, which it is not.', no_value_i,'will be used instead'
+            call logw('Trying to read "'//trim(token)//'" as an integer, which it is not.'&
+                     &//itop(no_value_i)//'will be used instead')
             destination = no_value
         end if
     end if
@@ -481,7 +490,7 @@ subroutine assign_value_bool(token, destination)
                 destination = .true.
                 return
             end if
-            print *, 'Warning - Trying to read "',token,'" as a logical value, which it is not. False will be used instead'
+            call logw('Trying to read "'//trim(token),'" as a logical value, which it is not. "False" will be used instead')
             destination = .false.
         end if
     end if
@@ -693,8 +702,8 @@ subroutine pad_2d_real(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_real - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = 1 + data_len * (nrep + 1)  ! +1 for the preserved row 0
@@ -715,8 +724,8 @@ subroutine pad_2d_real(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_real - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_real - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = data_len * (nrep + 1)
@@ -756,8 +765,8 @@ subroutine pad_2d_int(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_int - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = 1 + data_len * (nrep + 1)
@@ -776,8 +785,8 @@ subroutine pad_2d_int(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_int - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_int - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = data_len * (nrep + 1)
@@ -817,8 +826,8 @@ subroutine pad_2d_bool(arr, window)
 
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_bool - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = 1 + data_len * (nrep + 1)
@@ -837,8 +846,8 @@ subroutine pad_2d_bool(arr, window)
         data_len = og_size
         nrep = window / data_len
         if (mod(window, data_len) /= 0) then
-            print *, 'Warning: pad2d_bool - warmup days ('//itop(window)//') is not a multiple of ('//itop(data_len)//').'
-            print *, 'Ignoring last ', itop(mod(window, data_len)), ' days.'
+            call logw('In subroutine pad_2d_bool - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
+                     &Ignoring last '//itop(mod(window, data_len))//' days.')
         end if
 
         nrow = data_len * (nrep + 1)
@@ -875,13 +884,13 @@ subroutine open_input_file(path, reckless, unit)
 
     inquire(file=path, exist=exists)
     if (.not. exists) then
-        print *, 'Error - Input file not found at ', trim(path), '. Is this path correct?'
+        call loge('Input file not found at '//trim(path)//'. Is this path correct?')
         call pause_and_stop()
     end if
 
     open(newunit=unit, file=path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        print *, "Error - Input file: ", trim(path), " exists but can't be opened."
+        call loge("Input file: "//trim(path)//" exists but can't be opened.")
         call pause_and_stop()
     end if
 
@@ -889,7 +898,7 @@ subroutine open_input_file(path, reckless, unit)
     read(unit,'(A)',iostat=ios) line(1)
     read(unit,'(A)',iostat=ios) line(2)
     if (ios /= 0) then
-        print *, "Error - Can't read the first two lines in input file: ", trim(path)
+        call loge("Can't read the first two lines in input file: "//trim(path))
         call pause_and_stop()
     end if
 
@@ -905,33 +914,28 @@ subroutine open_input_file(path, reckless, unit)
     end do
 
     if (line_type(1) == 'data') then
-        print *, 'Error - first line in input file ', trim(path), ' appears to contain numerical data:'
-        print *, '       ', trim(line(1))
-        print *, '        Please ensure the first line contains a comment (can be left blank).'
-        print *, '        In case this is in fact a comment (i.e. not data), you can either:'
-        print *, '        1. Modify it, making it look more like a text string;'
-        print *, '        2. Use the -reckless (-r) argument to ignore input files checks (not recommended).'
+        call loge('First line in input file '//trim(path)//' appears to contain numerical data: '//trim(line(1))//'. &
+                 &Please ensure the first line contains a comment (can be left blank). In case this is in fact a comment &
+                 &(i.e. not data), you can either: 1. Modify it, making it look more like a text string; 2. Use the -reckless &
+                 &(-r) argument to ignore input files checks (not recommended).')
         call pause_and_stop()
     end if
     if (line_type(2) == 'data') then
-        print *, 'Error - second line in input file ', trim(path), ' appears to contain numerical data:'
-        print *, '       ', trim(line(2))
-        print *, '        Please ensure the second line contains the header (fist line should be a comment).'
-        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call loge('Second line in input file '//trim(path)//' appears to contain numerical data: '//trim(line(2))//'. &
+                 &Please ensure the second line contains the header (fist line should be a comment). &
+                 &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
     end if
     if (line_type(2) == 'empty') then
-        print *, 'Error - second line in input file ', trim(path), ' appears to be empty:'
-        print *, '       ', trim(line(2))
-        print *, '        Please ensure the second line contains the header (fist line should be a comment).'
-        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call loge('Second line in input file '//trim(path)//' appears to be empty: '//trim(line(2))//'. &
+                 & Please ensure the second line contains the header (fist line should be a comment). &
+                 &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
     end if
     if (line_type(3) /= 'data') then
-        print *, 'Error - third line in input file ', trim(path), " doesn't seem to contain numerical data:"
-        print *, '       ', trim(line(3))
-        print *, '        this line should be the first line of data (first is comment; second is header).'
-        print *, '        Is this a mistake? Please let the developers know, and use -r as a temporary fix.'
+        call loge('Third line in input file '//trim(path)//" doesn't seem to contain numerical data: "//trim(line(3))//'. &
+                 &This line should be the first line of data (first is comment; second is header). &
+                 &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
     end if
 
@@ -1028,7 +1032,7 @@ function solve_simple_math(a, op, b) result(res)
             res = a * b
         case('/')
             if (b == 0._rk) then
-                print *, "Error: Division by zero in solve_simple_math."
+                call loge("Division by zero in solve_simple_math.")
                 res = 0._rk
             else
                 res = a / b
@@ -1036,7 +1040,7 @@ function solve_simple_math(a, op, b) result(res)
         case('^')
             res = a ** b
         case default
-            print *, "Error: Unknown operator '" // trim(op) // "' in solve_simple_math."
+            call loge("Unknown operator '"//trim(op)//"' in solve_simple_math.")
             res = 0._rk
     end select
 end function solve_simple_math
@@ -1392,5 +1396,56 @@ pure function check_optional_flag(flag) result(val)
         val = .false.
     end if
 end function check_optional_flag
+
+pure function array_to_string_int(a, sep, prefix, suffix) result(s)
+    integer, intent(in) :: a(:)
+    character(len=*), optional, intent(in) :: sep, prefix, suffix
+    character(len=:), allocatable :: s
+    character(len=:), allocatable :: sp, pre, suf
+    integer :: i
+    sp  = merge(sep, ', ', present(sep))
+    pre = merge(prefix, '', present(prefix))
+    suf = merge(suffix, '', present(suffix))
+    s = pre
+    do i = 1, size(a)
+        if (i > 1) s = s // sp
+        s = s // itoa(a(i))
+    end do
+    s = s // suf
+end function array_to_string_int
+
+pure function array_to_string_real(a, sep, prefix, suffix) result(s)
+    real(rk), intent(in) :: a(:)
+    character(len=*), optional, intent(in) :: sep, prefix, suffix
+    character(len=:), allocatable :: s
+    character(len=:), allocatable :: sp, pre, suf
+    integer :: i
+    sp  = merge(sep, ', ', present(sep))
+    pre = merge(prefix, '', present(prefix))
+    suf = merge(suffix, '', present(suffix))
+    s = pre
+    do i = 1, size(a)
+        if (i > 1) s = s // sp
+        s = s // ftoa(a(i))
+    end do
+    s = s // suf
+end function array_to_string_real
+
+pure function array_to_string_string(a, sep, prefix, suffix) result(s)
+    character(len=*), intent(in) :: a(:)
+    character(len=*), optional, intent(in) :: sep, prefix, suffix
+    character(len=:), allocatable :: s
+    character(len=:), allocatable :: sp, pre, suf
+    integer :: i
+    sp  = merge(sep, ', ', present(sep))
+    pre = merge(prefix, '', present(prefix))
+    suf = merge(suffix, '', present(suffix))
+    s = pre
+    do i = 1, size(a)
+        if (i > 1) s = s // sp
+        s = s // a(i)(1:len_trim(a(i)))
+    end do
+    s = s // suf
+end function array_to_string_string
 
 end module mod_utility

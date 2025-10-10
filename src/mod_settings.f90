@@ -3,7 +3,7 @@ use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, 
                      & get_work_folder_name, itop, pause_and_stop, assign_value
 use mod_technical, only: os, delimiter
 use mod_spacetime, only: date, fill_date, parse_date
-use mod_logger, only: log_error, log_warn, log_info, log_level
+use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
 private
 public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
@@ -134,17 +134,17 @@ subroutine look_for_command_arguments()
                     case('warning', 'warn', 'w'); log_level = log_warn
                     case('info', 'i', 'all');     log_level = log_info
                     case default
-                        print *, 'Warning: Command line argument <',trim(argument),'> is not recognized. Using default log level (info).'
+                        call logw('-log argument "'//trim(argument)//'" is not recognized. Using default log level (info).')
                         log_level = log_info
                 end select
             case default
-                print *, 'Warning: Command line argument <',trim(argument),'> is not recognized.'
+                call logw('Command line argument "'//trim(argument)//'" is not recognized.')
                 call print_arguments_help()
         end select
     end do
 
     if (arg%verbose .and. arg%succint) then
-        print *, 'Warning: arguments -v and -s are mutually exclusive. -s will be ignored.'
+        call logw('Command linearguments -v and -s are mutually exclusive. -s will be ignored.')
         arg%succint = .false.
     end if
 end subroutine look_for_command_arguments
@@ -172,14 +172,14 @@ subroutine read_user_options(filename)
 
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
-        print *, 'Warning: the specified output directory already exists and will be overwritten.'
+        call logw('The specified output directory ("'//trim(paths%out_fold)//'") already exists and will be overwritten.')
         if (.not. arg%reckless) then
             print *, 'Press any key if you whish to continue.'
             read *
-            print *, 'Replacing output directory: ', trim(paths%out_fold)
+            call logi('Replacing output directory: '//trim(paths%out_fold))
         end if
     else
-        print *, 'Creating output directory: ', trim(paths%out_fold)
+        call logi('Creating output directory: '//trim(paths%out_fold))
     end if
     if (os == "Windows" .or. os == 'W') then
         call execute_command_line('rmdir /s /q "' // trim(paths%out_fold) // '"') ! Windows
@@ -208,7 +208,7 @@ subroutine read_settings_file(filename, opt, par, pth)
 
     open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
-        print *, 'Cannot open file ', trim(filename), '. The specified file does not exist.'
+        call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file does not exist.')
         call pause_and_stop
     end if
 

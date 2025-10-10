@@ -375,7 +375,7 @@ subroutine import_crop_db(crop_file_names, db)
         if (split > 1) then
             read(filename(:split-1), *, iostat=ios) id
             if (ios /= 0) then
-                call loge('Error reading crop parameter file: '//trim(filepath))
+                call loge('Could not read crop parameter file: '//trim(filepath))
             else if (id >= 0 .and. id <= max_id) then
                 filepath = trim(folder)//filename
                 call read_crop_file(filepath, db(id))

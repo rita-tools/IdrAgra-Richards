@@ -5,13 +5,14 @@ use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: rk, itop, pause_and_stop, no_value
+use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
 use mod_stray_types, only: soil_status, cell_information
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
+use mod_logger, only: logi, logw, loge
 implicit none
 private
 public :: execute_sim_loop
@@ -60,12 +61,12 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
             print *, "" ! blank line for clarity
             if (warming_up) then
                 warmup_year = warmup_year + 1
-                print *, "Simulating warmup year", itop(year), "[",itop(warmup_year),"/",itop(opts%warmup_years),"] ..."
+                call logi("Simulating warmup year"//itop(year)//"["//itoa(warmup_year)//"/"//itoa(opts%warmup_years)//"]...")
             else
-                print *, "Simulating year", itop(year), "..."
+                call logi("Simulating year "//itoa(year)//"...")
             end if
         end if
-        if (arg%verbose) print *, "Simulating day", itop(doy), "..."
+        if (arg%verbose) call logi("Simulating day "//itoa(doy)//"...")
 
         date = get_date_string(year, doy, opts%eu_date)
 
@@ -112,7 +113,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     end do day_by_day
 
     print *, ''
-    print *, "Simulation loop reached the end of the simulation period! Finalizing..."
+    call logi("Simulation loop reached the end of the simulation period! Finalizing...")
 end subroutine execute_sim_loop
 
 ! Acts as a link between the simulation loop and the output module.
