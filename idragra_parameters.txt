@@ -11,15 +11,10 @@
 #ProjectName: used to identify output files. If edited out or left blank, the name of the working folder is used instead.
 ProjectName =
 
-# EU_date: governs the date format for both input and output dates. [T F] (T=true, F= false)
- 	# EU_date = T --> all dates are in dd/mm/yyyy format
- 	# EU_date = F --> all dates are in mm/dd/yyyy format
-EU_date = F
-
-# StartDate: simulation start day. Format according to EU_date flag. [xx/xx/xxxx]
-StartDate = 01/01/2020
-#EndDate: simulation end date. Format according to EU_date flag. [xx/xx/xxxx]
-EndDate   = 12/31/2020
+# StartDate: simulation start day. Format according to ISO 8601 [yyyy-mm-dd].
+StartDate = 2020-01-01
+#EndDate: simulation end date. Format according to ISO 8601 [yyyy-mm-dd].
+EndDate   = 2020-12-31
 
 # Mode: type of simulation [0...4]
  	# Mode = 0 --> simulation without irrigation
@@ -29,10 +24,10 @@ EndDate   = 12/31/2020
  	# Mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
 Mode = 2
 
-# StartIrrSeason: date in which irrigation season starts. Format according to EU_date flag. [xx/xx/xxxx]
-StartIrrSeason = 01/01/2020
-# EndIrrSeason: date in which irrigation season ends. Format according to EU_date flag. [xx/xx/xxxx]
-EndIrrSeason   = 12/31/2020
+# StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
+StartIrrSeason = 2020-01-01
+# EndIrrSeason: date in which irrigation season ends. Format according to ISO 8601 [yyyy-mm-dd].
+EndIrrSeason   = 2020-12-31
 
 # CapillaryFlag: switch, simulation of capillary rise [T F] (T=true, F= false)
  	# CapillaryFlag = T --> capillary rise simulated

@@ -3,6 +3,7 @@
 ! todo: consider splitting into mod_datetime and mod_geography
 module mod_spacetime
 use mod_utility, only: rk, pi, pause_and_stop
+use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
@@ -20,25 +21,21 @@ end type date
 contains
 
 ! Converts an input string (dd/mm/yyyy or mm/dd/yyyy) to a type(date) variable
-function parse_date(str, eu_date) result(dt)
+function parse_date(str) result(dt)
     character(len=*), intent(in) :: str
     type(date) :: dt
-    logical, intent(in) :: eu_date
-    integer :: d, m, y, ios
-    if (eu_date) then
-        read(str, '(I2,1X,I2,1X,I4)', iostat=ios) d, m, y
-    else
-        read(str, '(I2,1X,I2,1X,I4)', iostat=ios) m, d, y
-    end if
+    integer :: dd, mm, yyyy, ios
 
-    if (d > 31 .or. m > 12) then
-        print *, "Date ", str, " is incompatible with the chosen date format."
+    read(str, '(I4,1X,I2,1X,I2)', iostat=ios) yyyy, mm, dd
+
+    if (ios /= 0 .or. dd > 31 .or. mm > 12) then
+        call loge('Could not correctly parse string "'//trim(str)//'"as a date. Is it in the correct format (yyyy-mm-dd)?.')
         call pause_and_stop
     end if
 
-    dt%day = d
-    dt%month = m
-    dt%year = y
+    dt%day = dd
+    dt%month = mm
+    dt%year = yyyy
     call fill_date(dt)
 end function parse_date
 
@@ -83,10 +80,10 @@ pure function get_sim_length(start_date, end_date) result(sim_length)
 end function get_sim_length
 
 ! returns .true. when input year is a leap year
-logical pure function is_leap(year) result(result)
+pure function is_leap(year) result(is_a_leap_year)
     integer, intent(in) :: year
-    result = mod(year, 4) == 0 .and.                      &
-    &        (mod(year, 100) /= 0 .or. mod(year, 400) == 0)
+    logical :: is_a_leap_year
+    is_a_leap_year = mod(year, 4) == 0 .and. (mod(year, 100) /= 0 .or. mod(year, 400) == 0)
 end function is_leap
 
 ! updates doy and year to use in the next day of simulation
@@ -94,23 +91,24 @@ pure subroutine update_doy(doy, year, warming_up)
     integer, intent(inout) :: doy, year
     logical, intent(in), optional :: warming_up
     logical :: cycle_same_year
-    cycle_same_year = .false.
-    if (present(warming_up)) then
-        if (warming_up) cycle_same_year = .true.
-    end if
 
     doy = doy + 1
+
     if (doy == merge(367, 366, is_leap(year))) then
         doy = 1
+
+        cycle_same_year = .false.
+        if (present(warming_up)) cycle_same_year = warming_up
+
         if (.not. cycle_same_year) year = year + 1
     end if
 end subroutine update_doy
 
-pure function get_date_string(year, in_doy, eu_date) result(date_str)
+pure function get_date_string(year, in_doy) result(date_str)
     integer, intent(in) :: year, in_doy
-    logical, intent(in) :: eu_date
     character(len=10) :: date_str
     integer :: month, day, days_in_month(12), doy
+
     days_in_month = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
     doy = in_doy ! in intent(in)
     ! Adjust February for leap years
@@ -122,11 +120,8 @@ pure function get_date_string(year, in_doy, eu_date) result(date_str)
         month = month + 1
     end do
     day = doy
-    if (eu_date) then
-        write(date_str, '(I2.2, "/", I2.2, "/", I4)') day, month, year  ! dd/mm/yyyy
-    else
-        write(date_str, '(I2.2, "/", I2.2, "/", I4)') month, day, year  ! mm/dd/yyyy
-    end if
+
+    write(date_str, '(I4, "-", I2.2, "-", I2.2)') year, month, day ! yyyy-mm-dd, as defined by ISO8601
 end function get_date_string
 
 pure function to_hourly_et0(h_et0) result(h_et0_24)

@@ -68,7 +68,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
         end if
         if (arg%verbose) call logi("Simulating day "//itoa(doy)//"...")
 
-        date = get_date_string(year, doy, opts%eu_date)
+        date = get_date_string(year, doy)
 
         cell_by_cell: do c = 1, opts%tot_cells
 

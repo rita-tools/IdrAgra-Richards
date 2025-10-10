@@ -162,11 +162,7 @@ subroutine open_output_file(i)
 
     ! Writes comment line
     call date_and_time(date_ug, time_ug)
-    if (opts%eu_date) then
-        date_pr = date_ug(7:8)//'/'//date_ug(5:6)//'/'//date_ug(1:4)
-    else
-        date_pr = date_ug(5:6)//'/'//date_ug(7:8)//'/'//date_ug(1:4)
-    end if
+    date_pr = date_ug(1:4)//'-'//date_ug(5:6)//'-'//date_ug(7:8)
     time_pr = time_ug(1:2)//':'//time_ug(3:4)
     header = "Generated on "//date_pr//" at "//time_pr//', within project "'//trim(opts%proj_name)//'", by IdrAgra '//VERSION
     write(unit, *) trim(header)

@@ -61,7 +61,6 @@ type simulation_options
     ! read in input
     character(len=32) :: proj_name          ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    logical :: eu_date                      ! if .true., dates are printed and received in dd/mm/yyyy format (instead of mm/dd/yyyy) ! todo: consider implementing ISO 8601 format (yyyy-mm-dd) instead
     type(date) :: start_date, end_date      ! simulation start and end dates
     type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
@@ -202,7 +201,6 @@ subroutine read_settings_file(filename, opt, par, pth)
     character(len=32) :: label
     character(len=10) :: date_string
     integer :: ios, line_n = 0, unit, n_contr_cells
-    logical :: eu_flag_set = .false. ! warns user if a date is being read before opt%eu_flag has been set
 
     call get_work_folder_name(opt%proj_name)
 
@@ -225,28 +223,20 @@ subroutine read_settings_file(filename, opt, par, pth)
         select case (label)
 
             ! ########## Options ##########
-            case('eu_date')
-                call assign_value(val, opt%eu_date)
-                ! re-reads the entire file after setting the date format
-                ! (this ensures that dates are read in the correct format even if eu_date is at the bottom of the file)
-                if (.not. eu_flag_set) then
-                    eu_flag_set = .true.
-                    rewind(unit); line_n = 0
-                end if
             case('mode')
                 call assign_value(val, opt%sim_mode)
             case('startdate')
                 date_string = trim(val)
-                opt%start_date = parse_date(date_string, opt%eu_date)
+                opt%start_date = parse_date(date_string)
             case('enddate')
                 date_string = trim(val)
-                opt%end_date = parse_date(date_string, opt%eu_date)
+                opt%end_date = parse_date(date_string)
             case('startirrseason')
                 date_string = trim(val)
-                opt%irr_s_start = parse_date(date_string, opt%eu_date)
+                opt%irr_s_start = parse_date(date_string)
             case('endirrseason')
                 date_string = trim(val)
-                opt%irr_s_end = parse_date(date_string, opt%eu_date)
+                opt%irr_s_end = parse_date(date_string)
             case('controlcells')
                 call count_string_elements(val, n_contr_cells)
                 allocate(opt%control_cells(n_contr_cells))
