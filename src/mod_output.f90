@@ -69,6 +69,22 @@ subroutine gather_output_info(cell_i, files_list)
 
     allocate(files_list(0))
 
+    ! generic files
+    name = 'full_balance.csv'
+    cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
+           &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
+        do j = 1, maxval(soil_db(:)%num_layers)
+            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
+            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
+            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
+        end do
+    call append_output_file_info(files_list, name, cols, is_legacy=.true.)
+
+    name = 'iterations_log.txt'
+    cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
+    call append_output_file_info(files_list, name, cols, is_legacy=.true., is_debug=.true.)
+
     ! control-cells files
     do i = 1, size(opts%control_cells)
         c = opts%control_cells(i)
@@ -84,11 +100,11 @@ subroutine gather_output_info(cell_i, files_list)
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
                &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
-        do j = 1, num_layers
-            cols = [cols, 'Theta'//itoa(n)//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(n)//'(mm)']
-            cols = [cols, 'Tran.'//itoa(n)//'(mm)']
-            cols = [cols, 'Perc.'//itoa(n)//'(mm)']
+        do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
+            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
+            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
+            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
@@ -173,9 +189,25 @@ subroutine open_output_file(i)
         columns_string = trim(columns_string)//opts%separator//files(i)%col_names(j)
     end do
     write(unit, *) trim(columns_string)
-end subroutine open_output_file
+end subroutine
 
-subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
+subroutine print_final_condition(soil_stat)
+    type(soil_status), intent(in) :: soil_stat(:)
+    integer :: i, j
+    call logi("Printing final condition for control cell(s)...")
+    do i = 1, opts%tot_cells
+        if (is_control_cell(i)) then ! only prints condition if cell ID is found within options%control_cells()
+            print *, ''
+            print *, "Cell", itop(i)
+            print *, "Pond height:", ftop(soil_stat(i)%h_pond)
+            do j = 1, size(soil_stat(i)%lyr)
+                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h_)
+            end do
+        end if
+    end do
+end subroutine print_final_condition
+
+subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather
@@ -206,13 +238,11 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
 
         n_layers = size(soil(cell)%lyr)
 
-        ! layer group k = 0..n_cur-1, columns are 4 each
-        do lyr_n = 1, n_layers
-            k = start_col + cols_per_layer*(lyr_n-1)
-            out(k) = ftoa(soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! water content (m3/m3)
-            out(k+1) = ftoa(soil(cell)%lyr(lyr_n)%h_)                                      ! water content (mm)
-            out(k+2) = ftoa(sum(soil(cell)%lyr(lyr_n)%h_t_24))                             ! transpiration (mm)
-            out(k+3) = ftoa(sum(soil(cell)%lyr(lyr_n)%h_perc_24))                          ! percolation (mm)
+        do lyr_n = 1, size(soil(cell)%lyr)
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
+            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
+            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
 
         call write_row('balance_'//itoa(cell)//'.csv', out)
