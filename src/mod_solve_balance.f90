@@ -257,7 +257,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
                 if (h_pond < h_e_pond + h_inf_pond) then
                     pond_scale = h_pond / max(h_e_pond + h_inf_pond, tiny(1._rk)) ! "tiny()" guards against divide-by-zero if values are really small
                     h_e_pond   = h_e_pond   * pond_scale
-                    h_inf_pond = h_inf_pond * pond_scale ! todo: can we do this using redistribute_fluxes() instead? Seems cleaner, but how would we deal with h_e scale correction (see below)?
+                    h_inf_pond = h_inf_pond * pond_scale ! todo: can we do this using redistribute_fluxes() instead? Seems cleaner, but how would we deal with h_e scale correction (see below)? ! todo: consider reducing infiltration gradually the longer ponding lasts (https://doi.org/10.1016/j.agwat.2017.12.019)
                     h_pond_new = 0._rk
                 else
                     h_pond_new = h_pond - (h_e_pond + h_inf_pond)
@@ -275,7 +275,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
         if (lyr%k_expl > 0._rk) then
             k_stress = calculate_stress(h_mean, lyr%k_expl, s_id, lyr_n, p_raw)
             h_t = h_et0 * lyr%et_frac * k_stress * kc_b
-            if (lyr_n == 1) h_t = 0._rk ! todo remove, for testing only
+            !if (lyr_n == 1) h_t = 0._rk ! todo remove, for testing only 
         else
             h_t = 0._rk
         end if

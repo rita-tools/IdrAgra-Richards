@@ -70,6 +70,7 @@ subroutine gather_output_info(cell_i, files_list)
     cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
            &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, maxval(soil_db(:)%num_layers)
+            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [cols, 'Perc.'//itoa(j)//'(mm)']
@@ -93,6 +94,7 @@ subroutine gather_output_info(cell_i, files_list)
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
                &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
+            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [cols, 'Perc.'//itoa(j)//'(mm)']
@@ -191,8 +193,8 @@ subroutine print_final_condition(soil_stat)
     end do
 end subroutine print_final_condition
 
-subroutine write_balance(dos, date, soil, weather, h_irr_day)
-    integer, intent(in) :: dos
+subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
+    integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather
     type(soil_status), intent(in) :: soil(:)
@@ -213,6 +215,7 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day)
         val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (from first layer)
 
         do lyr_n = 1, size(soil(cell)%lyr)
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer

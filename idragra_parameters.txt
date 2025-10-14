@@ -36,7 +36,7 @@ CapillaryFlag = F
 
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
-ControlCells = 2 1 4
+ControlCells = 6
 
 # NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
  	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
@@ -46,7 +46,7 @@ NeedsWarmup = T
  	# if T, specify:
  	# WarmupYears: number of full years to run before the actual start of the simulation.
  	#	       Warmup years use the first year's weather and other data, copied.
- 	WarmupYears = 9
+ 	WarmupYears = 1
 
  	# if F, specify:
  	# InitConditionFile: Name of the file which stores the initial moisture condition for each cell.

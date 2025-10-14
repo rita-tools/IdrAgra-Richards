@@ -56,7 +56,8 @@ function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
     do i = 1, sim_length
         read(unit, *, iostat=ios) ts(i, :) ! copy the entire row of the file into row "i" of the array
         if (ios /= 0) then
-            print *, "unexpectedly reached the end of file: ", file_name, ". Check that it covers the entire simulation period."
+            call loge('unexpectedly reached the end of file "'//trim(file_name)//'". &
+                     &Check that it covers the entire simulation period.')
             call pause_and_stop
         end if
     end do

@@ -12,18 +12,18 @@ public :: calc_daily_irrigation
 
 contains
 
-subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weather
-                                is_growing, c_id, height, kc_b,        &!<--crop
-                                s_id, et_frac, h_lyr, k_expl, fw,      &!<--soil
-                                sim_mode, method, date, c, dtbls_args, &!<--other
-                                h_irr, kc_max, p_raw, fe               )!<--outputs
-    integer, intent(in) :: sim_mode, method, c_id, s_id, c
+subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
+                                & is_growing, c_id, height, kc_b,                   &!<--crop
+                                & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
+                                & sim_mode, method, date, cell, dtbls_args, h_pond, &!<--other
+                                & h_irr, kc_max, p_raw, fe                          )!<--outputs
+    integer, intent(in) :: sim_mode, method, c_id, s_id, cell
     logical, intent(in) :: is_growing
-    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
+    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw, h_pond
     character(len=10), intent(in) :: date
     real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
-    real(rk) :: t_target, few
+    real(rk) :: t_target, h_pond_target, few
     logical :: irrigating = .false.
     h_irr = 0._rk
 
@@ -36,15 +36,31 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                 &!<--weat
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
 
-    call consult_decision_table('irrigate', dtbls_args, c, date, irrigating, out1 = h_irr, out2 = t_target,         &
-                               & c_id = c_id, s_id = s_id, p_raw = p_raw, et_frac = et_frac, irr_method = method    )
+    call consult_decision_table('irrigate', dtbls_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
+                               & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                         )
 
     if (.not. irrigating) return
+
+    ! If the decision table returns t_target or h_pond_target, convert them to an h_irr value
+    if (t_target /= 0._rk .and. h_pond_target /= 0._rk) then
+        call logw("both target theta and target pond height found in table. Pond height will be used.", date)
+        t_target = 0._rk
+    end if
     if (t_target /= 0._rk) then
-        if (h_irr /= 0._rk) call logw("both irrigation amount and target theta found in table. Ignoring out 1.", date)
+        if (h_irr /= 0._rk) call logw("both irrigation amount and target theta found in table. &
+                                     &Target theta will be used.", date                        )
         h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
     end if
-    h_irr = h_irr / irr_db(method)%eff ! corrects for irrigation efficiency
+    if (h_pond_target /= 0._rk) then
+        if (h_irr /= 0._rk) call logw("both irrigation amount and target pond height found in table. &
+                                     &Target pond height will be used.", date                        )
+        h_irr = soil_db(s_id)%thickness(1) * soil_db(s_id)%t_sat(1) - h_lyr(1) + h_pond_target - h_pond
+    end if
+
+    ! corrects for irrigation efficiency
+    if (method == 4) return ! todo: temporary no efficiency correction for method 4 (flood irrigation)
+    h_irr = h_irr / irr_db(method)%eff
+
     if (sim_mode == 2) then
         call take_from_sources(h_irr)
     end if

@@ -55,7 +55,7 @@ contains
 subroutine import_decision_tables(filename)
     character(len=*), intent(in) :: filename
 
-    integer :: unit, ios, i, icol_action, icol_out1, icol_out2, icol_out3, n_cols, n_canon, j, pos, t, r, c
+    integer :: unit, ios, i, icol_action, icol_out1, icol_out2, icol_out3, n_cols, n_canon, j, pos, t, r, c, line_num
     integer, allocatable :: count_rows(:), next_row(:), map_canon_to_file(:)
     character(len=2048) :: line
     logical :: header_seen
@@ -151,7 +151,9 @@ subroutine import_decision_tables(filename)
     allocate(next_row(size(actions))); next_row = 0
     rewind(unit); header_seen = .false.
 
+    line_num = 0
     do
+        line_num = line_num + 1
         read(unit,'(A)',iostat=ios) line
         if (ios /= 0) exit
         if (is_comment_or_blank(line)) cycle
@@ -162,7 +164,8 @@ subroutine import_decision_tables(filename)
         end if
 
         if (size(tok) /= n_cols) then
-            call loge('Decision table appears to have'//itop(size(tok))//'columns; expected'//itop(n_cols)//'instead')
+            call loge('Decision table appears to have'//itop(size(tok))//'columns at line '//itoa(line_num)//'; &
+                     &expected'//itop(n_cols)//'instead')
             call pause_and_stop()
         end if
 
@@ -240,16 +243,18 @@ subroutine set_canonical_indices(names, idx, ncanon)
   end do
 end subroutine set_canonical_indices
 
-logical pure function is_comment_or_blank(s)
-    character(len=*), intent(in) :: s
-    character(len=:), allocatable :: x
-    x = s
-    is_comment_or_blank = (len_trim(x) == 0) .or. (x(1:1) == '#')
+pure function is_comment_or_blank(string) result(is_cob)
+    character(len=*), intent(in) :: string
+    logical :: is_cob
+    character(len=:), allocatable :: temp_string
+    temp_string = string
+    call clean_whitespace(temp_string)
+    is_cob = (len_trim(temp_string) == 0) .or. (temp_string(1:1) == '#')
 end function is_comment_or_blank
 
-integer pure function find_col(cols, name) result(idx)
+pure function find_col(cols, name) result(idx)
     character(len=*), intent(in) :: cols(:), name
-    integer :: k
+    integer :: idx, k
     idx = 0
     do k = 1, size(cols)
     if (lower_case(trim(cols(k))) == trim(lower_case(name))) then
@@ -574,6 +579,9 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
 
     integer :: i
 
+    ! used to suggest similar keywords in case of typos
+    character(:), allocatable :: did_you_mean
+
     ! In verbose mode, makes sure that the optional arguments needed to access the keywords were passed to the subroutine
     if (arg%verbose) then
         call check_keyword_accessibility(keywords, s_id, c_id, irr_method, et_frac, p_raw)
@@ -585,13 +593,13 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = soil_db(s_id)%t_fc(1) * soil_db(s_id)%thickness(1)
             case('h_sat1')
                 values(i) = soil_db(s_id)%t_sat(1) * soil_db(s_id)%thickness(1)
-            case('sowdatemin')
+            case('sowdatemin','sow_date_min')
                 values(i) = crop_db(c_id)%sow_date_min
-            case('sowdelaymax')
+            case('sowdelaymax', 'sow_delay_max')
                 values(i) = crop_db(c_id)%sow_delay_max
-            case('harvdatemax')
+            case('harvdatemax', 'harv_date_max')
                 values(i) = crop_db(c_id)%harv_date_max
-            case('gddmaturity')
+            case('gddmaturity', 'gdd_maturity', 'gdd_max')
                 values(i) = maxval(crop_db(c_id)%gdd_prog(:))
             case('t_trigger')
                 values(i) = calc_t_trigger(s_id, irr_method, et_frac, p_raw)
@@ -607,27 +615,129 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = crop_db(c_id)%temp_base
             case('irr_method')
                 values(i) = real(irr_method, rk)
-            case('irrstart')
+            case('irrstart', 'irr_start')
                 values(i) = real(opts%irr_s_start%doy, rk)
-            case('irrend')
+            case('irrend', 'irr_end')
                 values(i) = real(opts%irr_s_end%doy, rk)
             case('t_fc')
                 values(i) = sum(soil_db(s_id)%t_fc(:) * et_frac(:)) ! todo: check logic
-            case('sowdateminnextcrop')
+            case('sowdateminnextcrop', 'next_crop_sow_date_min', 'next_sow_date_min')
                 values(i) = crop_db(next_c_id)%sow_date_min
-            case('prepdaysnextcrop')
+            case('prepdaysnextcrop', 'next_crop_prep_days', 'next_prep_days')
                 values(i) = crop_db(next_c_id)%crops_overlap
             case default
-                call loge('Could not assign a value to keyword "'//trim(keywords(i))//'" when interpreting decision table. &
-                         &Doublecheck that the keyword is spelled correctly. &
-                         &If you whish to add a new keyword, look for this error message in the code; &
+                call suggest_keyword(trim(keywords(i)), did_you_mean)
+                call loge('Could not assign a value to keyword "'//trim(keywords(i))//'" when interpreting decision table.' &
+                         &//trim(did_you_mean)//&
+                         &' If you need to add a new keyword, look for this error message in the code; &
                          &there, add a new case for your keyword following the commented-out preset (just below).')
                 call pause_and_stop()
-!           case('yourkeyword') note: lowercase is required
+!           case('your_keyword') note: lowercase is required
 !               values(i) = keyword_value(within)%the_code (note that it might be necessary to pass additional arguments to this subroutine)
         end select
     end do
 end subroutine keywords_to_real_values
+
+!----------------------- "Keyword not recognized. Did you mean...?" -----------------------------
+subroutine suggest_keyword(got, msg)
+    character(len=*), intent(in)  :: got
+    character(len=:), allocatable, intent(out) :: msg
+
+    integer :: i, la, best_idx(3), best_d(3), d, k, thresh
+    character(len=:), allocatable :: gnorm
+    character(len=:), allocatable :: anorm_i
+    character(len=256) :: line
+    character(len=32), parameter :: allowed_keys(*) = [character(len=32) :: &
+    'h_fc1','h_sat1','sow_date_min','sow_delay_max','harv_date_max','gdd_maturity','gdd_max','t_trigger','t_sat','temp_lim', &
+    'temp_crit','temp_cutoff','temp_base','irr_method','t_fc','next_crop_sow_date_min','next_crop_prep_days', 'irr_start', &
+    'irr_end']
+
+    gnorm = normalize_key(got)
+    la = len_trim(gnorm)
+
+    best_d  = huge(0)
+    best_idx = 0
+
+    do i = 1, size(allowed_keys)
+        anorm_i = normalize_key(allowed_keys(i))
+        d = lev_dist(gnorm, anorm_i)
+        ! insert into top-3 (simple partial selection)
+        if (d < best_d(1)) then
+        best_d = [d, best_d(1), best_d(2)]
+        best_idx = [i, best_idx(1), best_idx(2)]
+        else if (d < best_d(2)) then
+        best_d(2:) = [d, best_d(2)]
+        best_idx(2:) = [i, best_idx(2)]
+        else if (d < best_d(3)) then
+        best_d(3) = d; best_idx(3) = i
+        end if
+    end do
+
+    ! dynamic threshold: 1/2/3 edits for short/med/long keys
+    if (la <= 4) then
+        thresh = 1
+    else if (la <= 8) then
+        thresh = 2
+    else
+        thresh = 3
+    end if
+
+    ! Build message
+    line = ''
+    k = 0
+    if (best_idx(1) /= 0 .and. best_d(1) <= thresh) then
+        if (best_idx(2) /= 0 .and. best_d(2) <= thresh) then
+        if (best_idx(3) /= 0 .and. best_d(3) <= thresh) then
+            line = 'Did you mean "'//trim(allowed_keys(best_idx(1)))//'", "'// &
+                trim(allowed_keys(best_idx(2)))//'" or "'//trim(allowed_keys(best_idx(3)))//'"?'
+        else
+            line = 'Did you mean "'//trim(allowed_keys(best_idx(1)))//'" or "'// &
+                trim(allowed_keys(best_idx(2)))//'"?'
+        end if
+        else
+        line = 'Did you mean "'//trim(allowed_keys(best_idx(1)))//'"?'
+        end if
+    end if
+
+    msg = trim(line)
+end subroutine suggest_keyword
+
+! Normalizes a string by removing underscores and spaces
+pure function normalize_key(s) result(t)
+    character(len=*), intent(in) :: s
+    character(len=len_trim(s))   :: t
+    integer :: i, c, n
+    t = ''; n = 0
+    do i = 1, len_trim(s)
+        if (s(i:i) == '_' .or. s(i:i) == ' ') cycle
+        c = iachar(s(i:i))
+        n = n + 1
+        t(n:n) = merge(achar(c+32), s(i:i), c>=iachar('A') .and. c<=iachar('Z'))
+    end do
+    if (n < len(t)) t = t(:n)
+end function normalize_key
+
+! Levenshtein distance between strings a and b
+pure function lev_dist(a, b) result(d)
+    character(len=*), intent(in) :: a, b
+    integer :: d, i, j, la, lb
+    integer, allocatable :: dp(:,:)
+    la = len_trim(a); lb = len_trim(b)
+    if (la == 0) then; d = lb; return; end if
+    if (lb == 0) then; d = la; return; end if
+    allocate(dp(0:la,0:lb))
+    dp(:,0) = [(i, i=0,la)]
+    dp(0,:) = [(j, j=0,lb)]
+    do i = 1, la
+        do j = 1, lb
+        dp(i,j) = min(min(dp(i-1,j)+1, dp(i,j-1)+1), &
+                     & dp(i-1,j-1) + merge(0,1, a(i:i)==b(j:j)))
+        end do
+    end do
+    d = dp(la,lb)
+    deallocate(dp)
+end function lev_dist
+!----------------------- "Keyword not recognized. Did you mean...?" -----------------------------
 
 subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, p_raw)
     character(len=*), intent(in) :: kwords(:)

@@ -376,7 +376,6 @@ pure function mean(a) result (r)
 end function mean
 
 subroutine split_string(in_string, separator, first_part, second_part)
-  implicit none
   character(len=*), intent(in)  :: in_string, separator
   character(len=*), intent(out) :: first_part, second_part
   character(len=:), allocatable :: s, sep
@@ -1057,7 +1056,6 @@ end subroutine append_int
 
 ! Useful when reading a table from a text file, where columns can be separated by spaces or tabs.
 subroutine split_txt_columns(line, columns)
-    implicit none
     character(len=*), intent(in)                 :: line
     character(len=128), allocatable, intent(out) :: columns(:)
 
@@ -1240,7 +1238,6 @@ subroutine parse_by_quotes(line, fields)
   ! - Fields may be adjacent (no delimiter needed).
   ! - Supports '...' and "..." with doubled-quote escapes:  'it''s', "a ""quote"""
   ! - Unquoted chunks (if present) split on space or tab.
-  implicit none
   character(len=*), intent(in)                  :: line
   character(len=256), allocatable, intent(out) :: fields(:)
 
@@ -1403,12 +1400,12 @@ pure function array_to_string_int(a, sep, prefix, suffix) result(s)
     character(len=:), allocatable :: s
     character(len=:), allocatable :: sp, pre, suf
     integer :: i
-    sp  = merge(sep, ', ', present(sep))
+    sp  = merge(sep, ',', present(sep))
     pre = merge(prefix, '', present(prefix))
     suf = merge(suffix, '', present(suffix))
     s = pre
     do i = 1, size(a)
-        if (i > 1) s = s // sp
+        if (i > 1) s = s // sp // ' '
         s = s // itoa(a(i))
     end do
     s = s // suf
@@ -1420,12 +1417,12 @@ pure function array_to_string_real(a, sep, prefix, suffix) result(s)
     character(len=:), allocatable :: s
     character(len=:), allocatable :: sp, pre, suf
     integer :: i
-    sp  = merge(sep, ', ', present(sep))
+    sp  = merge(sep, ',', present(sep))
     pre = merge(prefix, '', present(prefix))
     suf = merge(suffix, '', present(suffix))
     s = pre
     do i = 1, size(a)
-        if (i > 1) s = s // sp
+        if (i > 1) s = s // sp // ' '
         s = s // ftoa(a(i))
     end do
     s = s // suf
@@ -1437,12 +1434,12 @@ pure function array_to_string_string(a, sep, prefix, suffix) result(s)
     character(len=:), allocatable :: s
     character(len=:), allocatable :: sp, pre, suf
     integer :: i
-    sp  = merge(sep, ', ', present(sep))
+    sp  = merge(sep, ',', present(sep))
     pre = merge(prefix, '', present(prefix))
     suf = merge(suffix, '', present(suffix))
     s = pre
     do i = 1, size(a)
-        if (i > 1) s = s // sp
+        if (i > 1) s = s // sp // ' '
         s = s // a(i)(1:len_trim(a(i)))
     end do
     s = s // suf

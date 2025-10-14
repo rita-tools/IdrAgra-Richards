@@ -29,7 +29,7 @@ function parse_date(str) result(dt)
     read(str, '(I4,1X,I2,1X,I2)', iostat=ios) yyyy, mm, dd
 
     if (ios /= 0 .or. dd > 31 .or. mm > 12) then
-        call loge('Could not correctly parse string "'//trim(str)//'"as a date. Is it in the correct format (yyyy-mm-dd)?.')
+        call loge('Could not correctly parse string "'//trim(str)//'"as a date. Is it in the correct format (yyyy-mm-dd)?')
         call pause_and_stop
     end if
 

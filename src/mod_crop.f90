@@ -179,7 +179,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
     call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kc_b(d,c), c_ts%height(d,c), &
-                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c)                      )
+                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c)                       )
 
     ! Passes the remaining results of this subroutine to c_ts
     c_ts%id(d,c) = c_id
@@ -269,12 +269,8 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
 
-    ! Does not allow kcb to go below kcmin. Todo: consider changing logic elsewhere
+    ! Does not allow kcb to go below kcmin.
     if (kc_b /= 0 .and. kc_b < pars%kc_min) then
-        if (arg%verbose) then
-            call logw('Estimated kcb ('//ftoa(kc_b)//') is below the minimum allowed ('//ftoa(pars%kc_min)//'). &
-                     &kcb will be set equal to the minimum (can be edited the parameters file). Crop:'//itop(c_id))
-        end if
         kc_b = pars%kc_min
     end if
 end subroutine

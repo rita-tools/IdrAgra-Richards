@@ -42,7 +42,7 @@ implicit none
     type(crop_time_series) :: crop_ts
     type(soil_status), allocatable :: soil_st(:)
     type(cell_information), allocatable :: cell_i(:)
-    integer(kind=8) :: clock_start ! 64-bit integer is the best practice for system_clock arguments
+    integer(kind=8) :: clock_start ! 64-bit integer (kind=8) is the best practice for system_clock arguments
     character(len=8) :: exec_time_string
     real(rk) :: exec_time_ms_std
 
@@ -77,7 +77,7 @@ implicit none
     print*, "======================================================================="
     print *, ''
 
-    ! Imports files and initialize variables
+    ! Imports files and initializes variables
     call initialize_sim(weather_ts, crop_ts, soil_st, cell_i)
 
     ! Pads data for warmup period if needed

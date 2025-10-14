@@ -4,7 +4,7 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
                      & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
-use mod_settings, only: paths, opts, arg
+use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
@@ -135,6 +135,7 @@ subroutine import_databases()
     call import_crop_db(crop_file_names, crop_db)
     db_entries = count(crop_db(:)%id > 0)
     call logi("Imported parameters for"//itop(db_entries)//"crops")
+    call warn_abt_low_kc_b()
     call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
 
     ! Import irrigation database (if irrigation is needed)
@@ -145,6 +146,19 @@ subroutine import_databases()
         call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
     end if
 end subroutine import_databases
+
+subroutine warn_abt_low_kc_b()
+    integer :: i
+    do i = 1, size(crop_db) - 1
+        if (allocated(crop_db(i)%kc_b_prog)) then
+            if (any(crop_db(i)%kc_b_prog(:) < pars%kc_min)) then
+                call logw('In the developement table of crop "'//trim(crop_db(i)%name)//'" there are some &
+                         &kc_b values below kc_min ('//ftoa(pars%kc_min)//'; see the parameters file). &
+                         &Whenever this would lead to kc_b < kc_min, kc_min will be used instead.')
+            end if
+        end if
+    end do
+end subroutine warn_abt_low_kc_b
 
 ! User is warned if entries < size(db_size), unless db_size is too small to matter (verbose mode overrides this restriction)
 subroutine warn_abt_missing_ids(db_size, db_entries, name)
@@ -161,44 +175,51 @@ end subroutine warn_abt_missing_ids
 ! Allows soils in different orders and missing IDs (although the memory for those soils is still allocated)
 subroutine import_soil_db(db)
     type(soil_properties_database), allocatable, intent(out) :: db(:)
-    integer :: unit, ios, i, num_profiles = 0
+    integer :: unit, ios, i, num_profiles = 0, max_id = 0
     integer, allocatable :: id_list(:), n_layers(:)
-    integer :: soil_id, layer, profile_pos, n_tokens
+    integer :: soil_id, layer, n_tokens
     character(len=512) :: full_path, line
-    character(len=32) :: tokens(32)
+    character(len=32) :: tokens(15)
 
     full_path = trim(paths%soil_fold)//trim(paths%soil_db)
     call open_input_file(full_path, arg%reckless, unit)
 
     ! First pass: counts instances and allocates memory
     allocate(id_list(9999), n_layers(9999))
+    id_list(:) = 0
     n_layers(:) = 0
     do
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens == 0) cycle
         read(tokens(1), *) soil_id
 
-        profile_pos = findloc(id_list(1:num_profiles), soil_id, dim=1)
-        if (profile_pos == 0) then         ! New profile found
+        if (id_list(soil_id) == 0) then
+            ! New profile found (by soil_id)
             num_profiles = num_profiles + 1
-            id_list(num_profiles) = soil_id
-            n_layers(num_profiles) = 1
+            id_list(soil_id) = soil_id
+            n_layers(soil_id) = 1
+            if (soil_id > max_id) max_id = soil_id
         else
-            n_layers(profile_pos) = n_layers(profile_pos) + 1
+            ! Existing profile: increment its layer count
+            n_layers(soil_id) = n_layers(soil_id) + 1
         end if
     end do
-    allocate(db(num_profiles))
+
+    allocate(db(max_id))
     db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
-    do i = 1, num_profiles
-        db(i)%num_layers = n_layers(i)
-        allocate(db(i)%thickness(n_layers(i)))
-        allocate(db(i)%k_sat(n_layers(i)))
-        allocate(db(i)%t_sat(n_layers(i)))
-        allocate(db(i)%t_fc(n_layers(i)))
-        allocate(db(i)%t_wp(n_layers(i)))
-        allocate(db(i)%t_res(n_layers(i)))
-        allocate(db(i)%n_brooks(n_layers(i)))
+    do i = 1, max_id
+        if (id_list(i) /= 0) then
+            db(i)%num_layers = n_layers(i)
+            allocate(db(i)%thickness(n_layers(i)))
+            allocate(db(i)%k_sat(n_layers(i)))
+            allocate(db(i)%t_sat(n_layers(i)))
+            allocate(db(i)%t_fc(n_layers(i)))
+            allocate(db(i)%t_wp(n_layers(i)))
+            allocate(db(i)%t_res(n_layers(i)))
+            allocate(db(i)%n_brooks(n_layers(i)))
+        end if
     end do
 
     rewind(unit) ! Second pass: stores data
@@ -208,6 +229,7 @@ subroutine import_soil_db(db)
         read(unit, '(A)', iostat=ios) line
         if (ios /= 0) exit
         call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens == 0) cycle
         call assign_value(tokens(1), soil_id); db(soil_id)%id = soil_id
         call assign_value(tokens(2), layer)
         call assign_value(tokens(3), db(soil_id)%thickness(layer))
@@ -748,7 +770,7 @@ subroutine read_crop_file(parFilePath, crop)
 
     ! TODO: check if this method is correct
     crop%ky_prog(1) = crop%ky1 ! start phase
-    crop%ky_prog(size(crop%ky_prog)) = crop%ky4  ! ending phase
+    crop%ky_prog(size(crop%ky_prog)) = crop%ky4 ! ending phase
     do i=1, size(crop%kc_b_prog)
         if (crop%ky_prog(i) == no_value) then
             if (crop%kc_b_prog(i) < 0.45) crop%ky_prog(i) = crop%ky2 ! in the low-middle development

@@ -6,3 +6,4 @@ ID	is_urb	is_wild	crop1	          crop2	crop3	crop4
 4	1	0
 8	0	1
 6	0	0  	4_autumn-sow.tab
+9	0	0	9_rice______.tab
