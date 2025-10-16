@@ -5,7 +5,7 @@ use mod_logger, only: loge, logi, logw
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
 use mod_settings, only: opts, pars, arg
-use mod_stray_types, only: cell_information
+use mod_soil, only: cell_information
 implicit none
 private
 public :: update_crop_status, initialize_crop_ts, crop_time_series, set_starting_crops
@@ -98,7 +98,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
         l_id = cell_i(c)%landuse_id
         if (size(land_db(l_id)%crop_ids) == 0) cycle ! no crops need to be sown --> starting condition is necessarily baresoil (default)
 
-        s_id = cell_i(c)%soil_id
+        s_id = cell_i(c)%soil_id()
         doy = opts%start_date%doy
         year = opts%start_date%year
         is_growing = .false.
@@ -146,15 +146,16 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     call logi("Initial crop condition set!")
 end subroutine set_starting_crops
 
-subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts)
+subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts, sowing, harvesting)
     real(rk), intent(in) :: temp_max, temp_min, latitude
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: s_id, l_id, doy, c, d
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(inout) :: c_ts
+    logical, intent(out) :: sowing, harvesting
 
     real(rk) :: gdd, vern_days
-    logical :: is_growing, sowing
+    logical :: is_growing
     integer :: c_id
 
     ! Todo: define the difference between sowing and emergence. Is the crop "growing" right after sowing? Or is there a "germinating" stage?
@@ -169,7 +170,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     is_growing = c_ts%is_growing(d-1,c)
 
     ! Checks whether to sow or harvest the crop, updates c_ts and c_id accordingly
-    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
+    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing, harvesting)
     if (c_id == 0) return ! leaves the subroutine if the soil became (or remained) bare
     if (sowing) then; c_ts%id(d,c) = c_id; return; end if ! Also leaves if the crop just got sown - todo: this is for consistency with v2, but is it the best way to deal with this? Consider reverting.
 
@@ -187,16 +188,15 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     c_ts%vern_days(d,c) = vern_days
 end subroutine update_crop_status
 
-subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
+subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing, harvesting)
     logical, intent(in) :: is_growing
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: d, c, l_id, doy, s_id
     character(len=10), intent(in) :: date
     integer, intent(inout) :: c_id
     type(crop_time_series), intent(inout) :: c_ts
+    logical, intent(out) :: sowing, harvesting
 
-    logical, intent(out) :: sowing
-    logical :: harvesting
     integer :: next_c_id
     call find_next_crop_id(l_id, doy, next_c_id)
 
@@ -263,8 +263,8 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
     kc_b   = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kc_b_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
-    !root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
-    root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
+    root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    !root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
     cn_pheno = merge(2, 1, kc_b >= maxval(crop_db(c_id)%kc_b_prog)) ! todo: eventually rework the cn_pheno system
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))

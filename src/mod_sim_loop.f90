@@ -1,15 +1,15 @@
 module mod_sim_loop
-use mod_stray_types, only: soil_status, cell_information
+use mod_soil, only: soil_status, cell_information
 use mod_settings, only: opts, pars, arg
 use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_date_string, update_doy
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
-use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
-use mod_databases, only: land_db
+use mod_output, only: write_control_cell_balance, write_control_cell_pheno, write_control_cell_moisture
+use mod_databases, only: land_db, soil_db
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
-use mod_stray_types, only: soil_status, cell_information
+use mod_soil, only: soil_status, cell_information, switch_paddy_condition
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
@@ -19,16 +19,17 @@ public :: execute_sim_loop
 contains
 
 subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
-    type(weather_time_series), intent(in) :: w_ts ! weather time series, containing all weather data for the simulation period
-    type(crop_time_series), intent(inout) :: c_ts ! crop time series, containing all phenological data for the simulation period
-    type(soil_status), intent(inout) :: soil(:)   ! current soil status
-    type(cell_information), intent(in) :: cell(:) ! cell information (basic info + ids to look up databases)
+    type(weather_time_series), intent(in) :: w_ts    ! weather time series, containing all weather data for the simulation period
+    type(crop_time_series), intent(inout) :: c_ts    ! crop time series, containing all phenological data for the simulation period
+    type(soil_status), intent(inout) :: soil(:)      ! current soil status
+    type(cell_information), intent(inout) :: cell(:) ! cell information (basic info + ids to look up databases) (set as inout because of possible paddy switching)
 
     integer :: warmup_year = 0, d, c, doy, year
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg
     real(rk), allocatable :: h_irr_day(:), dtbls_args(:)
     character(len=10) :: date
     logical, save :: warming_up
+    logical :: sow, harvest
 
     if (opts%needs_warmup) then
         warming_up = .true.
@@ -82,32 +83,37 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
                                       & no_value, temp_avg, cell(c)%irr_method, dtbls_args                  )
 
             ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
-            call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, &
-                                   & date, c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts           )
+            call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, date, &
+                                   & c, d, cell(c)%soil_id(), cell(c)%landuse_id, doy, c_ts, sow, harvest       )
+
+            ! If rice was sown or harvested, switches the active soil id between normal and paddy-fied
+            if (sow.and.c_ts%id(d,c)==9 .or. harvest.and.c_ts%id(d-1,c)==9) then
+                call switch_paddy_condition(date, c, sow, harvest, cell(c), soil(c))
+            end if
 
             ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
-            call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
+            call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id(), date, c, soil(c)%lyr, soil(c)%t_average)
             call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
             ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
             call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                        &!<-- weather
                                       & c_ts%is_growing(d,c), c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),   &!<-- crop
-                                      & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,             &!<-- soil
+                                      & cell(c)%soil_id(), soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,           &!<-- soil
                                       & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                      &!<-- soil
                                       & opts%sim_mode, cell(c)%irr_method, date, c, dtbls_args, soil(c)%h_pond, &!<-- misc.
                                       & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                 )!<-- outputs
 
             ! Solves the balance for the current cell (c) on the current day (d)
-            call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                        &!<-- weather
-                                   & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),       &!<-- crop
-                                   & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,  &!<-- soil
-                                   & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                    &!<-- fluxes
-                                   & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw)!<-- misc.
+            call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                         &!<-- weather
+                                   & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),        &!<-- crop
+                                   & cell(c)%soil_id(), soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr, &!<-- soil
+                                   & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                     &!<-- fluxes
+                                   & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw )!<-- misc.
 
         end do cell_by_cell
 
         ! Saves outputs for the current day
-        if (.not. warming_up .or. opts%print_warmup) call pass_outputs(w_ts, soil, d, date, h_irr_day, c_ts, cell(:)%soil_id)
+        if (.not. warming_up .or. opts%print_warmup) call pass_outputs(w_ts, soil, d, date, h_irr_day, c_ts, cell(:)%soil_id())
 
         call update_doy(doy, year, warming_up)
     end do day_by_day
@@ -131,9 +137,9 @@ subroutine pass_outputs(w_ts, soil, d, date, h_irr_day, c_ts, soil_id)
         call pause_and_stop
     end if
 
-    call write_balance(d, date, soil(:), w_ts, h_irr_day, soil_id)
+    call write_control_cell_balance(d, date, soil(:), w_ts, h_irr_day(:), soil_id(:))
     call write_control_cell_pheno(d, date, c_ts)
-    call write_control_cell_moisture(d, date, soil(:))
+    call write_control_cell_moisture(d, date, soil(:), soil_id(:))
 end subroutine pass_outputs
 
 end module mod_sim_loop

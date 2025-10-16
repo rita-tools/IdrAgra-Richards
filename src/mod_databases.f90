@@ -1,19 +1,22 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
-public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases
+public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
+          & soil_properties_database, fill_missing_n_brooks
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
 type soil_properties_database
     integer :: id
+    logical :: is_paddy = .false.         ! If .true., the profile includes a puddled layer and is suitable to simulate a flooded paddy scenario
+    integer :: original_id = no_value_i   ! Helps tracing a paddy soil back to the original db entry
     integer :: num_layers                 ! number of layers in the profile.
     integer :: cn_group                   ! used in CN table. A=1, B=2, C=3, D=4.
     real(rk), allocatable :: thickness(:) ! thickness of the layer (mm). Size is equal to the number of layers.
@@ -41,7 +44,7 @@ type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! E
 
 type landuse_properties_database
     integer :: id
-    integer, allocatable :: crop_ids(:) ! crops grown in a year in this landuse. mod_cropcoeff uses this information to build crop_ts%id.
+    integer, allocatable :: crop_ids(:) ! crops grown in a year in this landuse.
     logical :: is_wild                  ! todo: implement?
     logical :: is_urban                 ! todo: implement?
     ! other possible properties include irrigation possibilities (e.g., are there pressurized systems?), drainage systems,
@@ -785,25 +788,23 @@ end subroutine read_crop_file
 subroutine fill_missing_n_brooks(db)
     type(soil_properties_database), intent(inout) :: db(:)
     real(rk) :: k_sat, t_sat, t_fc, t_res
-    integer :: p, l, x = 0, tot = 0
-    !if (any(soil_db%n_brooks(:) == no_value, dim=1))  todo decide whether to add a check or run the loops anyway (consider how db(:)%n_brooks(:) can't be computed)
+    integer :: p, l, done = 0
+
     do p = 1, size(db)
         if (db(p)%id == 0) cycle ! Empty entry (remember that size(db) can be higher than the actual number of profiles)
         do l = 1, db(p)%num_layers
-            tot = tot + 1
             if (db(p)%n_brooks(l) /= no_value) cycle
             k_sat = db(p)%k_sat(l)
             t_sat = db(p)%t_sat(l)
             t_fc =  db(p)%t_fc(l)
             t_res = db(p)%t_res(l)
             db(p)%n_brooks(l) = log(0.2_rk / (10._rk * 24._rk * k_sat)) / log( (t_fc - t_res) / (t_sat - t_res))
-            x = x + 1
+            done = done + 1
         end do
     end do
+
     if (arg%verbose) then
-        print *, ''
-        call logi('out of the total'//itop(tot)//'Brooks "N" percolation parameters needed (== total number of soil layers),'//&
-                 &itop(tot-x)//'were read in input, while'//itop(x)//'were calculated by the model (due to missing input data).')
+        call logi('Calculated the Brooks "N" percolation parameter for'//itop(done)//'soil layers (no input data was found).')
     end if
 end subroutine fill_missing_n_brooks
 

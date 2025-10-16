@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
-use mod_stray_types, only: soil_layer_status
+use mod_soil, only: soil_layer_status
 use mod_settings, only: pars, arg
 use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi

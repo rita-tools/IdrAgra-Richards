@@ -5,7 +5,7 @@ use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
 use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
-use mod_stray_types, only: soil_status
+use mod_soil, only: soil_status
 implicit none
 private
 public :: calc_daily_irrigation

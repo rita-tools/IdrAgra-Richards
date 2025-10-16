@@ -33,7 +33,7 @@ use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files, close_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
-use mod_stray_types, only: soil_status, cell_information
+use mod_soil, only: soil_status, cell_information
 use mod_technical, only: init_fp
 use mod_logger, only: log_info, log_level, logi, loge, logw
 implicit none

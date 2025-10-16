@@ -7,10 +7,10 @@ private
 
 public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
-        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, add_to_array,       &
+        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, btoa,      &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, append_int, upper_case, append_str,      &
-        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, splice_real
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -44,14 +44,8 @@ interface lower_case
     module procedure lower_case_scalar, lower_case_array
 end interface
 
-interface add_to_array
-    module procedure add_int_to_array, add_real_to_array, add_string_to_array, add_bool_to_array
-end interface
-
 interface array_to_string
-    module procedure array_to_string_int
-    module procedure array_to_string_real
-    module procedure array_to_string_string
+    module procedure array_to_string_int, array_to_string_real, array_to_string_string
 end interface
 
 contains
@@ -91,6 +85,17 @@ pure function ftop(value) result(string)
     write(dummy, '(G10.4)') value
     string = ' ' // trim(adjustl(dummy)) // ' '
 end function ftop
+
+! logical (B) to string (A) conversion
+pure function btoa(value) result(string)
+    logical, intent(in) :: value
+    character(len=:), allocatable :: string
+    if (value) then
+        string = 'true'
+    else
+        string = 'false'
+    end if
+end function btoa
 
 pure function upper_case(str) result(out)
     character(len=*), intent(in) :: str
@@ -1044,15 +1049,34 @@ function solve_simple_math(a, op, b) result(res)
     end select
 end function solve_simple_math
 
-subroutine append_int(a, x)
-    integer, allocatable, intent(inout) :: a(:)
-    integer,              intent(in)    :: x
-    integer, allocatable :: t(:)
-    allocate(t(size(a)+1))
-    if (size(a) > 0) t(1:size(a)) = a
-    t(size(a)+1) = x
-    call move_alloc(t, a)
-end subroutine append_int
+subroutine append_real(arr, val)
+    real(rk), allocatable, intent(inout) :: arr(:)
+    real(rk),               intent(in)    :: val
+    integer :: n
+
+    if (.not. allocated(arr)) then
+        allocate(arr(1)); arr(1) = val
+    else
+        n = size(arr)
+        call resize_1d_array(arr, n+1)
+        arr(n+1) = val
+    end if
+end subroutine
+
+! Inserts val into arr at position pos, shifting elements at pos and beyond to the right.
+subroutine splice_real(arr, pos, val)
+    real(rk), allocatable, intent(inout) :: arr(:)
+    real(rk), intent(in) :: val
+    integer, intent(in) :: pos
+    integer :: n
+
+    n = size(arr)
+    call resize_1d_array(arr, n+1) ! grows to n+1, preserves existing 1..n
+    if (pos <= n) then
+        arr(pos+1:n+1) = arr(pos:n) ! shift right
+    end if
+    arr(pos) = val
+end subroutine
 
 ! Useful when reading a table from a text file, where columns can be separated by spaces or tabs.
 subroutine split_txt_columns(line, columns)
@@ -1207,9 +1231,9 @@ function trim_array(array) result(trimmed_array)
     end do
 end function trim_array
 
+    ! Append string S to character array ARR, preserving ARR's element length.
+    ! Works whether ARR is allocated or not. Element length stays LEN(ARR).
 subroutine append_str(arr, s)
-  ! Append string S to character array ARR, preserving ARR's element length.
-  ! Works whether ARR is allocated or not. Element length stays LEN(ARR).
   character(len=*), allocatable, intent(inout) :: arr(:)  ! assumed-length
   character(len=*),               intent(in)    :: s
 
@@ -1230,8 +1254,6 @@ subroutine append_str(arr, s)
     call move_alloc(tmp, arr)
   end block
 end subroutine append_str
-
-
 
 subroutine parse_by_quotes(line, fields)
   ! Parse a line into quoted fields.
@@ -1334,54 +1356,6 @@ subroutine build_string_array(arr,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14
     if (present(s22)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s22; end if
     if (present(s23)) then; n=n+1; call resize_1d_array(arr,n); arr(n)=s23; end if
 end subroutine build_string_array
-
-function add_int_to_array(val, x) result(newval)
-    character(len=*), allocatable, intent(in) :: val(:)
-    integer, intent(in) :: x
-    character(len=len(val)), allocatable :: newval(:)
-    integer :: n
-    n = size(val)
-    allocate(newval(n+1))
-    if (n > 0) newval(1:n) = val
-    write(newval(n+1), '(I0)') x
-end function
-
-function add_real_to_array(val, x) result(newval)
-    character(len=*), allocatable, intent(in) :: val(:)
-    real(rk), intent(in) :: x
-    character(len=len(val)), allocatable :: newval(:)
-    integer :: n
-    n = size(val)
-    allocate(newval(n+1))
-    if (n > 0) newval(1:n) = val
-    write(newval(n+1), '(F10.4)') x
-end function
-
-function add_string_to_array(val, x) result(newval)
-    character(len=*), allocatable, intent(in) :: val(:)
-    character(len=*), intent(in) :: x
-    character(len=len(val)), allocatable :: newval(:)
-    integer :: n
-    n = size(val)
-    allocate(newval(n+1))
-    if (n > 0) newval(1:n) = val
-    newval(n+1) = trim(x)
-end function add_string_to_array
-
-function add_bool_to_array(val, x) result(newval)
-    character(len=*), allocatable, intent(in) :: val(:)
-    logical, intent(in) :: x
-    character(len=len(val)), allocatable :: newval(:)
-    integer :: n
-    n = size(val)
-    allocate(newval(n+1))
-    if (n > 0) newval(1:n) = val
-    if (x) then
-        newval(n+1) = 'TRUE'
-    else
-        newval(n+1) = 'FALSE'
-    end if
-end function add_bool_to_array
 
 ! todo: extend usage whenever there are optional flags
 pure function check_optional_flag(flag) result(val)

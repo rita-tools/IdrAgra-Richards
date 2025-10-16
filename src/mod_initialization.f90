@@ -9,7 +9,7 @@ use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
-use mod_stray_types, only: soil_status, cell_information
+use mod_soil, only: soil_status, cell_information
 use mod_logger, only: loge, logw, logi
 implicit none
 private
@@ -121,7 +121,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
                 first_iteration = .false.
             end if
 
-            s_id = cell_info(c)%soil_id
+            s_id = cell_info(c)%soil_id()
             n_layers = soil_db(s_id)%num_layers
             do i = 1, n_layers
                 theta(i) = soil_db(s_id)%t_fc(i)
@@ -156,7 +156,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             read(tokens(2:n_tokens), *) theta(1:n_tokens-1)
             theta(n_tokens:9) = no_value
 
-            s_id = cell_info(cell_n)%soil_id
+            s_id = cell_info(cell_n)%soil_id()
             n_layers = soil_db(s_id)%num_layers
             if (n_layers /= n_tokens-1) then
                 call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
@@ -198,7 +198,7 @@ subroutine import_cell_info(cell)
 
     ! initializes all fields to default values
     do i = 1, max_cell_id
-        cell(i)%soil_id = 0
+        cell(i)%soil_id_normal = 0
         cell(i)%landuse_id = 0
         cell(i)%district_id = 0
         cell(i)%irr_method = 0
@@ -212,7 +212,7 @@ subroutine import_cell_info(cell)
     do
         read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
-        cell(cell_id)%soil_id = soil_id
+        cell(cell_id)%soil_id_normal = soil_id
         cell(cell_id)%district_id = district_id
         cell(cell_id)%landuse_id = landuse_id
         cell(cell_id)%slope = slope

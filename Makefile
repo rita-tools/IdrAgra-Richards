@@ -24,7 +24,7 @@ else
 endif
 
 # List of file names, without extension, separated by space
-FILES = mod_logger mod_technical mod_utility mod_spacetime mod_stray_types mod_settings mod_databases mod_weather mod_decision_tables mod_crop mod_runoff mod_et mod_percolation mod_irrigation mod_initialization mod_output mod_solve_balance mod_sim_loop
+FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_databases mod_soil mod_weather mod_decision_tables mod_crop mod_runoff mod_et mod_percolation mod_irrigation mod_initialization mod_output mod_solve_balance mod_sim_loop
 
 #### User, don't touch the following line ####
 

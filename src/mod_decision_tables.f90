@@ -1,8 +1,7 @@
 module mod_decision_tables
 use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,     &
                      & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itop,          &
-                     & trim_array, append_int, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, &
-                     & itoa, ftoa
+                     & trim_array, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, itoa, ftoa
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: paths, opts, dtbls_column_indices, arg, is_control_cell

@@ -1,5 +1,5 @@
 module mod_et
-use mod_stray_types, only: soil_layer_status
+use mod_soil, only: soil_layer_status
 use mod_settings, only: pars
 use mod_utility, only: rk, itop, ftop, itoa, ftoa
 use mod_databases, only: soil_db, crop_db, irr_db

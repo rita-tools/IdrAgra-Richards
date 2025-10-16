@@ -1,14 +1,14 @@
 module mod_output
-use mod_stray_types, only: soil_status, cell_information
+use mod_soil, only: soil_status, cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
-use mod_databases, only: soil_db
-use mod_utility, only: rk, itop, ftop, VERSION, add_to_array, check_optional_flag, itoa
+use mod_databases, only: soil_db, land_db
+use mod_utility, only: rk, itop, ftop, VERSION, check_optional_flag, itoa, ftoa, btoa, no_value_i
 use mod_crop, only: crop_time_series
 use mod_logger, only: loge, logw, logi
 implicit none
 private
-public :: print_final_condition, print_iterations_log, prepare_output_files, write_balance, &
+public :: print_final_condition, print_iterations_log, prepare_output_files, write_control_cell_balance, &
         & write_control_cell_pheno, write_control_cell_moisture, close_output_files
 
 type output_file
@@ -22,6 +22,8 @@ type output_file
     character(len=32), allocatable :: col_names(:) ! names of the columns in the file (used to print headers)
 end type
 type(output_file), allocatable :: files(:) ! accessible throughout the module
+
+integer, allocatable :: reserved_layers(:) ! number of layers to reserve columns for in ouput files for each control cell
 
 contains
 
@@ -54,36 +56,35 @@ subroutine prepare_output_files(cell_i)
     call logi('Output files are ready!')
 end subroutine prepare_output_files
 
-! Fills the file() array. Currently hardcoded, but could be read from a database in the future. Todo?
+! Fills the file(:) and reserved_layers(:) arrays.
 subroutine gather_output_info(cell_i, files_list)
     type(cell_information), intent(in) :: cell_i(:)
     type(output_file), allocatable, intent(out) :: files_list(:)
 
-    integer :: i, c, j
-    character(len=:), allocatable :: cols(:)
+    integer :: i, c, j, n_norm, n
+    character(len=:), allocatable :: cols(:), suf
     character(len=64) :: name
 
+
     allocate(files_list(0))
-
-    ! generic files
-    name = 'full_balance.csv'
-    cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
-           &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
-        do j = 1, maxval(soil_db(:)%num_layers)
-            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
-            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
-            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
-        end do
-    call append_output_file_info(files_list, name, cols, is_legacy=.true.)
-
-    name = 'iterations_log.txt'
-    cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
-    call append_output_file_info(files_list, name, cols, is_legacy=.true., is_debug=.true.)
+    allocate(reserved_layers(opts%tot_cells)) ! todo: should be size(opts%control_cells), but that would require more careful indexing in write_balance() and write_control_cell_moisture()
+    reserved_layers(:) = 0
 
     ! control-cells files
     do i = 1, size(opts%control_cells)
         c = opts%control_cells(i)
+
+        ! Calculates how many layers to reserve columns for in output files
+        ! if rice is grown, adds a second set of layers to use during paddy state
+        n_norm = soil_db(cell_i(c)%soil_id_normal)%num_layers
+        reserved_layers(c) = n_norm
+        if (any(land_db(cell_i(c)%landuse_id)%crop_ids == 9)) then
+            if (cell_i(c)%soil_id_paddy /= no_value_i) then
+                reserved_layers(c) = reserved_layers(c) + soil_db(cell_i(c)%soil_id_paddy)%num_layers
+            else
+                reserved_layers(c) = reserved_layers(c)*2 + 2 ! extra two layers due to hardpan + possible extra if it splits an existing layer
+            end if
+        end if
 
         name = ('pheno_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'date', 'is_growing', 'crop id', 'GDD', 'height (m)', &
@@ -93,22 +94,35 @@ subroutine gather_output_info(cell_i, files_list)
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
                &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
-        do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
-            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
-            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
-            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
+        do j = 1, reserved_layers(c)
+            if (j > n_norm) then
+                suf = '_paddy'
+                n = j - n_norm
+            else
+                suf = ''
+                n = j
+            end if
+            cols = [cols, 'Theta'//itoa(n)//suf//'(m3/m3)']
+            cols = [cols, 'Wcont.'//itoa(n)//suf//'(mm)']
+            cols = [cols, 'Tran.'//itoa(n)//suf//'(mm)']
+            cols = [cols, 'Perc.'//itoa(n)//suf//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
         name = ('moisture_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date']
-        do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
+        do j = 1, reserved_layers(c)
+            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [cols, 'h_lyr'//itoa(j)//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols)
-
     end do
+
+    ! generic files
+    name = 'iterations_log.txt'
+    cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
+    call append_output_file_info(files_list, name, cols, is_legacy=.true., is_debug=.true.)
+
 end subroutine gather_output_info
 
 subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug, is_legacy)
@@ -143,11 +157,12 @@ subroutine apply_output_policy(f, verbose, succinct, legacy_mode)
     ! base rule: keep essential, drop debug unless verbose, drop non-essential if succinct
     f(i)%is_enabled = (f(i)%is_essential) .or. verbose .or. .not. f(i)%is_debug
     if (succinct .and. .not. f(i)%is_essential) f(i)%is_enabled = .false.
-    if (.not. legacy_mode .and. f(i)%is_legacy)      f(i)%is_enabled = .false.
+    if (.not. legacy_mode .and. f(i)%is_legacy) f(i)%is_enabled = .false.
   end do
 end subroutine apply_output_policy
 
 ! Opens the specified output file in "replace" mode; then, writes a comment line and column headers
+! The file then stays open until the end of the simulation.
 subroutine open_output_file(i)
     integer, intent(in) :: i
 
@@ -175,98 +190,143 @@ subroutine open_output_file(i)
         columns_string = trim(columns_string)//opts%separator//files(i)%col_names(j)
     end do
     write(unit, *) trim(columns_string)
-end subroutine
+end subroutine open_output_file
 
-subroutine print_final_condition(soil_stat)
-    type(soil_status), intent(in) :: soil_stat(:)
-    integer :: i, j
-    call logi("Printing final condition for control cell(s)...")
-    do i = 1, opts%tot_cells
-        if (is_control_cell(i)) then ! only prints condition if cell ID is found within options%control_cells()
-            print *, ''
-            print *, "Cell", itop(i)
-            print *, "Pond height:", ftop(soil_stat(i)%h_pond)
-            do j = 1, size(soil_stat(i)%lyr)
-                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h_)
-            end do
-        end if
-    end do
-end subroutine print_final_condition
+! Decides the starting column index for writing layer data in output files,
+! so that when the number of layers changes (e.g. due to paddy switching) all layer data is shifted to unoccupied columns.
+! todo: eventually, the original columns could be filled with weighted averages of the new layers, instead of just leaving them blank.
+pure integer function set_starting_column(is_paddy, n_fixed, n_norm, cols_per_layer) result(start_idx)
+  logical, intent(in) :: is_paddy
+  integer, intent(in) :: n_fixed, n_norm, cols_per_layer
+  if (is_paddy) then
+     ! Fixed columns + full normal-layer block; paddy starts here
+     start_idx = n_fixed + 1 + cols_per_layer * n_norm
+  else
+     ! Normal runs immediately after fixed columns
+     start_idx = n_fixed + 1
+  end if
+end function set_starting_column
 
-subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
+pure integer function n_norm_from_soil_id(sid) result(n)
+  use mod_databases, only: soil_db
+  use mod_utility,  only: no_value_i
+  integer, intent(in) :: sid
+  integer :: base_id
+  ! If we're on a paddy profile, original_id points to the normal one.
+  if (soil_db(sid)%is_paddy .and. soil_db(sid)%original_id /= no_value_i) then
+     base_id = soil_db(sid)%original_id
+  else
+     base_id = sid
+  end if
+  n = soil_db(base_id)%num_layers
+end function n_norm_from_soil_id
+
+subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather
     type(soil_status), intent(in) :: soil(:)
     real(rk), intent(in) :: h_irr_day(:)
 
-    integer :: cell, lyr_n
-    character(len=32), allocatable :: val(:)
-    do cell = 1, opts%tot_cells
+    integer :: cell, lyr_n, n_fixed_cols, n_res, n_layers, start_col, k, cols_per_layer, i
+    logical :: is_paddy
+    character(len=32), allocatable :: out(:)
 
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                                      ! day of simulation
-        val = add_to_array(val, date)                                     ! date
-        val = add_to_array(val, soil(cell)%h_pond)                        ! pond height
-        val = add_to_array(val, h_irr_day(cell))                          ! irrigation
-        val = add_to_array(val, weather%h_rain(dos, cell))                ! rain
-        val = add_to_array(val, soil(cell)%h_runoff)                      ! runoff
-        val = add_to_array(val, sum(soil(cell)%h_inf_24))                 ! infiltration (into first layer)
-        val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (from first layer)
+    n_fixed_cols = 8 ! number of columns non-layer-related (this number must match the number of fixed columns written below (Out(1..x)))
+    cols_per_layer = 4 ! number of columns per soil layer (this number must match the number of layer-related columns written below (Out(k..k+x)))
 
-        do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
+    do i = 1, size(opts%control_cells)
+        cell = opts%control_cells(i)
+        n_res = reserved_layers(cell)
+        allocate(out(n_fixed_cols + cols_per_layer*n_res))
+        out = ''
+
+        ! fixed fields (1..8)
+        out(1) = itoa(dos)                                                                 ! day of simulation
+        out(2) = date                                                                      ! date
+        out(3) = ftoa(soil(cell)%h_pond)                                                   ! pond height (mm)
+        out(4) = ftoa(h_irr_day(cell))                                                     ! irrigation (mm)
+        out(5) = ftoa(weather%h_rain(dos, cell))                                           ! rain (mm)
+        out(6) = ftoa(soil(cell)%h_runoff)                                                 ! runoff (mm)
+        out(7) = ftoa(sum(soil(cell)%h_inf_24))                                            ! infiltration (mm)
+        out(8) = ftoa(sum(soil(cell)%h_e_24))                                              ! evaporation (mm)
+
+        n_layers = size(soil(cell)%lyr)
+        is_paddy = soil_db(s_id(cell))%is_paddy
+        start_col = set_starting_column(is_paddy, n_fixed_cols, n_norm_from_soil_id(s_id(cell)), cols_per_layer)
+
+        ! layer group k = 0..n_cur-1, columns are 4 each
+        do lyr_n = 1, n_layers
+            k = start_col + cols_per_layer*(lyr_n-1)
+            out(k) = ftoa(soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! water content (m3/m3)
+            out(k+1) = ftoa(soil(cell)%lyr(lyr_n)%h_)                                      ! water content (mm)
+            out(k+2) = ftoa(sum(soil(cell)%lyr(lyr_n)%h_t_24))                             ! transpiration (mm)
+            out(k+3) = ftoa(sum(soil(cell)%lyr(lyr_n)%h_perc_24))                          ! percolation (mm)
         end do
 
-        call write_row('full_balance.csv', val)                                                     ! general file containing outputs from all cells
-        if (any(opts%control_cells(:) == cell)) call write_row('balance_'//itoa(cell)//'.csv', val) ! cell-specific file (one for each control cell)
+        call write_row('balance_'//itoa(cell)//'.csv', out)
+        deallocate(out)
     end do
-end subroutine write_balance
+end subroutine write_control_cell_balance
 
 subroutine write_control_cell_pheno(dos, date, crop_ts)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(in) :: crop_ts
     integer :: cell, i
-    character(len=32), allocatable :: val(:)
+    character(len=32), allocatable :: out(:)
     do i = 1, size(opts%control_cells)
         cell = opts%control_cells(i)
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                           ! day of simulation
-        val = add_to_array(val, date)                          ! date
-        val = add_to_array(val, crop_ts%is_growing(dos, cell)) ! is the crop growing?
-        val = add_to_array(val, crop_ts%id(dos, cell))         ! crop id
-        val = add_to_array(val, crop_ts%gdd(dos, cell))        ! growing degree days
-        val = add_to_array(val, crop_ts%height(dos, cell))     ! crop height
-        val = add_to_array(val, crop_ts%lai(dos, cell))        ! leaf area index
-        val = add_to_array(val, crop_ts%kc_b(dos, cell))       ! basal crop coefficient
-        val = add_to_array(val, crop_ts%root_z(dos, cell))     ! root depth
-        val = add_to_array(val, crop_ts%cn_pheno(dos, cell))   ! cn pheno
 
-        call write_row('pheno_'//itoa(cell)//'.csv', val)
+        allocate(out(10)); out = ''
+        out(1) = itoa(dos)                           ! day of simulation
+        out(2) = date                                ! date
+        out(3) = btoa(crop_ts%is_growing(dos, cell)) ! is the crop growing?
+        out(4) = itoa(crop_ts%id(dos, cell))         ! crop id
+        out(5) = ftoa(crop_ts%gdd(dos, cell))        ! growing degree days
+        out(6) = ftoa(crop_ts%height(dos, cell))     ! crop height
+        out(7) = ftoa(crop_ts%lai(dos, cell))        ! leaf area index
+        out(8) = ftoa(crop_ts%kc_b(dos, cell))       ! basal crop coefficient
+        out(9) = ftoa(crop_ts%root_z(dos, cell))     ! root depth
+        out(10)= ftoa(crop_ts%cn_pheno(dos, cell))   ! cn pheno
+
+        call write_row('pheno_'//itoa(cell)//'.csv', out)
     end do
 end subroutine write_control_cell_pheno
 
-subroutine write_control_cell_moisture(dos, date, soil)
-    integer, intent(in) :: dos
+subroutine write_control_cell_moisture(dos, date, soil, s_id)
+    integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
     type(soil_status), intent(in) :: soil(:)
-    integer :: cell, lyr_n, i
-    character(len=32), allocatable :: val(:)
+
+    integer :: cell, lyr_n, i, n_fixed_cols, n_res, n_layers, start_col, cols_per_layer, k
+    logical :: is_paddy
+    character(len=32), allocatable :: out(:)
+
+    n_fixed_cols = 2 ! number of columns non-layer-related (this number must match the number of fixed columns written below (Out(1..x)))
+    cols_per_layer = 2 ! number of columns per soil layer (this number must match the number of layer-related columns written below (Out(k..k+x)))
+
     do i = 1, size(opts%control_cells)
         cell = opts%control_cells(i)
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                          ! day of simulation
-        val = add_to_array(val, date)                         ! date
+        n_res = reserved_layers(cell)
+        allocate(out(n_fixed_cols + n_res*cols_per_layer))
+        out = ''
 
-        do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_) ! water content in layer
+        out(1) = itoa(dos)                                                                 ! day of simulation
+        out(2) = date                                                                      ! date
+
+        n_layers = size(soil(cell)%lyr)
+        is_paddy = soil_db(s_id(cell))%is_paddy
+        start_col = set_starting_column(is_paddy, n_fixed_cols, n_norm_from_soil_id(s_id(cell)), cols_per_layer)
+
+        do lyr_n = 1, n_layers
+            k = start_col + cols_per_layer*(lyr_n-1)
+            out(k) = ftoa(soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! water content (m3/m3)
+            out(k+1) = ftoa(soil(cell)%lyr(lyr_n)%h_)                                      ! water content (mm)
         end do
 
-        call write_row('moisture_'//itoa(cell)//'.csv', val)
+        call write_row('moisture_'//itoa(cell)//'.csv', out)
+        deallocate(out)
     end do
 end subroutine write_control_cell_moisture
 
@@ -307,5 +367,21 @@ subroutine close_output_files()
         if (files(i)%is_enabled) close(files(i)%unit)
     end do
 end subroutine close_output_files
+
+subroutine print_final_condition(soil_stat)
+    type(soil_status), intent(in) :: soil_stat(:)
+    integer :: i, j
+    call logi("Printing final condition for control cell(s)...")
+    do i = 1, opts%tot_cells
+        if (is_control_cell(i)) then ! only prints condition if cell ID is found within options%control_cells()
+            print *, ''
+            print *, "Cell", itop(i)
+            print *, "Pond height:", ftop(soil_stat(i)%h_pond)
+            do j = 1, size(soil_stat(i)%lyr)
+                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h_)
+            end do
+        end if
+    end do
+end subroutine print_final_condition
 
 end module mod_output

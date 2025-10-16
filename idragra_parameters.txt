@@ -87,6 +87,9 @@ BrooksPercolFit   = 10.0
 kc_min		  = 0.175
 significantRain   = 3
 CanopyResistance  = 70.039
+hardpan_depth     = 250 # mm
+hardpan_thickness = 100 # mm
+hardpan_coeff	  = 0.1 # k_sat_hardpan = k_sat_old * harpan_coeff
 
 ########## Input files ##########
 
