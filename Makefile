@@ -24,7 +24,7 @@ else
 endif
 
 # List of file names, without extension, separated by space
-FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_databases mod_soil mod_weather mod_decision_tables mod_crop mod_runoff mod_et mod_percolation mod_irrigation mod_initialization mod_output mod_solve_balance mod_sim_loop
+FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings mod_databases mod_soil mod_weather mod_decision_tables mod_crop mod_runoff mod_et mod_percolation mod_irrigation mod_initialization mod_output mod_solve_balance mod_sim_loop
 
 #### User, don't touch the following line ####
 
@@ -39,12 +39,12 @@ $(APPNAME): $(patsubst %, $(OBJDIR)/%.o, $(FILES))
 # -o: set path to output
 # -J: set path for *.mod
 
-# Special rule for mod_utility.f90 (used to obtain program version from git)
-$(OBJDIR)/mod_utility_version.f90: $(SRCDIR)/mod_utility.f90
+# Special rule for mod_technical.f90 (used to obtain program version from git)
+$(OBJDIR)/mod_technical_version.f90: $(SRCDIR)/mod_technical.f90
 	sed 's/VERSION = "unknown"/VERSION = "$(GIT_VERSION)"/' $< > $@
 
-$(OBJDIR)/mod_utility.o: $(OBJDIR)/mod_utility_version.f90
-	$(FC) -c -o $(OBJDIR)/mod_utility.o -J$(OBJDIR) $(FFLAGS) $(OBJDIR)/mod_utility_version.f90
+$(OBJDIR)/mod_technical.o: $(OBJDIR)/mod_technical_version.f90
+	$(FC) -c -o $(OBJDIR)/mod_technical.o -J$(OBJDIR) $(FFLAGS) $(OBJDIR)/mod_technical_version.f90
 
 # Generic rule for all other files
 define make-o-rule
@@ -52,7 +52,7 @@ $(OBJDIR)/$1.o: $(SRCDIR)/$1.f90
 	$(FC) -c -o $(OBJDIR)/$1.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/$1.f90
 endef
 
-$(foreach element,$(filter-out mod_utility,$(FILES)),\
+$(foreach element,$(filter-out mod_technical,$(FILES)),\
   $(eval $(call make-o-rule,$(element))))
 
 release:
@@ -67,7 +67,7 @@ debug:
 # Call as: make cleanall
 .PHONY: cleanall
 cleanall:
-	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o $(RELDIR)/*.exe $(OBJDIR)/mod_utility_version.f90
+	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o $(RELDIR)/*.exe $(OBJDIR)/mod_technical_version.f90
 
 .PHONY: cleanmain
 cleanmain:

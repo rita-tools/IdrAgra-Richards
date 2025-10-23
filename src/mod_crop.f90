@@ -5,7 +5,7 @@ use mod_logger, only: loge, logi, logw
 use mod_spacetime, only: get_daylight_hrs, is_leap, update_doy
 use mod_decision_tables, only: consult_decision_table
 use mod_settings, only: opts, pars, arg
-use mod_soil, only: cell_information
+use mod_cell, only: cell_information
 implicit none
 private
 public :: update_crop_status, initialize_crop_ts, crop_time_series, set_starting_crops
@@ -31,7 +31,7 @@ subroutine initialize_crop_ts(c_ts)
     allocate(c_ts%id        (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%gdd       (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%root_z    (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%kc_b       (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%kc_b      (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%lai       (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%height    (0:opts%sim_length, opts%tot_cells))
     allocate(c_ts%cn_pheno  (0:opts%sim_length, opts%tot_cells))

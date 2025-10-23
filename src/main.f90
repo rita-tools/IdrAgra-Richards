@@ -18,7 +18,7 @@
 !   1- simulation settings:     pars%, opts%, paths%                            they mostly come from the idragraparameters.txt file
 !   2- command line arguments:  arg%
 !   3- "databases*":            crop_db%, irr_db%, soil_db%, land_db%           *i.e. crop/irr. methods/soil/landuse parameters storages; todo: consider renaming
-!   4- technical:               delimiter (\\ or /), os
+!   4- technical:               delimiter (\\ or /), os, VERSION
 
 ! Other variables can be public at the module level if they're used extensively in that module, but not elsewhere
 !   (e.g. cn_table in mod_runoff.f90, dtbls in mod_decision_tables.f90)
@@ -26,14 +26,16 @@
 ! Aside from these cases, variables should be explicitly passed to procedures.
 
 program main
-use mod_utility ! for some reason using "only: VERSION, rk, ..." doesn't compile, although other modules work fine doing that. todo: investigate
+use mod_technical ! for some reason using "only: VERSION" doesn't compile, although other modules work fine doing that. todo: investigate
+use mod_utility, only: rk, itop, pause_and_stop, get_sim_duration
 use mod_initialization, only: initialize_sim, print_parameters, print_initial_condition, pad_data_for_warmup
 use mod_crop, only: crop_time_series, set_starting_crops
 use mod_sim_loop, only: execute_sim_loop
 use mod_output, only: print_final_condition, prepare_output_files, close_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
-use mod_soil, only: soil_status, cell_information
+use mod_soil, only: soil_status
+use mod_cell, only: cell_information
 use mod_technical, only: init_fp
 use mod_logger, only: log_info, log_level, logi, loge, logw
 implicit none

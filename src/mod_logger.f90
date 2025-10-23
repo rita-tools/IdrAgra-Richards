@@ -30,7 +30,7 @@ subroutine logi(msg, date, cell, lyr_n, hour)
     call print_log(log_info, 'I', msg, date, cell, lyr_n, hour)
 end subroutine
 
-! Core implementation for the scalar-message version
+! Core log-printing subroutine
 subroutine print_log(level, prefix, msg, date, cell, lyr_n, hour)
     integer,          intent(in) :: level
     character(len=1), intent(in) :: prefix

@@ -1,5 +1,5 @@
 module mod_sim_loop
-use mod_soil, only: soil_status, cell_information
+use mod_cell, only: cell_information
 use mod_settings, only: opts, pars, arg
 use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
@@ -9,13 +9,14 @@ use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_control_cell_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db, soil_db
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
-use mod_soil, only: soil_status, cell_information, switch_paddy_condition
+use mod_soil, only: soil_status
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
 implicit none
 private
 public :: execute_sim_loop
+
 contains
 
 subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
@@ -29,7 +30,6 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
     real(rk), allocatable :: h_irr_day(:), dtbls_args(:)
     character(len=10) :: date
     logical, save :: warming_up
-    logical :: sow, harvest
 
     if (opts%needs_warmup) then
         warming_up = .true.
@@ -84,12 +84,7 @@ subroutine execute_sim_loop(w_ts, c_ts, soil, cell)
 
             ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
             call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, date, &
-                                   & c, d, cell(c)%soil_id(), cell(c)%landuse_id, doy, c_ts, sow, harvest       )
-
-            ! If rice was sown or harvested, switches the active soil id between normal and paddy-fied
-            if (sow.and.c_ts%id(d,c)==9 .or. harvest.and.c_ts%id(d-1,c)==9) then
-                call switch_paddy_condition(date, c, sow, harvest, cell(c), soil(c))
-            end if
+                                   & c, d, cell(c)%soil_id(), cell(c)%landuse_id, doy, c_ts                     )
 
             ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
             call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id(), date, c, soil(c)%lyr, soil(c)%t_average)

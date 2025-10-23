@@ -5,7 +5,7 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 
-public :: VERSION, rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
+public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
         & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, btoa,      &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
@@ -20,9 +20,6 @@ integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
 real(rk), parameter :: no_value = -9999._rk ! useful in merge() statements when arguments "must be the same type and kind"
 integer, parameter :: no_value_i = -9999
 real(rk), parameter :: pi = acos(-1._rk)
-
-! Github version. Will be set at compilation time (see Makefile).
-character(len=*), parameter :: VERSION = "unknown"
 
 interface add_padding
     module procedure add_padding_int, add_padding_real
@@ -557,7 +554,7 @@ pure subroutine clean_whitespace(string)
 !    call replace_char(string, char(13), ' ')
 !    call replace_char(string, char(10), ' ')
 
-    ! More extreme version: remove all non-printable ascii characters: <32 and >126
+    ! More extreme version: removes all non-printable ascii characters: <32 and >126
     do i = 1, len(string)
         c = iachar(string(i:i))
         if (c < 32 .or. c > 126) string(i:i) = ' '

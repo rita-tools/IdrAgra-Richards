@@ -9,7 +9,8 @@ use mod_crop, only: crop_time_series, initialize_crop_ts
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
-use mod_soil, only: soil_status, cell_information
+use mod_soil, only: soil_status
+use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 implicit none
 private

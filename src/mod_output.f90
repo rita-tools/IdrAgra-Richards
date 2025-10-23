@@ -1,9 +1,11 @@
 module mod_output
-use mod_soil, only: soil_status, cell_information
+use mod_technical, only: VERSION
+use mod_soil, only: soil_status
+use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db, land_db
-use mod_utility, only: rk, itop, ftop, VERSION, check_optional_flag, itoa, ftoa, btoa, no_value_i
+use mod_utility, only: rk, itop, ftop, check_optional_flag, itoa, ftoa, btoa, no_value_i
 use mod_crop, only: crop_time_series
 use mod_logger, only: loge, logw, logi
 implicit none
@@ -207,19 +209,17 @@ pure integer function set_starting_column(is_paddy, n_fixed, n_norm, cols_per_la
   end if
 end function set_starting_column
 
-pure integer function n_norm_from_soil_id(sid) result(n)
-  use mod_databases, only: soil_db
-  use mod_utility,  only: no_value_i
-  integer, intent(in) :: sid
-  integer :: base_id
-  ! If we're on a paddy profile, original_id points to the normal one.
-  if (soil_db(sid)%is_paddy .and. soil_db(sid)%original_id /= no_value_i) then
-     base_id = soil_db(sid)%original_id
-  else
-     base_id = sid
-  end if
-  n = soil_db(base_id)%num_layers
-end function n_norm_from_soil_id
+pure function get_n_lyrs_norm(s_id) result(n_lyrs_norm)
+    integer, intent(in) :: s_id
+    integer :: n_lyrs_norm, base_id
+    ! If we're on a paddy profile, original_id points to the normal one.
+    if (soil_db(s_id)%is_paddy .and. soil_db(s_id)%original_id /= no_value_i) then
+        base_id = soil_db(s_id)%original_id
+    else
+        base_id = s_id
+    end if
+    n_lyrs_norm = soil_db(base_id)%num_layers
+end function get_n_lyrs_norm
 
 subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
@@ -253,7 +253,7 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
 
         n_layers = size(soil(cell)%lyr)
         is_paddy = soil_db(s_id(cell))%is_paddy
-        start_col = set_starting_column(is_paddy, n_fixed_cols, n_norm_from_soil_id(s_id(cell)), cols_per_layer)
+        start_col = set_starting_column(is_paddy, n_fixed_cols, get_n_lyrs_norm(s_id(cell)), cols_per_layer)
 
         ! layer group k = 0..n_cur-1, columns are 4 each
         do lyr_n = 1, n_layers
@@ -317,7 +317,7 @@ subroutine write_control_cell_moisture(dos, date, soil, s_id)
 
         n_layers = size(soil(cell)%lyr)
         is_paddy = soil_db(s_id(cell))%is_paddy
-        start_col = set_starting_column(is_paddy, n_fixed_cols, n_norm_from_soil_id(s_id(cell)), cols_per_layer)
+        start_col = set_starting_column(is_paddy, n_fixed_cols, get_n_lyrs_norm(s_id(cell)), cols_per_layer)
 
         do lyr_n = 1, n_layers
             k = start_col + cols_per_layer*(lyr_n-1)

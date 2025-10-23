@@ -4,7 +4,7 @@ use, intrinsic :: ieee_arithmetic
 use, intrinsic :: ieee_exceptions
 implicit none
 private
-public :: get_cwd, init_fp, os, delimiter, get_os_information
+public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -17,6 +17,9 @@ end interface
 
 character(len=7) :: os
 character(len=2) :: delimiter
+
+! Github version. Will be set at compilation time (see Makefile).
+character(len=*), parameter :: VERSION = "unknown"
 
 contains
 
