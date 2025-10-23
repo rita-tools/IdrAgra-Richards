@@ -7,7 +7,7 @@ private
 
 public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
         & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
-        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, btoa,      &
+        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, btoa, add_to_array, &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
         & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, splice_real
@@ -43,6 +43,10 @@ end interface
 
 interface array_to_string
     module procedure array_to_string_int, array_to_string_real, array_to_string_string
+end interface
+
+interface add_to_array
+    module procedure add_int_to_array, add_real_to_array, add_string_to_array, add_bool_to_array
 end interface
 
 contains
@@ -1415,5 +1419,53 @@ pure function array_to_string_string(a, sep, prefix, suffix) result(s)
     end do
     s = s // suf
 end function array_to_string_string
+
+function add_int_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    integer, intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    write(newval(n+1), '(I0)') x
+end function
+
+function add_real_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    real(rk), intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    write(newval(n+1), '(F10.4)') x
+end function
+
+function add_string_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    character(len=*), intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    newval(n+1) = trim(x)
+end function add_string_to_array
+
+function add_bool_to_array(val, x) result(newval)
+    character(len=*), allocatable, intent(in) :: val(:)
+    logical, intent(in) :: x
+    character(len=len(val)), allocatable :: newval(:)
+    integer :: n
+    n = size(val)
+    allocate(newval(n+1))
+    if (n > 0) newval(1:n) = val
+    if (x) then
+        newval(n+1) = 'TRUE'
+    else
+        newval(n+1) = 'FALSE'
+    end if
+end function add_bool_to_array
 
 end module mod_utility

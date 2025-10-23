@@ -98,7 +98,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
         l_id = cell_i(c)%landuse_id
         if (size(land_db(l_id)%crop_ids) == 0) cycle ! no crops need to be sown --> starting condition is necessarily baresoil (default)
 
-        s_id = cell_i(c)%soil_id()
+        s_id = cell_i(c)%soil_id
         doy = opts%start_date%doy
         year = opts%start_date%year
         is_growing = .false.
@@ -146,16 +146,15 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     call logi("Initial crop condition set!")
 end subroutine set_starting_crops
 
-subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts, sowing, harvesting)
+subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c, d, s_id, l_id, doy, c_ts)
     real(rk), intent(in) :: temp_max, temp_min, latitude
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: s_id, l_id, doy, c, d
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(inout) :: c_ts
-    logical, intent(out) :: sowing, harvesting
 
     real(rk) :: gdd, vern_days
-    logical :: is_growing
+    logical :: is_growing, sowing
     integer :: c_id
 
     ! Todo: define the difference between sowing and emergence. Is the crop "growing" right after sowing? Or is there a "germinating" stage?
@@ -170,7 +169,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     is_growing = c_ts%is_growing(d-1,c)
 
     ! Checks whether to sow or harvest the crop, updates c_ts and c_id accordingly
-    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing, harvesting)
+    call sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
     if (c_id == 0) return ! leaves the subroutine if the soil became (or remained) bare
     if (sowing) then; c_ts%id(d,c) = c_id; return; end if ! Also leaves if the crop just got sown - todo: this is for consistency with v2, but is it the best way to deal with this? Consider reverting.
 
@@ -188,15 +187,16 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbls_args, date, c,
     c_ts%vern_days(d,c) = vern_days
 end subroutine update_crop_status
 
-subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing, harvesting)
+subroutine sow_and_harvest(is_growing, dtbls_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
     logical, intent(in) :: is_growing
     real(rk), intent(in) :: dtbls_args(:)
     integer, intent(in) :: d, c, l_id, doy, s_id
     character(len=10), intent(in) :: date
     integer, intent(inout) :: c_id
     type(crop_time_series), intent(inout) :: c_ts
-    logical, intent(out) :: sowing, harvesting
+    logical, intent(out) :: sowing
 
+    logical :: harvesting
     integer :: next_c_id
     call find_next_crop_id(l_id, doy, next_c_id)
 

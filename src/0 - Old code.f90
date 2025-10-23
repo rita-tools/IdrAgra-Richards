@@ -19,15 +19,15 @@ subroutine switch_paddy_condition(date, cell_id, sowing_rice, harvesting_rice, c
     logical :: found
 
     if (sowing_rice) then
-        old_id = cell_info%soil_id_normal
+        old_id = cell_info%soil_id
         cell_info%use_paddy = .true.
         if (cell_info%soil_id_paddy == no_value_i) then
 
             ! Tries to look for an existing soil within soil_db that is the "paddy-fied" version of the current one
-            call look_for_paddy_version(cell_info%soil_id_normal, cell_info%soil_id_paddy, found)
+            call look_for_paddy_version(cell_info%soil_id, cell_info%soil_id_paddy, found)
 
             ! If no adeguate soil is found, creates it and appends it to soil_db
-            if (.not. found) call generate_paddy_version(cell_info%soil_id_normal, cell_info%soil_id_paddy)
+            if (.not. found) call generate_paddy_version(cell_info%soil_id, cell_info%soil_id_paddy)
 
         end if
         call logi("Sowing rice; switching soil from id"//itop(old_id)//"to id"//itop(cell_info%soil_id_paddy), date, cell_id)
@@ -36,11 +36,11 @@ subroutine switch_paddy_condition(date, cell_id, sowing_rice, harvesting_rice, c
     if (harvesting_rice) then
         old_id = cell_info%soil_id_paddy
         cell_info%use_paddy = .false.
-        call logi("Harvested rice; switching soil from id"//itop(old_id)//"to id"//itop(cell_info%soil_id_normal), date, cell_id)
+        call logi("Harvested rice; switching soil from id"//itop(old_id)//"to id"//itop(cell_info%soil_id), date, cell_id)
     end if
 
     ! Transfers the soil status to a profile with different layers
-    new_id = cell_info%soil_id()
+    new_id = cell_info%soil_id
     call transfer_soil_status(old_id, new_id, soil_stat)
 
 end subroutine switch_paddy_condition

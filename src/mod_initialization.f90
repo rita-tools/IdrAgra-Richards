@@ -122,7 +122,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
                 first_iteration = .false.
             end if
 
-            s_id = cell_info(c)%soil_id()
+            s_id = cell_info(c)%soil_id
             n_layers = soil_db(s_id)%num_layers
             do i = 1, n_layers
                 theta(i) = soil_db(s_id)%t_fc(i)
@@ -157,7 +157,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
             read(tokens(2:n_tokens), *) theta(1:n_tokens-1)
             theta(n_tokens:9) = no_value
 
-            s_id = cell_info(cell_n)%soil_id()
+            s_id = cell_info(cell_n)%soil_id
             n_layers = soil_db(s_id)%num_layers
             if (n_layers /= n_tokens-1) then
                 call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
@@ -199,7 +199,7 @@ subroutine import_cell_info(cell)
 
     ! initializes all fields to default values
     do i = 1, max_cell_id
-        cell(i)%soil_id_normal = 0
+        cell(i)%soil_id = 0
         cell(i)%landuse_id = 0
         cell(i)%district_id = 0
         cell(i)%irr_method = 0
@@ -213,7 +213,7 @@ subroutine import_cell_info(cell)
     do
         read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
-        cell(cell_id)%soil_id_normal = soil_id
+        cell(cell_id)%soil_id = soil_id
         cell(cell_id)%district_id = district_id
         cell(cell_id)%landuse_id = landuse_id
         cell(cell_id)%slope = slope
