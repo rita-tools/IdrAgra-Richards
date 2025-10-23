@@ -19,9 +19,6 @@ type parameters
     integer :: cropcoeff_padding !
     integer :: cropcoeff_mov_mean!
     integer :: rand_sow_days     ! number of days of window for sowing date randomization
-    real(rk) :: hardpan_depth = no_value
-    real(rk) :: hardpan_thickness = no_value
-    real(rk) :: hardpan_coeff = no_value
 end type
 type(parameters) :: pars          !GLOBAL VARIABLE!
 
@@ -287,12 +284,6 @@ subroutine read_settings_file(filename, opt, par, pth)
                 call assign_value(val, par%cropcoeff_mov_mean)
             case('randsowdayswind')
                 call assign_value(val, par%rand_sow_days)
-            case('hardpan_depth')
-                call assign_value(val, par%hardpan_depth)
-            case('hardpan_thickness')
-                call assign_value(val, par%hardpan_thickness)
-            case('hardpan_coeff')
-                call assign_value(val, par%hardpan_coeff)
 
             ! ########## Paths ##########
             case('outputpath')

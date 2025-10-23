@@ -15,8 +15,6 @@ public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_dat
 
 type soil_properties_database
     integer :: id
-    logical :: is_paddy = .false.         ! If .true., the profile includes a puddled layer and is suitable to simulate a flooded paddy scenario
-    integer :: original_id = no_value_i   ! Helps tracing a paddy soil back to the original db entry
     integer :: num_layers                 ! number of layers in the profile.
     integer :: cn_group                   ! used in CN table. A=1, B=2, C=3, D=4.
     real(rk), allocatable :: thickness(:) ! thickness of the layer (mm). Size is equal to the number of layers.

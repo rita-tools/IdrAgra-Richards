@@ -63,30 +63,18 @@ subroutine gather_output_info(cell_i, files_list)
     type(cell_information), intent(in) :: cell_i(:)
     type(output_file), allocatable, intent(out) :: files_list(:)
 
-    integer :: i, c, j, n_norm, n
-    character(len=:), allocatable :: cols(:), suf
+    integer :: i, c, j, num_layers, n
+    character(len=:), allocatable :: cols(:)
     character(len=64) :: name
 
-
     allocate(files_list(0))
-    allocate(reserved_layers(opts%tot_cells)) ! todo: should be size(opts%control_cells), but that would require more careful indexing in write_balance() and write_control_cell_moisture()
-    reserved_layers(:) = 0
 
     ! control-cells files
     do i = 1, size(opts%control_cells)
         c = opts%control_cells(i)
 
         ! Calculates how many layers to reserve columns for in output files
-        ! if rice is grown, adds a second set of layers to use during paddy state
-        n_norm = soil_db(cell_i(c)%soil_id_normal)%num_layers
-        reserved_layers(c) = n_norm
-        if (any(land_db(cell_i(c)%landuse_id)%crop_ids == 9)) then
-            if (cell_i(c)%soil_id_paddy /= no_value_i) then
-                reserved_layers(c) = reserved_layers(c) + soil_db(cell_i(c)%soil_id_paddy)%num_layers
-            else
-                reserved_layers(c) = reserved_layers(c)*2 + 2 ! extra two layers due to hardpan + possible extra if it splits an existing layer
-            end if
-        end if
+        num_layers = soil_db(cell_i(c)%soil_id)%num_layers
 
         name = ('pheno_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'date', 'is_growing', 'crop id', 'GDD', 'height (m)', &
@@ -96,18 +84,11 @@ subroutine gather_output_info(cell_i, files_list)
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
                &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
-        do j = 1, reserved_layers(c)
-            if (j > n_norm) then
-                suf = '_paddy'
-                n = j - n_norm
-            else
-                suf = ''
-                n = j
-            end if
-            cols = [cols, 'Theta'//itoa(n)//suf//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(n)//suf//'(mm)']
-            cols = [cols, 'Tran.'//itoa(n)//suf//'(mm)']
-            cols = [cols, 'Perc.'//itoa(n)//suf//'(mm)']
+        do j = 1, num_layers
+            cols = [cols, 'Theta'//itoa(n)//'(m3/m3)']
+            cols = [cols, 'Wcont.'//itoa(n)//'(mm)']
+            cols = [cols, 'Tran.'//itoa(n)//'(mm)']
+            cols = [cols, 'Perc.'//itoa(n)//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
@@ -194,33 +175,6 @@ subroutine open_output_file(i)
     write(unit, *) trim(columns_string)
 end subroutine open_output_file
 
-! Decides the starting column index for writing layer data in output files,
-! so that when the number of layers changes (e.g. due to paddy switching) all layer data is shifted to unoccupied columns.
-! todo: eventually, the original columns could be filled with weighted averages of the new layers, instead of just leaving them blank.
-pure integer function set_starting_column(is_paddy, n_fixed, n_norm, cols_per_layer) result(start_idx)
-  logical, intent(in) :: is_paddy
-  integer, intent(in) :: n_fixed, n_norm, cols_per_layer
-  if (is_paddy) then
-     ! Fixed columns + full normal-layer block; paddy starts here
-     start_idx = n_fixed + 1 + cols_per_layer * n_norm
-  else
-     ! Normal runs immediately after fixed columns
-     start_idx = n_fixed + 1
-  end if
-end function set_starting_column
-
-pure function get_n_lyrs_norm(s_id) result(n_lyrs_norm)
-    integer, intent(in) :: s_id
-    integer :: n_lyrs_norm, base_id
-    ! If we're on a paddy profile, original_id points to the normal one.
-    if (soil_db(s_id)%is_paddy .and. soil_db(s_id)%original_id /= no_value_i) then
-        base_id = soil_db(s_id)%original_id
-    else
-        base_id = s_id
-    end if
-    n_lyrs_norm = soil_db(base_id)%num_layers
-end function get_n_lyrs_norm
-
 subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
@@ -229,7 +183,6 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     real(rk), intent(in) :: h_irr_day(:)
 
     integer :: cell, lyr_n, n_fixed_cols, n_res, n_layers, start_col, k, cols_per_layer, i
-    logical :: is_paddy
     character(len=32), allocatable :: out(:)
 
     n_fixed_cols = 8 ! number of columns non-layer-related (this number must match the number of fixed columns written below (Out(1..x)))
@@ -252,8 +205,6 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
         out(8) = ftoa(sum(soil(cell)%h_e_24))                                              ! evaporation (mm)
 
         n_layers = size(soil(cell)%lyr)
-        is_paddy = soil_db(s_id(cell))%is_paddy
-        start_col = set_starting_column(is_paddy, n_fixed_cols, get_n_lyrs_norm(s_id(cell)), cols_per_layer)
 
         ! layer group k = 0..n_cur-1, columns are 4 each
         do lyr_n = 1, n_layers
