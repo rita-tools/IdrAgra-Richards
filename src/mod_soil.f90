@@ -1,13 +1,8 @@
-! Temporary modules to hold types that where originally in mod_initialization but were needed in modules that must be loaded before it.
 module mod_soil
-    use mod_utility, only: rk, no_value_i, splice_real, append_real, itop, itoa, no_value
-    use mod_logger, only: logi, logw, loge
-    use mod_databases, only: soil_db, soil_properties_database, fill_missing_n_brooks
-    use mod_settings, only: pars
-    use mod_cell, only: cell_information
+    use mod_utility, only: rk
     implicit none
     private
-    public :: soil_layer_status, soil_status, switch_paddy_condition
+    public :: soil_layer_status, soil_status
 
 type soil_layer_status
     real(rk) :: h_                        ! current water content in the layer (mm)
@@ -27,9 +22,5 @@ type soil_status
     real(rk) :: h_runoff                ! Runoff in the current day
     type(soil_layer_status), allocatable :: lyr (:)
 end type
-
-contains
-
-
 
 end module mod_soil

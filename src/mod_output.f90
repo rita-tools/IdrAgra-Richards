@@ -191,22 +191,6 @@ subroutine open_output_file(i)
     write(unit, *) trim(columns_string)
 end subroutine
 
-subroutine print_final_condition(soil_stat)
-    type(soil_status), intent(in) :: soil_stat(:)
-    integer :: i, j
-    call logi("Printing final condition for control cell(s)...")
-    do i = 1, opts%tot_cells
-        if (is_control_cell(i)) then ! only prints condition if cell ID is found within options%control_cells()
-            print *, ''
-            print *, "Cell", itop(i)
-            print *, "Pond height:", ftop(soil_stat(i)%h_pond)
-            do j = 1, size(soil_stat(i)%lyr)
-                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h_)
-            end do
-        end if
-    end do
-end subroutine print_final_condition
-
 subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
