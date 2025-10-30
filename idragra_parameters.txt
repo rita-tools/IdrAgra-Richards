@@ -91,16 +91,16 @@ CanopyResistance  = 70.039
 ########## Input files ##########
 
 # Input folders' paths [WeatherPath, SoilPath, LandusePath, IrrigationPath, UnitsPath, CropsPath]
-WeatherPath    = Weather\\
-SoilPath       = Soil\\
-LandusePath    = Landuse\\
-IrrigationPath = Irrigation\\
-UnitsPath      = Irrigation\\Units\\
-CropsPath      = Crop\\
+WeatherPath    = Input\\Weather\\
+SoilPath       = Input\\Soil\\
+LandusePath    = Input\\Landuse\\
+IrrigationPath = Input\\Irrigation\\
+UnitsPath      = Input\\Irrigation\\Units\\
+CropsPath      = Input\\Crop\\
 
-SoilDB         = soil_db.txt
-LandDB         = landuse_db.txt
-CellInfo       = cell_info.txt
+SoilDB         = soil_db.txt		# Located within SoilPath
+LandDB         = landuse_db.txt		# Located within LandusePath
+CellInfo       = Input\\cell_info.txt
 
 # Weather variables file names
 MaxHumidity    = hum_max.txt
@@ -111,7 +111,7 @@ Rain           = rain.txt
 Radiation      = rad.txt
 WindSpeed      = wind.txt
 
-DecisionTables = decision_table_new.txt
+DecisionTables = Input\\decision_table_new.txt
 
 # IrrMethFileName: file, located in irrigation folder, in which irrigation methods filenames are stored (default: irrmethods.txt)
 IrrMethFileName = irrmethods.txt

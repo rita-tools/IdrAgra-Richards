@@ -28,9 +28,9 @@
 program main
 use mod_technical ! for some reason using "only: VERSION" doesn't compile, although other modules work fine doing that. todo: investigate
 use mod_utility, only: rk, itop, pause_and_stop, get_sim_duration
-use mod_initialization, only: initialize_sim, print_parameters, print_initial_condition, pad_data_for_warmup
+use mod_interop_init, only: initialize_sim, print_parameters, print_initial_condition, pad_data_for_warmup
 use mod_crop, only: crop_time_series, set_starting_crops
-use mod_sim_loop, only: execute_sim_loop
+use mod_sim_loop, only: run_one_day
 use mod_output, only: print_final_condition, prepare_output_files, close_output_files
 use mod_weather, only: weather_time_series
 use mod_settings, only: arg, look_for_command_arguments, print_arguments_help, opts
@@ -109,7 +109,7 @@ implicit none
     print *, ''
 
     ! Actually runs the simulation (including warmup) + fills output files
-    call execute_sim_loop(weather_ts, crop_ts, soil_st, cell_i)
+    call run_one_day(weather_ts, crop_ts, soil_st, cell_i)
 
     print *, ''
     print*, "======================================================================="

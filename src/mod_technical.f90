@@ -4,7 +4,7 @@ use, intrinsic :: ieee_arithmetic
 use, intrinsic :: ieee_exceptions
 implicit none
 private
-public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION
+public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION, c_to_f_string
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -67,5 +67,16 @@ subroutine init_fp()
   ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
   ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
 end subroutine
+
+pure function c_to_f_string(carr) result(s)
+  use iso_c_binding
+  character(kind=c_char), intent(in) :: carr(:)
+  integer :: n
+  character(len=:), allocatable :: s
+
+  n = findloc(carr, c_null_char, dim=1); if (n==0) n = size(carr)+1
+  allocate(character(len=n-1) :: s)
+  if (n>1) s = transfer(carr(1:n-1), repeat(' ', n-1))
+end function
 
 end module mod_technical

@@ -1,43 +1,49 @@
-module mod_initialization
+module mod_interop_init
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
 use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace, array_to_string
-use mod_technical, only: get_os_information
+use mod_technical, only: get_os_information, c_to_f_string
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db
-use mod_crop, only: crop_time_series, initialize_crop_ts
+use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg
 use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
+use iso_c_binding
+use mod_output, only: prepare_output_files
 implicit none
 private
-public :: initialize_sim, opts, cell_information, soil_status, irr_schedule &
-        & , print_initial_condition, print_parameters, pad_data_for_warmup
+public :: initialize_sim, soil_status, print_initial_condition, print_parameters, w_ts, c_ts, soil, cell
 
-! used in simulation mode 4 (todo: implement)
-type irrigation_schedule
-    character(len=10), allocatable :: dates(:)
-    real(rk), allocatable :: h_irr(:)
-end type
-type(irrigation_schedule), allocatable :: irr_schedule !GLOBAL VARIABLE!
+type(weather_time_series) :: w_ts
+type(crop_time_series) :: c_ts
+type(soil_status), allocatable :: soil(:)
+type(cell_information), allocatable :: cell(:)
 
 contains
 
-subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
-    type(weather_time_series), intent(out) :: weather_ts
-    type(crop_time_series), intent(out) :: crop_ts
-    type(soil_status), allocatable, intent(out) :: soil(:)
-    type(cell_information), allocatable, intent(out) :: cell(:)
+subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
+    character(kind=c_char), intent(in) :: sim_path_c(*) ! C string (null-terminated)
+
+    character(len=:), allocatable :: sim_path
+    integer :: i0
     character(len=32) :: options_file
 
-    if (arg%custom_filename) then
-        options_file = arg%options_file
-    else
+    ! Convert C string to Fortran string
+    i0 = 1
+    do while (sim_path_c(i0) /= c_null_char)
+      i0 = i0 + 1
+    end do
+    sim_path = c_to_f_string(sim_path_c(1:i0-1))
+
+!    if (arg%custom_filename) then
+!        options_file = arg%options_file
+!    else
         options_file = 'idragra_parameters.txt'
-    end if
+!    end if
 
     ! Create global variables "delimiter" ("\\" or "/") and "os" (e.g. "Windows").
     call get_os_information()
@@ -61,15 +67,15 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! imports information about each cell (soil_id, coordinates, landuse, etc.)
     print *, ''
     call logi('Importing cell information...')
-    call import_cell_info(cell)
+    call import_cell_info()
     opts%tot_cells = size(cell)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     ! reads weather data from input files and calculates weather_ts%et0
     print *, ''
     call logi('Importing weather time series...')
-    call read_weather_ts(weather_ts)
-    call calc_et0(cell(:)%latitude, cell(:)%altitude, weather_ts)
+    call read_weather_ts(w_ts)
+    call calc_et0(cell(:)%latitude, cell(:)%altitude, w_ts)
     call logi('Weather time series succesfully imported!')
 
     ! if needed, corrects the kcb values in the crop database to better reflect local climate
@@ -78,7 +84,7 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     ! builds crop time series (LAI, kcb...) for each cell
     print *, ''
     call logi('Allocating crop time series...')
-    call initialize_crop_ts(crop_ts)
+    call initialize_crop_ts(c_ts)
     call logi('Crop time series succesfully allocated!')
 
     ! fills the cn_table variable (local to mod_runoff)
@@ -95,7 +101,24 @@ subroutine initialize_sim(weather_ts, crop_ts, soil, cell)
     call logi('Importing decision tables...')
     call import_decision_tables(paths%dtbls)
     call logi('Decision tables succesfully imported!')
-end subroutine initialize_sim ! --> goes back to main.f90
+
+    ! Pads data for warmup period if needed
+    if (opts%needs_warmup) call pad_data_for_warmup(w_ts, c_ts)
+
+    ! Runs a barebones version of update_crop_status to have a reasonable crop status on the first day of simulation
+    call set_starting_crops(cell, w_ts%temp_max, w_ts%temp_min, c_ts)
+
+    ! Opens all output files needed for this simulation
+    call prepare_output_files(cell)
+
+end subroutine initialize_sim
+
+subroutine get_sim_info(sim_length, warmup_days) bind(c, name = "get_sim_info")
+    integer(c_int), intent(out) :: sim_length, warmup_days
+
+    sim_length = opts%sim_length
+    warmup_days = opts%warmup_days
+end subroutine get_sim_info
 
 ! Initializes the soil_stat variable for each cell, according to user options
 subroutine set_initial_moisture_condition(soil_stat, cell_info)
@@ -172,8 +195,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
     end do
 end subroutine set_initial_moisture_condition
 
-subroutine import_cell_info(cell)
-    type(cell_information), allocatable, intent(out) :: cell(:)
+subroutine import_cell_info
     integer :: cell_id, soil_id, district_id, landuse_id, irr_method
     integer :: unit, iostat, i, max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude
@@ -274,4 +296,4 @@ subroutine print_initial_condition
     print *, "Actually, this feature is yet to be implemented!"
 end subroutine print_initial_condition
 
-end module mod_initialization
+end module mod_interop_init
