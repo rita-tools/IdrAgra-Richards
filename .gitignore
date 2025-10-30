@@ -3,3 +3,5 @@ obj
 Output
 release
 Risaia v3.xlsx
+*.mod
+*.o
