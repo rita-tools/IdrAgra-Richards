@@ -2,13 +2,14 @@ from pathlib import Path
 import os, ctypes as ct
 
 HERE = Path(__file__).resolve().parent
-print (HERE)
 DLL_DIR = (HERE / ".." / "release" / "lib").resolve()
 
-#_mingw = None
-#if hasattr(os, "add_dll_directory") and os.path.isdir(r"C:\msys64\mingw64\bin"):
-#    _mingw = os.add_dll_directory(r"C:\msys64\mingw64\bin")  # keep in a global so it doesn't get GC'd
+# Makes sure that os has access to mingw64/bin [Is this needed to access the ctypes-cdll library?]
+_mingw = None
+if hasattr(os, "add_dll_directory") and os.path.isdir(r"C:\msys64\mingw64\bin"):
+    _mingw = os.add_dll_directory(r"C:\msys64\mingw64\bin")
 
+# Loads the idragra library specifying that it follows the C calling convention
 idragra = ct.CDLL(str(DLL_DIR / "idragra.dll"))
 
 
