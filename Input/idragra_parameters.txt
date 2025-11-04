@@ -1,9 +1,9 @@
 ################ Input file for IdrAgra ################
-#						       #
+#                                                      #
 #      Note: lines starting with <#> are comments      #
 #             Note: use "\\" as delimiter              #
 #          (e.g. desktop\\folder\\file.txt)            #
-# 						       #
+#                                                      #
 ########################################################
 
 ########## Settings ##########

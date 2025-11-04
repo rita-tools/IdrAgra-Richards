@@ -1,15 +1,17 @@
+# Used to compile the fortran code into an exe or dll
+
 .PHONY: default all exe dll dist debug cleanall cleanmain cleanlib
 
 APPNAME = idragra_v3
-SRCDIR  = src
+SRCDIR  = src/Fortran
 OBJDIR  = obj
 RELDIR  = release
 
 FC = gfortran
 
 # Flags (keep your debug/opt logic)
-ifdef debug
-  FFLAGS = -ggdb -O0 -fimplicit-none -Wall
+ifdef debug # these flags are used when "debug = 1" is specified, e.g. "make debug=1", "make dll debug=1"
+  FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized
 else
   FFLAGS = -O2 -Wall
 endif
@@ -29,7 +31,7 @@ APP_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(FILES))
 LIB_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(LIB_FILES))
 
 APP_EXE = $(RELDIR)/bin/$(APPNAME).exe
-DLL     = $(RELDIR)/lib/idragra.dll
+DLL     = $(RELDIR)/idragra.dll
 IMPLIB  = $(OBJDIR)/libidragra.dll.a
 
 # Ensure dirs exist

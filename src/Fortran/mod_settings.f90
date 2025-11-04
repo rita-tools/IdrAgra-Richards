@@ -204,7 +204,7 @@ subroutine read_settings_file(filename, opt, par, pth)
 
     call get_work_folder_name(opt%proj_name)
 
-    open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
+    open(newunit=unit, file=trim("Input"//trim(delimiter)//filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file does not exist.')
         call pause_and_stop

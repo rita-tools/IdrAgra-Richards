@@ -7,7 +7,7 @@ use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: opts, pars, paths, read_user_options, arg
+use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
@@ -39,14 +39,18 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     end do
     sim_path = c_to_f_string(sim_path_c(1:i0-1))
 
-!    if (arg%custom_filename) then
-!        options_file = arg%options_file
-!    else
-        options_file = 'idragra_parameters.txt'
-!    end if
-
     ! Create global variables "delimiter" ("\\" or "/") and "os" (e.g. "Windows").
     call get_os_information()
+
+    ! Looks for command line arguments and stores them in global variable 'arg'
+    call look_for_command_arguments()
+    if (arg%help) call print_arguments_help
+
+    if (arg%custom_filename) then
+        options_file = arg%options_file
+    else
+        options_file = 'idragra_parameters.txt'
+    end if
 
     ! reads simulation options as well as user-defined parameters
     call logi('Reading '//trim(options_file)//'...')

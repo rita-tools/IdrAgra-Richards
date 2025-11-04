@@ -3,6 +3,9 @@ from pathlib import Path
 
 LOG_PATH = (Path(__file__).resolve().parent / ".." / "log.txt")
 
+def is_in_venv():
+    return sys.prefix != sys.base_prefix
+
 def tee_stream(src, console, log_fh):
     # read as bytes to avoid encoding surprises
     while True:
@@ -49,6 +52,16 @@ def main():
     print(f"PARENT: worker exited with code {rc}")
     # Optionally propagate exit code:
     sys.exit(rc)
+
+if is_in_venv():
+    print("PARENT: running inside a virtual environment.", flush=True)
+else:
+    print("PARENT: running outside a virtual environment.", flush=True)
+    print("PARENT: Do you still want to proceed? (y/n): ", end="", flush=True)
+    answer = input().strip().lower()
+    if answer != "y":
+        print("PARENT: Exiting as per user request.", flush=True)
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

@@ -120,7 +120,6 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
     d = d + 1
     call update_doy(doy, year, warming_up)
-    call flush(output_unit)
 end subroutine run_one_day
 
 ! Acts as a link between the simulation loop and the output module.

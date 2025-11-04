@@ -2,7 +2,7 @@ from pathlib import Path
 import os, ctypes as ct, time, sys
 
 start_time = time.time()
-print("WORKER: starting…", flush=True)
+print("WORKER: starting...", flush=True)
 
 HERE = Path(__file__).resolve().parent
 DLL_DIR = (HERE / ".." / "release" / "lib").resolve()

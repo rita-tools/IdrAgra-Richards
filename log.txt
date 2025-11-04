@@ -1,4 +1,4 @@
-WORKER: starting…
+WORKER: starting...
 [32m[I][0m: Reading idragra_parameters.txt...
 [33m[W][0m: The specified output directory ("Output\\") already exists and will be overwritten.
  Press any key if you whish to continue.
@@ -11,7 +11,7 @@ WORKER: starting…
 [32m[I][0m: Reading databases...
 [32m[I][0m: Imported parameters for 3 soil profiles
 [32m[I][0m: Imported parameters for 7 landuse classes
-[32m[I][0m: Imported parameters for 9 crops
+[32m[I][0m: Imported parameters for 4 crops
 [33m[W][0m: In the developement table of crop "maize_clas" there are some kc_b values below kc_min (0.1750; see the parameters file). Whenever this would lead to kc_b < kc_min, kc_min will be used instead.
 [33m[W][0m: In the developement table of crop "maize_clas" there are some kc_b values below kc_min (0.1750; see the parameters file). Whenever this would lead to kc_b < kc_min, kc_min will be used instead.
 [33m[W][0m: In the developement table of crop "autumn-sow" there are some kc_b values below kc_min (0.1750; see the parameters file). Whenever this would lead to kc_b < kc_min, kc_min will be used instead.
@@ -178,12 +178,9 @@ Reached the end of the simulation period
 [32m[I][0m: Printing final condition for control cell(s)...
  
  Cell 6 
-WORKER: hello from worker stderr
  Pond height: 0.000 
  Moisture in layer 1: 34.86 
  Moisture in layer 2: 268.4 
 
-It took 1.9082880020141602 seconds (includes pauses).
-i.e. 318.04800033569336 ms per cell per year.
-WORKER: hello from worker stdout
-WORKER: done
+It took 4.762549161911011 seconds (includes pauses).
+i.e. 793.7581936518351 ms per cell per year.
