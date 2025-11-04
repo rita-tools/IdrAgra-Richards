@@ -1,4 +1,5 @@
 module mod_interop_loop
+use iso_fortran_env, only: output_unit
 use mod_cell, only: cell_information
 use mod_settings, only: opts, pars, arg
 use mod_crop, only: crop_time_series, update_crop_status
@@ -119,6 +120,7 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
     d = d + 1
     call update_doy(doy, year, warming_up)
+    call flush(output_unit)
 end subroutine run_one_day
 
 ! Acts as a link between the simulation loop and the output module.

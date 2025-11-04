@@ -1,0 +1,4 @@
+D) print to stdout after redirect
+F) os.write to fd=1 after redirect
+E) print to stderr after redirect
+G) os.write to fd=2 after redirect

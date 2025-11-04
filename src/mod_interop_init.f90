@@ -111,13 +111,17 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     ! Opens all output files needed for this simulation
     call prepare_output_files(cell)
 
+    call logi("Simulation initialization complete!")
 end subroutine initialize_sim
 
-subroutine get_sim_info(sim_length, warmup_days) bind(c, name = "get_sim_info")
-    integer(c_int), intent(out) :: sim_length, warmup_days
+subroutine get_sim_info(sim_length, warmup_days, tot_cells) bind(c, name = "get_sim_info")
+    integer(c_int), intent(out) :: sim_length, warmup_days, tot_cells
 
+    call logi("Passing information to main...")
     sim_length = opts%sim_length
     warmup_days = opts%warmup_days
+    tot_cells = opts%tot_cells
+    call logi("Finished passing information to main")
 end subroutine get_sim_info
 
 ! Initializes the soil_stat variable for each cell, according to user options
