@@ -1,4 +1,5 @@
 module mod_utility
+use, intrinsic :: iso_c_binding, only: c_double
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128, output_unit
 use mod_technical, only: get_cwd, delimiter
 use mod_logger, only: loge, logw, logi
@@ -14,7 +15,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
-integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
+integer, parameter :: rk = c_double ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
 real(rk), parameter :: no_value = -9999._rk ! useful in merge() statements when arguments "must be the same type and kind"

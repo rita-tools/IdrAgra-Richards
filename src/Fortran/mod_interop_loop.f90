@@ -1,4 +1,5 @@
 module mod_interop_loop
+use iso_c_binding, only: c_int, c_double, c_ptr, c_associated, c_f_pointer
 use iso_fortran_env, only: output_unit
 use mod_cell, only: cell_information
 use mod_settings, only: opts, pars, arg
@@ -21,7 +22,7 @@ use mod_interop_init, only: w_ts, & ! weather time series, containing all weathe
 use iso_c_binding
 implicit none
 private
-public :: run_one_day
+public :: run_one_day, get_results, start_loop
 
 logical :: warming_up
 real(rk), allocatable :: h_irr_day(:)
@@ -99,7 +100,7 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
         call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
-        call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                        &!<-- weather
+        call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                          &!<-- weather
                                     & c_ts%is_growing(d,c), c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),   &!<-- crop
                                     & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,             &!<-- soil
                                     & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                      &!<-- soil
@@ -108,10 +109,10 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
         ! Solves the balance for the current cell (c) on the current day (d)
         call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                         &!<-- weather
-                                & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),        &!<-- crop
-                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr, &!<-- soil
-                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                     &!<-- fluxes
-                                & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw )!<-- misc.
+                                & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),       &!<-- crop
+                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,  &!<-- soil
+                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                    &!<-- fluxes
+                                & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw)!<-- misc.
 
     end do cell_by_cell
 
@@ -138,4 +139,40 @@ subroutine pass_outputs(d, date, soil_id)
     call write_control_cell_moisture(d, date, soil(:))
 end subroutine pass_outputs
 
+subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e) bind(C, name="get_results")
+    integer(c_int), value :: tot_cells                       ! by value input
+    type(c_ptr),  value   :: p_mask                          ! -> int(c_int)[tot_cells] or NULL
+    type(c_ptr),  value   :: p_h_irr, p_h_perc, p_h_t, p_h_e ! -> double[tot_cells] or NULL
+
+    integer(c_int), pointer :: mask(:) => null()
+    real(c_double), pointer :: h_irr(:) => null(), h_perc(:) => null(), h_t(:) => null(), h_e(:) => null()
+
+    integer :: c, last_lyr, l
+    logical :: return_c
+
+    if (c_associated(p_mask))    call c_f_pointer(p_mask,  mask,   [tot_cells])
+    if (c_associated(p_h_irr))   call c_f_pointer(p_h_irr, h_irr,  [tot_cells])
+    if (c_associated(p_h_perc))  call c_f_pointer(p_h_perc,h_perc, [tot_cells])
+    if (c_associated(p_h_t))     call c_f_pointer(p_h_t,   h_t,    [tot_cells])
+    if (c_associated(p_h_e))     call c_f_pointer(p_h_e,   h_e,    [tot_cells])
+
+    ! Initialize to sentinel (optional)
+    if (associated(h_irr))  h_irr  = no_value
+    if (associated(h_perc)) h_perc = no_value
+    if (associated(h_t))    h_t    = no_value
+    if (associated(h_e))    h_e    = no_value
+
+    do c = 1, tot_cells
+        return_c = .true.
+        last_lyr = size(soil(c)%lyr(:), dim=1)
+        if (associated(mask)) return_c = (mask(c) /= 0_c_int)
+
+        if (return_c) then
+        if (associated(h_irr))  h_irr(c)  = h_irr_day(c)
+        if (associated(h_perc)) h_perc(c) = sum(soil(c)%lyr(last_lyr)%h_perc_24(:))
+        if (associated(h_t))    h_t(c)    = sum([ ( sum(soil(c)%lyr(l)%h_t_24), l=1, size(soil(c)%lyr) ) ])
+        if (associated(h_e))    h_e(c)    = sum(soil(c)%h_e_24)
+        end if
+    end do
+end subroutine
 end module mod_interop_loop
