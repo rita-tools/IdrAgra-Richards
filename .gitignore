@@ -6,3 +6,7 @@ Risaia v3.xlsx
 *.o
 *.mod
 log.txt
+/build/
+/release/*.manifest
+/release/*.pkg
+/release/__pycache__/

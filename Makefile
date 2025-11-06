@@ -1,22 +1,38 @@
-# Used to compile the fortran code into an exe or dll
+# =========================
+# Fortran + PyInstaller Makefile
+# =========================
 
-.PHONY: default all exe dll dist debug cleanall cleanmain cleanlib
+.PHONY: default all exe dll dist debug \
+        cleanall cleanobj cleandll cleanmain cleanlib \
+        bundle bundle-dir cleanbundle \
+        everything rebuild
 
 APPNAME = idragra_v3
+
+# Layout
 SRCDIR  = src/Fortran
 OBJDIR  = obj
 RELDIR  = release
 
 FC = gfortran
 
-# Flags (keep your debug/opt logic)
-ifdef debug # these flags are used when "debug = 1" is specified, e.g. "make debug=1", "make dll debug=1"
-  FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized
+# =========================
+# Compile / Link flags
+# =========================
+ifdef debug
+  # Debug build
+  FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation \
+           -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file \
+           -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form \
+           -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow \
+           -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens \
+           -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized
 else
+  # Release build
   FFLAGS = -O2 -Wall
 endif
 
-# Objects
+# Objects (edit lists as needed)
 FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings \
         mod_databases mod_soil mod_weather mod_decision_tables mod_crop \
         mod_runoff mod_et mod_percolation mod_irrigation mod_initialization \
@@ -30,27 +46,32 @@ LIB_FILES = mod_logger mod_technical mod_utility mod_cell mod_spacetime mod_sett
 APP_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(FILES))
 LIB_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(LIB_FILES))
 
-APP_EXE = $(RELDIR)/bin/$(APPNAME).exe
+# Final artefacts
+APP_EXE = $(RELDIR)/$(APPNAME).exe
 DLL     = $(RELDIR)/idragra.dll
 IMPLIB  = $(OBJDIR)/libidragra.dll.a
 
 # Ensure dirs exist
-$(OBJDIR) $(RELDIR) $(RELDIR)/bin $(RELDIR)/lib:
+$(OBJDIR) $(RELDIR):
 	mkdir -p $@
 
-# Default & high-level targets
+# =========================
+# Default / high level
+# =========================
 default: all
-all: $(APP_EXE)                      # <-- NO recipe here
+all: $(DLL)  ## build the DLL by default (EXE optional)
 
-exe: $(APP_EXE)                      # convenience alias
+exe: $(APP_EXE)
 dll: $(DLL)
 
-# One-shot "clean+build both"
+# One-shot Fortran: clean + exe + dll (no bundling)
 dist: cleanall exe dll
 
-# ---- Compile rules ----
+# =========================
+# Compile rules
+# =========================
 
-# Special mod_technical (if you have version munging; otherwise remove)
+# Special mod_technical (if you actually generate/munge it; else remove this rule)
 $(OBJDIR)/mod_technical.o: $(SRCDIR)/mod_technical.f90 | $(OBJDIR)
 	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
@@ -62,26 +83,87 @@ $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 	  true; \
 	fi
 
-# ---- Link rules ----
+# =========================
+# Link rules (Fortran)
+# =========================
 
-# EXE (main compiled separately)
-$(APP_EXE): $(APP_OBJS) | $(RELDIR) $(RELDIR)/bin
+# Optional EXE from your Fortran main (lands in release/)
+$(APP_EXE): $(APP_OBJS) | $(RELDIR)
 	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) -cpp $(SRCDIR)/main.f90
-	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS)
+	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
+	      -static-libgfortran -static-libquadmath -static-libgcc
 
-# DLL (MinGW)
-$(DLL): $(LIB_OBJS) | $(RELDIR) $(RELDIR)/lib
-	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS)
-# or bundle runtimes:
-#	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) -static-libgfortran -static-libgcc $(FFLAGS)
+# DLL (lands in release/)
+$(DLL): $(LIB_OBJS) | $(RELDIR)
+	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
+	      -static-libgfortran -static-libquadmath -static-libgcc
 
-# ---- Cleaning ----
-cleanall:
-	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o $(OBJDIR)/*.dll.a \
-	      $(RELDIR)/bin/*.exe $(RELDIR)/lib/*.dll
+# =========================
+# Cleaning
+# =========================
+cleanobj:
+	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o
+
+cleandll:
+	rm -f $(DLL) $(IMPLIB)
 
 cleanmain:
-	rm -f $(OBJDIR)/main.o
+	rm -f $(OBJDIR)/main.o $(APP_EXE)
 
-cleanlib:
-	rm -f $(RELDIR)/lib/*.dll $(OBJDIR)/*.dll.a
+cleanlib: cleandll  ## kept for compatibility
+
+cleanall: cleanobj cleandll cleanmain cleanbundle
+	rm -f $(RELDIR)/*.dll $(RELDIR)/*.exe
+
+# =========================
+# PyInstaller bundling
+# =========================
+
+# Python app layout:
+#   src/python/idragra_app/parent.py  (entry)
+#   src/python/idragra_app/worker.py  (module)
+#
+# We also embed worker.py as data for a robust fallback via runpy.
+
+PYI_PY     := ./.venv/Scripts/python.exe
+PYI        := $(PYI_PY) -m PyInstaller
+PYI_NAME   := IdrAgraRunner
+PYI_ENTRY  := src/python/idragra_app/parent.py
+PYI_DIST   := release
+PYI_WORK   := build/pyi
+PYI_SPEC   := build/pyi
+PYI_PATHS  := $(CURDIR)/src/python
+PYI_DLLABS := $(CURDIR)/$(RELDIR)/idragra.dll
+PYI_WORKER := $(CURDIR)/src/python/idragra_app/worker.py
+
+# One-file EXE next to your DLL, bundling the DLL and worker.py as data.
+bundle: $(DLL)
+	$(PYI) --clean -y --onefile --console $(PYI_ENTRY) \
+		-n $(PYI_NAME) \
+		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
+		--paths "$(PYI_PATHS)" --hidden-import=idragra_app.worker \
+		--add-binary="$(PYI_DLLABS):." \
+		--add-data="$(PYI_WORKER):."
+
+# Onedir (handy during dev)
+bundle-dir: $(DLL)
+	$(PYI) --clean -y --onedir --console $(PYI_ENTRY) \
+		-n $(PYI_NAME) \
+		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
+		--paths "$(PYI_PATHS)" --hidden-import=idragra_app.worker
+
+# Clean PyInstaller artifacts + generated onefile exe
+cleanbundle:
+	rm -rf $(PYI_WORK)
+	rm -f  $(PYI_DIST)/$(PYI_NAME).exe
+
+# =========================
+# Everything (chain)
+# =========================
+# 1) clean PyInstaller + DLL
+# 2) rebuild DLL
+# 3) bundle onefile EXE
+everything: cleandll cleanbundle dll bundle
+
+# Convenience alias
+rebuild: everything

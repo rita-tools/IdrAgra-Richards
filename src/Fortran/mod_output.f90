@@ -72,10 +72,10 @@ subroutine gather_output_info(cell_i, files_list)
     cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
            &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, maxval(soil_db(:)%num_layers)
-            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
-            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
-            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
+            cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
     call append_output_file_info(files_list, name, cols, is_legacy=.true.)
 
@@ -96,17 +96,17 @@ subroutine gather_output_info(cell_i, files_list)
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
                &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
-            cols = [cols, 'Theta'//itoa(j)//'(m3/m3)']
-            cols = [cols, 'Wcont.'//itoa(j)//'(mm)']
-            cols = [cols, 'Tran.'//itoa(j)//'(mm)']
-            cols = [cols, 'Perc.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
+            cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
         name = ('moisture_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
-            cols = [cols, 'h_lyr'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'h_lyr'//itoa(j)//'(mm)']
         end do
         call append_output_file_info(files_list, name, cols)
 

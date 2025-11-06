@@ -35,7 +35,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     ! Convert C string to Fortran string
     i0 = 1
     do while (sim_path_c(i0) /= c_null_char)
-      i0 = i0 + 1
+        i0 = i0 + 1
     end do
     sim_path = c_to_f_string(sim_path_c(1:i0-1))
 
