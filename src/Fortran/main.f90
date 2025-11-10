@@ -99,7 +99,7 @@ implicit none
 
     print *, ''
     call logi("Simulation initialization complete.")
-    if (arg%preview) then; print *, "Press any key to continue..."; read *; end if
+    if (arg%preview) call wait_for_input()
 
     print *, ''
     print*, "======================================================================="

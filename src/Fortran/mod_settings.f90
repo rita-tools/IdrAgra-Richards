@@ -1,7 +1,7 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
                      & get_work_folder_name, itop, pause_and_stop, assign_value
-use mod_technical, only: os, delimiter
+use mod_technical, only: os, delimiter, wait_for_input
 use mod_spacetime, only: date, fill_date, parse_date
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
@@ -160,7 +160,7 @@ subroutine print_arguments_help()
     print *, '-r, -reckless: overwrites output directory without asking the user for confirmation'
     print *, '-f, -filename <parameters> : reads file <parameters> instead of idragra_parameters.txt'
     print *, "-----------------------------------------------------------------------"
-    print *, "Press any key to continue the simulation."; read *
+    call wait_for_input()
 end subroutine print_arguments_help
 
 subroutine read_user_options(filename)
@@ -173,8 +173,7 @@ subroutine read_user_options(filename)
     if (overwriting) then
         call logw('The specified output directory ("'//trim(paths%out_fold)//'") already exists and will be overwritten.')
         if (.not. arg%reckless) then
-            print *, 'Press any key if you whish to continue.'
-            read *
+            call wait_for_input()
             call logi('Replacing output directory: '//trim(paths%out_fold))
         end if
     else

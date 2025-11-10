@@ -1,7 +1,7 @@
 module mod_utility
 use, intrinsic :: iso_c_binding, only: c_double
-use, intrinsic :: iso_fortran_env, only: real32, real64, real128, output_unit
-use mod_technical, only: get_cwd, delimiter
+use, intrinsic :: iso_fortran_env, only: real32, real64, real128
+use mod_technical, only: get_cwd, delimiter, wait_for_input
 use mod_logger, only: loge, logw, logi
 implicit none
 private
@@ -874,9 +874,8 @@ end subroutine pad_2d_bool
 
 subroutine pause_and_stop()
     print *, ''
-    print *, 'Terminating program. Press any key to close...'
-    flush(output_unit)
-    read(*, '(A)') ! Waits for user input
+    print *, 'Terminating program.'
+    call wait_for_input()
     stop
 end subroutine pause_and_stop
 

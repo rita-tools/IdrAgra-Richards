@@ -1,138 +1,158 @@
+# worker.py
 from pathlib import Path
-import os, ctypes as ct, sys, time
+import os, sys, time
+from cffi import FFI
 
-def is_frozen():
-    return getattr(sys, "frozen", False)
+_CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
-def project_root() -> Path:
-    # src/python/idragra_app/worker.py -> parents[3] = repo root
-    return Path(__file__).resolve().parents[3]
+# ---------- paths & environment ----------
 
-def dll_dir() -> Path:
-    return Path(sys.executable).parent if is_frozen() else project_root() / "release"
+def exe_dir() -> Path:
+    return Path(sys.executable).resolve().parent
 
-def sim_root_path() -> bytes:
+def dll_path() -> Path:
+    base = exe_dir()
+    return base / "idragra.dll"
+
+def sim_root_path_bytes() -> bytes:
     # repo root in both modes
-    root = Path(sys.executable).parent.parent if is_frozen() else project_root()
+    root = exe_dir()
     return str(root).encode("utf-8")
 
-# Allows passing command line arguments to Fortran code
-def set_gfortran_argv(idragra):
-    # Build argc/argv for libgfortran
-    argv_bytes = [s.encode("utf-8") for s in sys.argv]
-    argc = ct.c_int(len(argv_bytes))
-    argv = (ct.c_char_p * len(argv_bytes))(*argv_bytes)
-
-    # Try both common symbol names (toolchain-dependent)
-    for name in ("_gfortran_set_args", "__gfortran_set_args"):
-        try:
-            setter = getattr(idragra, name)
-            setter.argtypes = (ct.c_int, ct.POINTER(ct.c_char_p))
-            setter.restype = None
-            setter(argc, argv)
-            # keeps `argv` alive until after Fortran init
-            idragra.__argv_keepalive = argv
-            return
-        except AttributeError:
-            pass
-    raise RuntimeError("Could not find _gfortran_set_args / __gfortran_set_args in the DLL")
-
-def load_idragra():
-    d = dll_dir()
-    p = d / "idragra.dll"
-    if not p.exists():
-        raise FileNotFoundError(f"idragra.dll not found at {p}")
-
-    # Always add the release dir so sibling deps (if any) are visible
+def try_add_search_dirs():
+    # Make Windows load sibling MinGW deps if any
     if hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(str(d))
-
-    try:
-        return ct.CDLL(str(p))
-    except OSError as e1:
-        # Debug fallback: also try MSYS2 runtime dir, then retry
+        os.add_dll_directory(str(exe_dir()))
+        # optional: MSYS2 runtime as a fallback (if you ship dynamic libgfortran/etc.)
         msys_bin = Path(r"C:\msys64\mingw64\bin")
-        if msys_bin.exists() and hasattr(os, "add_dll_directory"):
+        if msys_bin.exists():
             os.add_dll_directory(str(msys_bin))
-            try:
-                return ct.CDLL(str(p))
-            except OSError as e2:
-                raise RuntimeError(
-                    f"Failed to load {p}\n"
-                    f"First error: {e1}\n"
-                    f"Retry after adding {msys_bin}: {e2}"
-                )
-        raise RuntimeError(f"Failed to load {p}: {e1}")
+
+# ---------- cffi setup ----------
+
+# Minimal prototypes (kept here as a fallback if header is missing)
+_FALLBACK_PROTOS = r"""
+void initialize_sim(const char* sim_root);
+void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells);
+void start_loop(int* doy, int* year);
+void run_one_day(int* doy, int* year);
+void finalize_sim(void);
+const char* last_error(void);
+
+void get_results(int tot_cells,
+                 const int* mask,
+                 double* h_irr,
+                 double* h_perc,
+                 double* h_t,
+                 double* h_e);
+
+/* Optional libgfortran symbols (toolchain dependent) */
+void _gfortran_set_args(int, char**);
+void __gfortran_set_args(int, char**);
+"""
+
+def load_header_text() -> str:
+    # Prefer a real header (single source of truth).
+    # In ABI mode cffi can’t #include; we just read the file contents.
+    candidates = [
+        exe_dir() / "idragra.h",                 # next to EXE
+        exe_dir() / "include" / "idragra.h" # repo include/
+    ]
+    for p in candidates:
+        if p.exists():
+            txt = p.read_text(encoding="utf-8")
+            # cffi in ABI mode tolerates plain prototypes. If your header contains
+            # macros/typedefs you can keep them simple or paste only the prototypes here.
+            return txt
+    print("WARNING: idragra.h not found; using fallback prototypes.", flush=True)
+    return _FALLBACK_PROTOS  # safe fallback
+
+
+def build_ffi_and_open() -> tuple[FFI, any]:
+    hdr = load_header_text()
+    ffi = FFI()
+    ffi.cdef(hdr)
+
+    so = dll_path()
+    if not so.exists():
+        raise FileNotFoundError(f"idragra.dll not found at {so}")
+
+    try_add_search_dirs()
+    lib = ffi.dlopen(str(so))
+    return ffi, lib
+
+# Removes "--as-worker" from the command-line arguments list and makes sure Fortran runtime can access it
+def set_gfortran_argv_if_available(ffi, lib) -> None:
+    program_name = sys.argv[0]
+    rest_of_args = [a for a in sys.argv[1:] if a != "--as-worker"]
+
+    args = [program_name, *rest_of_args]
+
+    argv_bufs = [ffi.new("char[]", a.encode("utf-8")) for a in args]
+    c_argv    = ffi.new("char*[]", argv_bufs)
+    argc      = len(argv_bufs)
+
+    for sym in ("_gfortran_set_args", "__gfortran_set_args"):
+        func = getattr(lib, sym, None)
+        if func is not None:
+            func(argc, c_argv)
+            global _CFFI_ARGV_KEEPALIVE
+            _CFFI_ARGV_KEEPALIVE = (argv_bufs, c_argv)
+            break
+
+# ---------- main loop ----------
 
 def main():
     start_time = time.time()
     print("WORKER: starting...", flush=True)
 
-    idragra = load_idragra()
+    ffi, idragra = build_ffi_and_open()
+    set_gfortran_argv_if_available(ffi, idragra)
 
-    # Make command line arguments visible to the fortran code
-    set_gfortran_argv(idragra)
+    # initialize the simulation
+    idragra.initialize_sim(sim_root_path_bytes())
 
-    # --- ctypes signatures  ---
-    idragra.initialize_sim.argtypes = [ct.c_char_p]
-    idragra.initialize_sim.restype  = None
+    # query sizes
+    sim_length  = ffi.new("int*")
+    warmup_days = ffi.new("int*")
+    tot_cells   = ffi.new("int*")
+    idragra.get_sim_info(sim_length, warmup_days, tot_cells)
 
-    idragra.get_sim_info.argtypes = [ct.POINTER(ct.c_int), ct.POINTER(ct.c_int), ct.POINTER(ct.c_int)]
-    idragra.get_sim_info.restype  = None
+    doy  = ffi.new("int*")
+    year = ffi.new("int*")
+    idragra.start_loop(doy, year)
 
-    idragra.start_loop.argtypes = [ct.POINTER(ct.c_int), ct.POINTER(ct.c_int)]
-    idragra.start_loop.restype  = None
+    n = int(tot_cells[0])
 
-    idragra.run_one_day.argtypes = [ct.POINTER(ct.c_int), ct.POINTER(ct.c_int)]
-    idragra.run_one_day.restype  = None
+    # running sum (Python side)
+    percolation_sum = [0.0] * n
 
-    idragra.get_results.argtypes = [ct.c_int,                ct.POINTER(ct.c_int),    ct.POINTER(ct.c_double),
-                                    ct.POINTER(ct.c_double), ct.POINTER(ct.c_double), ct.POINTER(ct.c_double)]
-    idragra.get_results.restype  = None
-    # ------------------------------------------
-
-    # Choose a sim_path (repo root by default; change if your Fortran expects elsewhere)
-    sim_path = sim_root_path()
-    idragra.initialize_sim(sim_path)
-
-    sim_length  = ct.c_int()
-    warmup_days = ct.c_int()
-    tot_cells   = ct.c_int()
-    idragra.get_sim_info(ct.byref(sim_length), ct.byref(warmup_days), ct.byref(tot_cells))
-
-    doy  = ct.c_int()
-    year = ct.c_int()
-    idragra.start_loop(ct.byref(doy), ct.byref(year))
-
-    n = tot_cells.value
-    percolation_sum = (ct.c_double * n)()  # zero-initialized array of length n
-
-    for d in range(sim_length.value + warmup_days.value):
+    total_days = int(sim_length[0] + warmup_days[0])
+    for d in range(total_days):
 
         # every 10 days: report and reset the running sums
         if d % 10 == 0 and d > 0:
             print("day of simulation:", d, flush=True)
-            for cell in range(n):
-                if cell == 5: # only print for cell 6 for testing
-                    print(f"Percolation in the last 10 days (cell {cell+1}): {percolation_sum[cell]} mm", flush=True)
-                    percolation_sum[cell] = 0.0
+            # print only for cell 6 (index 5) as in your test
+            if 5 < n:
+                print(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", flush=True)
+                percolation_sum[5] = 0.0
 
-        idragra.run_one_day(ct.byref(doy), ct.byref(year))
+        idragra.run_one_day(doy, year)
 
-        # Prepare output buffers (None means "skip" for that output)
-        h_irr  = None
-        h_perc = (ct.c_double * n)()
-        h_t    = None
-        h_e    = None
-        mask   = None  # or (ct.c_int * n)(*([1]*n)) to restrict cells
+        # Prepare output buffers (NULL means "skip" for that output)
+        mask   = ffi.NULL                         # or: ffi.new(f"int[{n}]", [1]*n)
+        h_irr  = ffi.NULL
+        h_perc = ffi.new(f"double[{n}]")
+        h_t    = ffi.NULL
+        h_e    = ffi.NULL
 
-        # Fill h_perc (per-cell percolation for this day)
         idragra.get_results(n, mask, h_irr, h_perc, h_t, h_e)
 
         # Accumulate percolation into the 10-day running sum
+        # (copy from the C buffer into Python floats)
         for c in range(n):
-            percolation_sum[c] += h_perc[c]
-
+            percolation_sum[c] += float(h_perc[c])
 
     print("Reached the end of the simulation period", flush=True)
     idragra.finalize_sim()
@@ -140,7 +160,9 @@ def main():
     elapsed = time.time() - start_time
     print()
     print("It took", elapsed, "seconds (includes pauses).", flush=True)
-    print("i.e.", float(elapsed) * 1000.0 / float(tot_cells.value), "ms per cell per year.", flush=True)
+    # avoid division by zero
+    n_safe = n if n > 0 else 1
+    print("i.e.", float(elapsed) * 1000.0 / float(n_safe), "ms per cell per year.", flush=True)
     return 0
 
 if __name__ == "__main__":

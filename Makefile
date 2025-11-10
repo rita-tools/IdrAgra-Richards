@@ -10,11 +10,13 @@
 APPNAME = idragra_v3
 
 # Layout
-SRCDIR  = src/Fortran
-OBJDIR  = obj
-RELDIR  = release
+SRCDIR = src/Fortran
+OBJDIR = obj
+RELDIR = .
 
 FC = gfortran
+RM := rm -f
+RMDIR := rm -rf
 
 # =========================
 # Compile / Link flags
@@ -87,14 +89,14 @@ $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 # Link rules (Fortran)
 # =========================
 
-# Optional EXE from your Fortran main (lands in release/)
-$(APP_EXE): $(APP_OBJS) | $(RELDIR)
+# Optional EXE from your Fortran main (lands in RELDIR)
+$(APP_EXE): $(APP_OBJS) | $(OBJDIR)
 	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) -cpp $(SRCDIR)/main.f90
 	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
-# DLL (lands in release/)
-$(DLL): $(LIB_OBJS) | $(RELDIR)
+# DLL (lands in RELDIR)
+$(DLL): $(LIB_OBJS) | $(OBJDIR)
 	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
@@ -102,18 +104,18 @@ $(DLL): $(LIB_OBJS) | $(RELDIR)
 # Cleaning
 # =========================
 cleanobj:
-	rm -f $(OBJDIR)/*.mod $(OBJDIR)/*.o
+	$(RM) $(OBJDIR)/*.mod $(OBJDIR)/*.o
 
 cleandll:
-	rm -f $(DLL) $(IMPLIB)
+	$(RM) $(DLL) $(IMPLIB)
 
 cleanmain:
-	rm -f $(OBJDIR)/main.o $(APP_EXE)
+	$(RM) $(OBJDIR)/main.o $(APP_EXE)
 
 cleanlib: cleandll  ## kept for compatibility
 
 cleanall: cleanobj cleandll cleanmain cleanbundle
-	rm -f $(RELDIR)/*.dll $(RELDIR)/*.exe
+	$(RM) ./idragra.dll ./$(APPNAME).exe ./IdrAgraRunner.exe
 
 # =========================
 # PyInstaller bundling
@@ -129,11 +131,11 @@ PYI_PY     := ./.venv/Scripts/python.exe
 PYI        := $(PYI_PY) -m PyInstaller
 PYI_NAME   := IdrAgraRunner
 PYI_ENTRY  := src/python/idragra_app/parent.py
-PYI_DIST   := release
+PYI_DIST   := .
 PYI_WORK   := build/pyi
 PYI_SPEC   := build/pyi
 PYI_PATHS  := $(CURDIR)/src/python
-PYI_DLLABS := $(CURDIR)/$(RELDIR)/idragra.dll
+PYI_DLLABS := $(CURDIR)/idragra.dll
 PYI_WORKER := $(CURDIR)/src/python/idragra_app/worker.py
 
 # One-file EXE next to your DLL, bundling the DLL and worker.py as data.
@@ -154,8 +156,8 @@ bundle-dir: $(DLL)
 
 # Clean PyInstaller artifacts + generated onefile exe
 cleanbundle:
-	rm -rf $(PYI_WORK)
-	rm -f  $(PYI_DIST)/$(PYI_NAME).exe
+	$(RMDIR) build/pyi
+	$(RM)  $(PYI_DIST)/$(PYI_NAME).exe
 
 # =========================
 # Everything (chain)
