@@ -5,8 +5,7 @@ release
 Risaia v3.xlsx
 *.o
 *.mod
+*.exe
+*.dll
 log.txt
 /build/
-/release/*.manifest
-/release/*.pkg
-/release/__pycache__/

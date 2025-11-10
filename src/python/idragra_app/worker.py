@@ -51,6 +51,14 @@ void _gfortran_set_args(int, char**);
 void __gfortran_set_args(int, char**);
 """
 
+# Add logger prototype(s) so Python can log through Fortran
+_LOGGER_PROTOS = r"""
+void log_emit_c(int level,
+                const char* msg,  int msg_len,
+                const char* date, int date_len,
+                int cell, int lyr_n, int hour);
+"""
+
 def load_header_text() -> str:
     # Prefer a real header (single source of truth).
     # In ABI mode cffi can’t #include; we just read the file contents.
@@ -63,9 +71,10 @@ def load_header_text() -> str:
             txt = p.read_text(encoding="utf-8")
             # cffi in ABI mode tolerates plain prototypes. If your header contains
             # macros/typedefs you can keep them simple or paste only the prototypes here.
+            txt += "\n" + _LOGGER_PROTOS  # ensure logger entry is declared
             return txt
     print("WARNING: idragra.h not found; using fallback prototypes.", flush=True)
-    return _FALLBACK_PROTOS  # safe fallback
+    return _FALLBACK_PROTOS + "\n" + _LOGGER_PROTOS  # safe fallback
 
 
 def build_ffi_and_open() -> tuple[FFI, any]:
@@ -100,14 +109,50 @@ def set_gfortran_argv_if_available(ffi, lib) -> None:
             _CFFI_ARGV_KEEPALIVE = (argv_bufs, c_argv)
             break
 
+# ---------- python→fortran logger helpers ----------
+
+INT_SENTINEL = -2147483648  # INT_MIN for 32-bit c_int
+
+def _ptr_and_len(ffi: FFI, s: str | None):
+    if not s:
+        return ffi.NULL, 0, None
+    b = s.encode("utf-8", errors="replace")
+    buf = ffi.new("char[]", b)
+    return buf, len(b), buf  # return buf to keep it alive
+
+def make_log_functions(ffi: FFI, lib):
+    def flog(level: int, msg: str,
+             date: str | None = None,
+             cell: int | None = None,
+             lyr_n: int | None = None,
+             hour: int | None = None) -> None:
+        p_msg, n_msg, keep1 = _ptr_and_len(ffi, msg)
+        p_date, n_date, keep2 = _ptr_and_len(ffi, date)
+        # keep buffers alive in this scope
+        _ = (keep1, keep2)
+        lib.log_emit_c(
+            int(level),
+            p_msg, int(n_msg),
+            p_date, int(n_date),
+            int(cell if cell is not None else INT_SENTINEL),
+            int(lyr_n if lyr_n is not None else INT_SENTINEL),
+            int(hour if hour is not None else INT_SENTINEL),
+        )
+
+    def loge(msg: str, **kw): flog(0, msg, **kw)
+    def logw(msg: str, **kw): flog(1, msg, **kw)
+    def logi(msg: str, **kw): flog(2, msg, **kw)
+    return loge, logw, logi
+
 # ---------- main loop ----------
 
 def main():
     start_time = time.time()
-    print("WORKER: starting...", flush=True)
-
+    # print("WORKER: starting...", flush=True)
     ffi, idragra = build_ffi_and_open()
     set_gfortran_argv_if_available(ffi, idragra)
+    loge, logw, logi = make_log_functions(ffi, idragra)
+    logi("WORKER: starting...")
 
     # initialize the simulation
     idragra.initialize_sim(sim_root_path_bytes())
@@ -132,10 +177,12 @@ def main():
 
         # every 10 days: report and reset the running sums
         if d % 10 == 0 and d > 0:
-            print("day of simulation:", d, flush=True)
+            # print("day of simulation:", d, flush=True)
+            logi(f"day of simulation: {d}")
             # print only for cell 6 (index 5) as in your test
             if 5 < n:
-                print(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", flush=True)
+                # print(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", flush=True)
+                logi(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", cell=6)
                 percolation_sum[5] = 0.0
 
         idragra.run_one_day(doy, year)
@@ -154,16 +201,21 @@ def main():
         for c in range(n):
             percolation_sum[c] += float(h_perc[c])
 
-    print("Reached the end of the simulation period", flush=True)
+    # print("Reached the end of the simulation period", flush=True)
+    logi("Reached the end of the simulation period")
     idragra.finalize_sim()
 
     elapsed = time.time() - start_time
-    print()
-    print("It took", elapsed, "seconds (includes pauses).", flush=True)
+    # print()
+    logi("")
+    # print("It took", elapsed, "seconds (includes pauses).", flush=True)
+    logi(f"It took {elapsed} seconds (includes pauses).")
     # avoid division by zero
     n_safe = n if n > 0 else 1
-    print("i.e.", float(elapsed) * 1000.0 / float(n_safe), "ms per cell per year.", flush=True)
+    # print("i.e.", float(elapsed) * 1000.0 / float(n_safe), "ms per cell per year.", flush=True)
+    logi(f"i.e. {float(elapsed) * 1000.0 / float(n_safe)} ms per cell per year.")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main() or 0)
