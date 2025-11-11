@@ -28,7 +28,8 @@ ifdef debug
            -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form \
            -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow \
            -finit-integer=-999999, -fno-aggressive-loop-optimizations -fprotect-parens \
-           -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized
+           -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
+          # -fno-inline -fno-omit-frame-pointer -fno-ipa-cp-clone -fno-lto # <-- suggested for making debugger smoother (appearently not needed! onlt gdwarf-4 is needed)
 else
   # Release build
   FFLAGS = -O2 -Wall

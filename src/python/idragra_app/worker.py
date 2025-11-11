@@ -2,6 +2,7 @@
 from pathlib import Path
 import os, sys, time
 from cffi import FFI
+import netCDF4
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
@@ -11,8 +12,18 @@ def exe_dir() -> Path:
     return Path(sys.executable).resolve().parent
 
 def dll_path() -> Path:
-    base = exe_dir()
-    return base / "idragra.dll"
+    candidates = [
+        #here / "idragra.dll",               # next to worker.py
+        #here.parent / "idragra.dll",        # project root
+        Path("C:/msys64/home/Soffi/IdrAgra_v3/idragra.dll"),  # hardcoded full path for debugging
+        exe_dir() / "idragra.dll",          # next to the .exe
+        Path.cwd() / "IdrAgra_v3" / "idragra.dll",         # current working dir
+        Path(sys.executable).parent / "idragra.dll",  # when frozen
+    ]
+    for p in candidates:
+        if p.exists():
+            return p
+    raise FileNotFoundError("idragra.dll not found in: " + " | ".join(map(str, candidates)))
 
 def sim_root_path_bytes() -> bytes:
     # repo root in both modes
@@ -144,11 +155,36 @@ def make_log_functions(ffi: FFI, lib):
     def logi(msg: str, **kw): flog(2, msg, **kw)
     return loge, logw, logi
 
+# ---------- local date helper mirroring Fortran get_date_string ----------
+
+def get_date_string(year: int, in_doy: int) -> str:
+    """
+    Return ISO date 'YYYY-MM-DD' given Gregorian year and day-of-year (1-based),
+    mirroring the Fortran get_date_string implementation (including leap years).
+    """
+    doy = int(in_doy)
+    y = int(year)
+    # leap year: divisible by 4, except centuries not divisible by 400
+    is_leap = (y % 4 == 0) and ((y % 100 != 0) or (y % 400 == 0))
+    dim = [31, 29 if is_leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    m = 1
+    while m <= 12 and doy > dim[m - 1]:
+        doy -= dim[m - 1]
+        m += 1
+    d = doy if doy > 0 else 1
+    return f"{y:04d}-{m:02d}-{d:02d}"
+
 # ---------- main loop ----------
 
 def main():
     start_time = time.time()
     # print("WORKER: starting...", flush=True)
+
+    # During debugging, wait before starting to allow attaching a debugger (and print PID to help finding the process)
+    if os.environ.get("IDRAGRA_DBG_WAIT"):
+        print(f"WORKER PID: {os.getpid()}", flush=True)
+        time.sleep(int(os.environ["IDRAGRA_DBG_WAIT"]))
+
     ffi, idragra = build_ffi_and_open()
     set_gfortran_argv_if_available(ffi, idragra)
     loge, logw, logi = make_log_functions(ffi, idragra)
@@ -176,14 +212,10 @@ def main():
     for d in range(total_days):
 
         # every 10 days: report and reset the running sums
-        if d % 10 == 0 and d > 0:
-            # print("day of simulation:", d, flush=True)
-            logi(f"day of simulation: {d}")
-            # print only for cell 6 (index 5) as in your test
-            if 5 < n:
-                # print(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", flush=True)
-                logi(f"Percolation in the last 10 days (cell 6): {percolation_sum[5]} mm", cell=6)
-                percolation_sum[5] = 0.0
+        if d % 10 == 0 and n >= 6:
+            date = get_date_string(int(year[0]), int(doy[0]))
+            logi(f"Percolation in the last 10 days: {percolation_sum[5]} mm", date=date, cell=6)
+            percolation_sum[5] = 0.0
 
         idragra.run_one_day(doy, year)
 
@@ -201,14 +233,10 @@ def main():
         for c in range(n):
             percolation_sum[c] += float(h_perc[c])
 
-    # print("Reached the end of the simulation period", flush=True)
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()
 
     elapsed = time.time() - start_time
-    # print()
-    logi("")
-    # print("It took", elapsed, "seconds (includes pauses).", flush=True)
     logi(f"It took {elapsed} seconds (includes pauses).")
     # avoid division by zero
     n_safe = n if n > 0 else 1

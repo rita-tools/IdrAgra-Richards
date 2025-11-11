@@ -19,6 +19,7 @@
 !   2- command line arguments:  arg%
 !   3- "databases*":            crop_db%, irr_db%, soil_db%, land_db%           *i.e. crop/irr. methods/soil/landuse parameters storages; todo: consider renaming
 !   4- technical:               delimiter (\\ or /), os, VERSION
+! Upated: global variables increased after switching to library version (Nov 2025)
 
 ! Other variables can be public at the module level if they're used extensively in that module, but not elsewhere
 !   (e.g. cn_table in mod_runoff.f90, dtbls in mod_decision_tables.f90)

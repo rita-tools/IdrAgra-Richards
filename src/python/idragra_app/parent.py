@@ -76,7 +76,6 @@ def launch_worker_subprocess():
     )
 
 
-
 def terminate_worker(p: subprocess.Popen, graceful_ms=1500):
     """Try a graceful stop, then force kill."""
     try:

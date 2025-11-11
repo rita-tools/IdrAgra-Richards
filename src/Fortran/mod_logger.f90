@@ -142,10 +142,10 @@ subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
     fdate = transfer(date(1:date_len), fdate)
     end if
 
-    ! Integers: treat INT_MIN as "not provided"
-    has_cell = (cell  /= int(-huge(0_c_int), kind=c_int))
-    has_lyr  = (lyr_n /= int(-huge(0_c_int), kind=c_int))
-    has_hour = (hour  /= int(-huge(0_c_int), kind=c_int))
+    ! Treat these integers as not provided if they are an extreme, sentinel value set on the caller side
+    has_cell = (cell  > -huge(0_c_int)) ! Safer than the original: has_cell = (cell  /= int(-huge(0_c_int), kind=c_int))
+    has_lyr  = (lyr_n > -huge(0_c_int))
+    has_hour = (hour  > -huge(0_c_int))
 
     ! Call your existing logging API
     select case (level)

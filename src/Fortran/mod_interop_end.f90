@@ -8,8 +8,10 @@ public :: finalize_sim
 contains
 
 subroutine finalize_sim() bind(c, name = "finalize_sim")
+    print *, ""
     call close_output_files()
     call print_final_condition(soil)
+    print *, ""
 end subroutine
 
 end module mod_interop_end
