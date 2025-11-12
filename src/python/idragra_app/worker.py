@@ -42,6 +42,7 @@ def try_add_search_dirs():
 # ---------- cffi setup ----------
 
 # Minimal prototypes (kept here as a fallback if header is missing)
+# todo: eventually build the .h file
 _FALLBACK_PROTOS = r"""
 void initialize_sim(const char* sim_root);
 void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells);
@@ -186,8 +187,11 @@ def main():
         time.sleep(int(os.environ["IDRAGRA_DBG_WAIT"]))
 
     ffi, idragra = build_ffi_and_open()
+
     set_gfortran_argv_if_available(ffi, idragra)
+
     loge, logw, logi = make_log_functions(ffi, idragra)
+
     logi("WORKER: starting...")
 
     # initialize the simulation
@@ -203,16 +207,16 @@ def main():
     year = ffi.new("int*")
     idragra.start_loop(doy, year)
 
-    n = int(tot_cells[0])
+    cells = int(tot_cells[0])
 
     # running sum (Python side)
-    percolation_sum = [0.0] * n
+    percolation_sum = [0.0] * cells
 
     total_days = int(sim_length[0] + warmup_days[0])
     for d in range(total_days):
 
         # every 10 days: report and reset the running sums
-        if d % 10 == 0 and n >= 6:
+        if d % 10 == 0 and cells >= 6:
             date = get_date_string(int(year[0]), int(doy[0]))
             logi(f"Percolation in the last 10 days: {percolation_sum[5]} mm", date=date, cell=6)
             percolation_sum[5] = 0.0
@@ -222,15 +226,15 @@ def main():
         # Prepare output buffers (NULL means "skip" for that output)
         mask   = ffi.NULL                         # or: ffi.new(f"int[{n}]", [1]*n)
         h_irr  = ffi.NULL
-        h_perc = ffi.new(f"double[{n}]")
+        h_perc = ffi.new(f"double[{cells}]")
         h_t    = ffi.NULL
         h_e    = ffi.NULL
 
-        idragra.get_results(n, mask, h_irr, h_perc, h_t, h_e)
+        idragra.get_results(cells, mask, h_irr, h_perc, h_t, h_e)
 
         # Accumulate percolation into the 10-day running sum
         # (copy from the C buffer into Python floats)
-        for c in range(n):
+        for c in range(cells):
             percolation_sum[c] += float(h_perc[c])
 
     logi("Reached the end of the simulation period")
@@ -239,7 +243,7 @@ def main():
     elapsed = time.time() - start_time
     logi(f"It took {elapsed} seconds (includes pauses).")
     # avoid division by zero
-    n_safe = n if n > 0 else 1
+    n_safe = cells if cells > 0 else 1
     # print("i.e.", float(elapsed) * 1000.0 / float(n_safe), "ms per cell per year.", flush=True)
     logi(f"i.e. {float(elapsed) * 1000.0 / float(n_safe)} ms per cell per year.")
     return 0

@@ -9,3 +9,4 @@ Risaia v3.xlsx
 *.dll
 log.txt
 /build/
+/src/python/idragra_app/__pycache__/
