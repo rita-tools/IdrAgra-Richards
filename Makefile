@@ -144,9 +144,11 @@ bundle: $(DLL)
 	$(PYI) --clean -y --onefile --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
-		--paths "$(PYI_PATHS)" --hidden-import=idragra_app.worker \
+		--paths "$(PYI_PATHS)" \
 		--add-binary="$(PYI_DLLABS):." \
-		--add-data="$(PYI_WORKER):."
+		--hidden-import=idragra_app.roles.idragra \
+		--hidden-import=idragra_app.roles.modflow \
+		--hidden-import=idragra_app.roles.logger
 
 # Onedir (handy during dev)
 bundle-dir: $(DLL)

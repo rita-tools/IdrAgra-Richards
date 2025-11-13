@@ -1,5 +1,6 @@
 module mod_logger
 use, intrinsic :: iso_c_binding
+use, intrinsic :: iso_fortran_env, only: output_unit, error_unit
 implicit none
 private
 public :: log_error, log_warn, log_info, log_level, loge, logw, logi
@@ -45,7 +46,8 @@ subroutine print_log(level, prefix, msg, date, cell, lyr_n, hour)
 
     header = build_log_header(prefix, date, cell, lyr_n, hour)
 
-    write(*,'(a,1x,a)') header, trim(msg) ! slightly better performance compared to "print *, header//' '//,msg" (due to not having concatenations)
+    write(error_unit,'(a,1x,a)') header, trim(msg) ! slightly better performance compared to "print *, header//' '//,msg" (due to not having concatenations)
+    flush(error_unit)
 end subroutine print_log
 
 function build_log_header(prefix, date, cell, lyr_n, hour) result(hdr)
