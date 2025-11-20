@@ -1,2 +1,3 @@
 # Ensure consistent line endings across platforms (Assuming all windows users will use LF)
-*.f90 text eol=lf
+*.f90 text eol=lf# SCM syntax highlighting & preventing 3-way merges
+pixi.lock merge=binary linguist-language=YAML linguist-generated=true

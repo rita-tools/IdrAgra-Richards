@@ -78,13 +78,9 @@ dist: cleanall exe dll
 $(OBJDIR)/mod_technical.o: $(SRCDIR)/mod_technical.f90 | $(OBJDIR)
 	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
-# Generic compile
+# Generic compile (no shell if — specific rule above takes mod_technical)
 $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
-	@if [ "$*" != "mod_technical" ]; then \
-	  $(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<; \
-	else \
-	  true; \
-	fi
+	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
 # =========================
 # Link rules (Fortran)
@@ -122,14 +118,9 @@ cleanall: cleanobj cleandll cleanmain cleanbundle
 # PyInstaller bundling
 # =========================
 
-# Python app layout:
-#   src/python/idragra_app/parent.py  (entry)
-#   src/python/idragra_app/worker.py  (module)
-#
-# We also embed worker.py as data for a robust fallback via runpy.
-
-PYI_PY     := ./.venv/Scripts/python.exe
-PYI        := $(PYI_PY) -m PyInstaller
+# Use pixi's Python / env for bundling
+PYI        := pixi run python -m PyInstaller
+PYM6_RES   := $(shell pixi run python -c "import pymf6, pathlib; print((pathlib.Path(pymf6.__file__).resolve().parent / 'resources'))")
 PYI_NAME   := IdrAgraRunner
 PYI_ENTRY  := src/python/idragra_app/parent.py
 PYI_DIST   := .
@@ -141,18 +132,19 @@ PYI_WORKER := $(CURDIR)/src/python/idragra_app/worker.py
 
 # One-file EXE next to your DLL, bundling the DLL and worker.py as data.
 bundle: $(DLL)
-	$(PYI) --clean -y --onefile --console $(PYI_ENTRY) \
+	@echo "PYM6_RES = $(PYM6_RES)"
+	$(PYI) -y --onefile --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
 		--paths "$(PYI_PATHS)" \
 		--add-binary="$(PYI_DLLABS):." \
+		--add-data="$(PYM6_RES):pymf6/resources" \
 		--hidden-import=idragra_app.roles.idragra \
 		--hidden-import=idragra_app.roles.modflow \
-		--hidden-import=idragra_app.roles.logger
+		--hidden-import=cffi
 
-# Onedir (handy during dev)
 bundle-dir: $(DLL)
-	$(PYI) --clean -y --onedir --console $(PYI_ENTRY) \
+	$(PYI) -y --onedir --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
 		--paths "$(PYI_PATHS)" --hidden-import=idragra_app.worker
@@ -165,10 +157,5 @@ cleanbundle:
 # =========================
 # Everything (chain)
 # =========================
-# 1) clean PyInstaller + DLL
-# 2) rebuild DLL
-# 3) bundle onefile EXE
-everything: cleandll cleanbundle dll bundle
-
-# Convenience alias
-rebuild: everything
+# Build DLL + onefile EXE using existing caches
+everything: dll bundle

@@ -10,3 +10,13 @@ Risaia v3.xlsx
 log.txt
 /build/
 **/__pycache__
+Jupyter books
+.pixi/*
+!.pixi/config.toml
+coupling
+IdrAgraRunner.exe
+idragra.dll
+/mf6_model
+idragra.dll
+IdrAgraRunner.exe
+IdrAgraRunner.exe

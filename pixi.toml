@@ -1,0 +1,14 @@
+[workspace]
+authors = ["Paolo S. <paolo.soffietti@studenti.unimi.it>"]
+channels = ["hydrocomputing", "conda-forge"]
+name = "IdrAgra_v3"
+platforms = ["win-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+pymf6 = ">=1.5.5,<2"
+pyinstaller = ">=6.16.0,<7"
+cffi = ">=2.0.0,<3"
+flopy = ">=3.9.5,<4"

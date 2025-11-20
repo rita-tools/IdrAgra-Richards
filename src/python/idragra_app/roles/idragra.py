@@ -1,12 +1,13 @@
 # src/python/idragra_app/roles/idragra.py
-from pathlib import Path
-import os, sys, time
+import os, sys, time, json, array
 from cffi import FFI
-from idragra_app.common.fortran_log import get_fortran_logger
+from pathlib import Path
+from idragra_app.common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from idragra_app.common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
+from idragra_app.common.mf6_builder import build_simple_mf6_model
+
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
-
-loge, logw, logi = get_fortran_logger()
 
 # ---------- paths & environment ----------
 
@@ -75,7 +76,8 @@ def load_header_text() -> str:
             txt = p.read_text(encoding="utf-8")
             txt += "\n" + _LOGGER_PROTOS
             return txt
-    print("WARNING: idragra.h not found; using fallback prototypes.", flush=True)
+    print("WARNING: idragra.h not found; using fallback prototypes.", flush=True) # todo: to be able to use logw() here, consider creating simple python only logi/logw/loge that are then upgraded after cffi load to call fortran logger
+                                                                                  # alternatively, consider loading the cffi earlier, i.e. in the parent.py
     return _FALLBACK_PROTOS + "\n" + _LOGGER_PROTOS
 
 def build_ffi_and_open() -> tuple[FFI, any]:
@@ -149,7 +151,7 @@ def make_log_functions(ffi: FFI, lib):
     def logi(msg: str, **kw): flog(2, msg, **kw)
     return loge, logw, logi
 
-# ---------- local date helper ----------
+# ---------- local helpers ----------
 def get_date_string(year: int, in_doy: int) -> str:
     doy = int(in_doy)
     y = int(year)
@@ -162,6 +164,32 @@ def get_date_string(year: int, in_doy: int) -> str:
     d = doy if doy > 0 else 1
     return f"{y:04d}-{m:02d}-{d:02d}"
 
+def _read_heads_for_day(day: int, n_cells: int, logi, logw) -> list[float]:
+    ready = wt_ready_path(day)
+    wt_file = wt_path(day)
+
+    logi(f"IDRAGRA: waiting for MODFLOW heads for day {day}")
+    while not ready.exists():
+        time.sleep(0.05)
+
+    arr = array.array("d")
+    with wt_file.open("rb") as f:
+        arr.fromfile(f, n_cells)
+
+    if len(arr) != n_cells:
+        raise RuntimeError(
+            f"IDRAGRA: wt file for day {day} has {len(arr)} cells, expected {n_cells}"
+        )
+
+    try:
+        ready.unlink()
+    except FileNotFoundError:
+        pass
+
+    heads = [float(x) for x in arr]
+    logi(f"IDRAGRA: received {len(heads)} heads for day {day}")
+    return heads
+
 # ---------- main loop ----------
 def main():
     start_time = time.time()
@@ -172,47 +200,93 @@ def main():
 
     ffi, idragra = build_ffi_and_open()
     set_gfortran_argv_if_available(ffi, idragra)
-    loge, logw, logi = make_log_functions(ffi, idragra)
-    logi("IDRAGRA: starting...")
+    loge, logw, logi = get_fortran_logger(lib=idragra, ffi=ffi)
+    ensure_fortran_argv_registered(ffi=ffi, lib=idragra)
+
+    logi("Process starting...")
 
     idragra.initialize_sim(sim_root_path_bytes())
 
-    sim_length  = ffi.new("int*")
-    warmup_days = ffi.new("int*")
-    tot_cells   = ffi.new("int*")
-    idragra.get_sim_info(sim_length, warmup_days, tot_cells)
+    # Retrieves some static information about the simulation
+    # (passed as pointers [_ptr], then converted as plain values)
+    sim_length_ptr  = ffi.new("int*")
+    warmup_days_ptr = ffi.new("int*")
+    tot_cells_ptr   = ffi.new("int*")
+    idragra.get_sim_info(sim_length_ptr, warmup_days_ptr, tot_cells_ptr) # todo: pass "needs_gw_sim" flag
+    sim_length = int(sim_length_ptr[0])
+    warmup_days = int(warmup_days_ptr[0])
+    tot_cells = int(tot_cells_ptr[0])
 
-    doy  = ffi.new("int*")
-    year = ffi.new("int*")
-    idragra.start_loop(doy, year)
+    total_days = sim_length + warmup_days
 
-    n = int(tot_cells[0])
-    percolation_sum = [0.0] * n
+    needs_gw_sim = True
+    if needs_gw_sim:
+        mf6_ws = build_simple_mf6_model(tot_cells, total_days, overwrite=True)
+        logi(f"Built MF6 model in {mf6_ws}")
 
-    total_days = int(sim_length[0] + warmup_days[0])
-    for d in range(total_days):
-        if d % 10 == 0 and n >= 6:
-            date = get_date_string(int(year[0]), int(doy[0]))
-            logi(f"Percolation in the last 10 days: {percolation_sum[5]} mm", date=date, cell=6)
-            percolation_sum[5] = 0.0
+    static_info = {
+        "tot_cells": tot_cells,
+        "sim_length_days": sim_length,
+        "warmup_days": warmup_days,
+        "total_days": total_days,
+    }
+    sip = static_info_path()
+    sip.write_text(json.dumps(static_info), encoding="utf-8")
+    logi(f"Wrote static info to {sip}")
 
-        idragra.run_one_day(doy, year)
+    doy_ptr  = ffi.new("int*")
+    year_ptr = ffi.new("int*")
+    idragra.start_loop(doy_ptr, year_ptr)
+    doy = int(doy_ptr[0])
+    year = int(year_ptr[0])
+
+    percolation_sum = [0.0] * tot_cells
+
+    for day in range(total_days):
+
+        date = get_date_string(year, doy)
+#        if d % 10 == 0 and tot_cells >= 6:
+#            date = get_date_string(int(year[0]), int(doy[0]))
+#            logi(f"Percolation in the last 10 days: {percolation_sum[5]} mm", date=date, cell=6)
+#            percolation_sum[5] = 0.0
+
+        idragra.run_one_day(doy_ptr, year_ptr)
+        doy = int(doy_ptr[0])
+        year = int(year_ptr[0])
 
         mask   = ffi.NULL
         h_irr  = ffi.NULL
-        h_perc = ffi.new(f"double[{n}]")
+        h_perc = ffi.new(f"double[{tot_cells}]")
         h_t    = ffi.NULL
         h_e    = ffi.NULL
 
-        idragra.get_results(n, mask, h_irr, h_perc, h_t, h_e)
-        for c in range(n):
-            percolation_sum[c] += float(h_perc[c])
+        idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
+
+        # --- convert percolation to Python list (mm/day) ---
+
+        # update 10-day log accumulator
+#        for c in range(tot_cells):
+#            percolation_sum[c] += perc_today[c]
+
+        # Optionally sends percolation to MODFLOW and receives groundwater heads back
+        if needs_gw_sim:
+            perc_today = [float(h_perc[c]) for c in range(tot_cells)]
+            p = perc_path(day)
+            with p.open("wb") as f:
+                arr = array.array("d", perc_today)  # 'd' = C double
+                arr.tofile(f)
+            perc_ready_path(day).touch()
+
+            heads_today = _read_heads_for_day(day, tot_cells, logi, logw)
+#            heads_arr = ffi.new("double[]", heads_today)
+#            idragra.set_wt_heads(tot_cells, heads_arr)
+            logi(f"Received heads: {heads_today[:6]}... for day {day}", date=date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()
 
     elapsed = time.time() - start_time
     logi(f"It took {elapsed} seconds (includes pauses).")
-    n_safe = n if n > 0 else 1
+    n_safe = tot_cells if tot_cells > 0 else 1
     logi(f"i.e. {float(elapsed) * 1000.0 / float(n_safe)} ms per cell per year.")
     return 0
