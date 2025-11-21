@@ -1,33 +1,23 @@
 from pathlib import Path
-import sys
+from idragra_app.common.tempdirs import coupling_dir
 
-def exe_dir() -> Path:
-    """
-    Directory where the running EXE / python interpreter lives.
-    Works both frozen and unfrozen.
-    """
-    return Path(sys.executable).resolve().parent
 
-def coupling_dir() -> Path:
-    """
-    Directory used to exchange data between workers (IdrAgra, MODFLOW, etc.).
-    """
-    d = exe_dir() / "coupling"
-    d.mkdir(exist_ok=True)
-    return d
-
+# Idragra writes static simulation info here:
 def static_info_path() -> Path:
     return coupling_dir() / "static_info.json"
 
+
+# Idragra writes percolation here:
 def perc_path(day: int) -> Path:
-    return coupling_dir() / f"perc_d{day:05d}.bin"
+    return coupling_dir() / f"{day:05d}perc.bin"
 
 def perc_ready_path(day: int) -> Path:
-    return coupling_dir() / f"perc_d{day:05d}.ready"
+    return coupling_dir() / f"{day:05d}perc.ready"
 
-# For future two-way coupling:
+
+# Modflow writes water table heads here:
 def wt_path(day: int) -> Path:
-    return coupling_dir() / f"wt_d{day:05d}.bin"
+    return coupling_dir() / f"{day:05d}wt.bin"
 
 def wt_ready_path(day: int) -> Path:
-    return coupling_dir() / f"wt_d{day:05d}.ready"
+    return coupling_dir() / f"{day:05d}wt.ready"

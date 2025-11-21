@@ -13,7 +13,8 @@ from idragra_app.common.coupling import (
     wt_path,
     wt_ready_path,
 )
-from idragra_app.common.mf6_builder import mf6_model_dir, MF6_READY_FLAG
+from idragra_app.common.mf6_builder import MF6_READY_FLAG
+from idragra_app.common.tempdirs import mf6_model_dir
 
 loge, logw, logi = get_fortran_logger()
 ensure_fortran_argv_registered()
@@ -29,34 +30,24 @@ def _wait_for_static_info():
     logi(f"loaded static info: {info}")
     return info
 
-
+#Block until percolation for `day` is ready; return array (n_cells,) mm/day.
 def _read_perc_for_day(day: int, n_cells: int) -> np.ndarray:
-    """Block until percolation for `day` is ready; return array (n_cells,) mm/day."""
-    ready = perc_ready_path(day)
-    p = perc_path(day)
-    logi(f"waiting for percolation of day {day}")
-
-#    try:
-#        ready.unlink()
-#        logw(f"found a stale perc ready file for day {day}, removed it")
-#    except FileNotFoundError:
-#        pass
-
-    while not ready.exists():
-        time.sleep(0.05)
+    elapsed = 0
+    while not perc_ready_path(day).exists():
+        time.sleep(0.001)
+        elapsed += 0.001
+        if elapsed == 5:
+            logi(f"Waiting for IdrAgra to pass percolation (recharge) amount for day {day}")
 
     arr = array.array("d")
-    with p.open("rb") as f:
+    with perc_path(day).open("rb") as f:
         arr.fromfile(f, n_cells)
     if len(arr) != n_cells:
-        raise RuntimeError(
-            f"perc file for day {day} has {len(arr)} cells, expected {n_cells}"
-        )
+        loge(f"perc file for day {day} has {len(arr)} cells, expected {n_cells}")
     return np.frombuffer(arr, dtype=float).copy()  # mm/day
 
-
+# Write 1D head field for day `day` back to IdrAgra.
 def _write_heads_for_day(day: int, heads_1d: np.ndarray):
-    """Write 1D head field for day `day` back to IdrAgra."""
     w = wt_path(day)
     w_ready = wt_ready_path(day)
     heads_1d = np.asarray(heads_1d, dtype=float)
@@ -65,21 +56,11 @@ def _write_heads_for_day(day: int, heads_1d: np.ndarray):
         arr = array.array("d", heads_1d.ravel())
         arr.tofile(f)
     w_ready.touch()
-    logi(f"wrote heads for day {day} to {w}")
-
-
-def _mf6_model_dir() -> Path:
-    """
-    Folder where MF6 input files (mfsim.nam, gwf nam, etc.) live.
-    This must match what build_simple_mf6_model() uses.
-    """
-    return mf6_model_dir()
-
 
 # ---------- pymf6 / MF6 setup ----------
 
 def _init_mf6():
-    sim_path = _mf6_model_dir()
+    sim_path = mf6_model_dir()
     nam = sim_path / "mfsim.nam"
     ready = sim_path / MF6_READY_FLAG
 
@@ -163,17 +144,17 @@ def main():
 
     mf6, gwf, loop = _init_mf6()
 
-    rch_bc = None          # will be set lazily
+    rch_bc = None
     day = -1               # our own 0-based coupling index
 
     for step in loop:
         state_name = getattr(step.state, "name", str(step.state))
         kper = int(gwf.kper)
-        logi(f"[MF6 loop] state={state_name}, kper={kper}, day={day}")
 
         if state_name == "stress_period_start":
             day += 1
-            # Lazily create mutable RCH once we are in a SP with values
+
+            # On the first day
             if rch_bc is None:
                 try:
                     rch_bc = gwf.packages.rch_0.as_mutable_bc()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 from idragra_app.common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from idragra_app.common.tempdirs import mf6_model_dir
 from pathlib import Path
-import shutil
 import sys
 
 import flopy
@@ -19,19 +19,9 @@ def exe_dir() -> Path:
     return Path(sys.executable).resolve().parent
 
 
-def mf6_model_dir() -> Path:
-    """
-    Directory where the MF6 input files (mfsim.nam etc.) live.
-    """
-    d = exe_dir() / "mf6_model"
-    d.mkdir(exist_ok=True)
-    return d
-
-
 def build_simple_mf6_model(
     tot_cells: int,
     total_days: int,
-    overwrite: bool = True,
     sim_name: str = "idragra_gw",
 ) -> Path:
     """
@@ -45,26 +35,6 @@ def build_simple_mf6_model(
     Returns the workspace folder that contains mfsim.nam.
     """
     ws = mf6_model_dir()
-
-    # Optional: remove old input so we don't accidentally keep stale grids
-    if overwrite:
-        for item in ws.iterdir():
-
-            if item.is_dir():
-                try:
-                    shutil.rmtree(item)
-                except PermissionError as e:
-                    logw(f"Could not remove directory {item}: {e}; leaving it.")
-            else:
-                # Skip typical MF6 output files that can be locked by a running sim
-                if item.suffix.lower() in MF6_OUTPUT_SUFFIXES:
-                    logw(f"Leaving existing MF6 output file {item}")
-                    continue
-                try:
-                    item.unlink()
-                except PermissionError as e:
-                    logw(f"Could not delete {item}: {e}; leaving it.")
-
 
     # ---------- 1) Create MF6 simulation ----------
     sim = flopy.mf6.MFSimulation(

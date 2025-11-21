@@ -164,30 +164,27 @@ def get_date_string(year: int, in_doy: int) -> str:
     d = doy if doy > 0 else 1
     return f"{y:04d}-{m:02d}-{d:02d}"
 
-def _read_heads_for_day(day: int, n_cells: int, logi, logw) -> list[float]:
+def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[float]:
     ready = wt_ready_path(day)
     wt_file = wt_path(day)
 
-    logi(f"IDRAGRA: waiting for MODFLOW heads for day {day}")
+    # Waits for the Modflow process to pass data; prints a message if this is taking a while
+    elapsed = 0
     while not ready.exists():
-        time.sleep(0.05)
+        time.sleep(0.001)
+        elapsed += 0.001
+        if elapsed == 5:
+            logi(f"Waiting for MODFLOW to pass groundwater heads for day {day}...", date=date)
+
 
     arr = array.array("d")
     with wt_file.open("rb") as f:
         arr.fromfile(f, n_cells)
 
-    if len(arr) != n_cells:
-        raise RuntimeError(
-            f"IDRAGRA: wt file for day {day} has {len(arr)} cells, expected {n_cells}"
-        )
-
-    try:
-        ready.unlink()
-    except FileNotFoundError:
-        pass
+    if len(arr) != n_cells: #todo: eventually remove after testing
+        loge(f"IDRAGRA: wt file for day {day} has {len(arr)} cells, expected {n_cells}")
 
     heads = [float(x) for x in arr]
-    logi(f"IDRAGRA: received {len(heads)} heads for day {day}")
     return heads
 
 # ---------- main loop ----------
@@ -221,7 +218,7 @@ def main():
 
     needs_gw_sim = True
     if needs_gw_sim:
-        mf6_ws = build_simple_mf6_model(tot_cells, total_days, overwrite=True)
+        mf6_ws = build_simple_mf6_model(tot_cells, total_days)
         logi(f"Built MF6 model in {mf6_ws}")
 
     static_info = {
@@ -240,15 +237,10 @@ def main():
     doy = int(doy_ptr[0])
     year = int(year_ptr[0])
 
-    percolation_sum = [0.0] * tot_cells
 
     for day in range(total_days):
 
         date = get_date_string(year, doy)
-#        if d % 10 == 0 and tot_cells >= 6:
-#            date = get_date_string(int(year[0]), int(doy[0]))
-#            logi(f"Percolation in the last 10 days: {percolation_sum[5]} mm", date=date, cell=6)
-#            percolation_sum[5] = 0.0
 
         idragra.run_one_day(doy_ptr, year_ptr)
         doy = int(doy_ptr[0])
@@ -262,13 +254,7 @@ def main():
 
         idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
 
-        # --- convert percolation to Python list (mm/day) ---
-
-        # update 10-day log accumulator
-#        for c in range(tot_cells):
-#            percolation_sum[c] += perc_today[c]
-
-        # Optionally sends percolation to MODFLOW and receives groundwater heads back
+        # Sends percolation to MODFLOW and receives groundwater heads back
         if needs_gw_sim:
             perc_today = [float(h_perc[c]) for c in range(tot_cells)]
             p = perc_path(day)
@@ -277,10 +263,10 @@ def main():
                 arr.tofile(f)
             perc_ready_path(day).touch()
 
-            heads_today = _read_heads_for_day(day, tot_cells, logi, logw)
+            heads_today = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
 #            heads_arr = ffi.new("double[]", heads_today)
 #            idragra.set_wt_heads(tot_cells, heads_arr)
-            logi(f"Received heads: {heads_today[:6]}... for day {day}", date=date)
+            logi(f"Received water table heads (m): {heads_today[:6]}... for day {day}", date=date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()

@@ -1,7 +1,9 @@
 # src/python/idragra_app/parent.py
 # Note: the fortran logging procedures are not available here; use regular prints or the tee helpers.
-import os, sys, signal, subprocess, threading
+import os, sys, subprocess, threading
 from pathlib import Path
+import shutil
+from idragra_app.common.tempdirs import temp_root
 
 # Ensure package imports work when this file is executed directly as a script.
 if __package__ in (None, ""):
@@ -19,6 +21,18 @@ def exe_dir() -> Path:
 
 def is_frozen() -> bool:
     return getattr(sys, "frozen", False)
+
+def clean_temp_root():
+    root = temp_root()  # also ensures exe_dir()/temp exists
+    # Go up one level to delete the whole temp directory
+    temp_dir = root  # root IS the temp dir
+    if temp_dir.exists():
+        try:
+            shutil.rmtree(temp_dir)
+            print(f"[PARENT] Removed old temp directory {temp_dir}")
+        except Exception as e:
+            print(f"[PARENT] Could not fully remove temp directory {temp_dir}: {e}")
+    temp_dir.mkdir(parents=True, exist_ok=True)
 
 # --- process launch helpers ---
 def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
@@ -55,6 +69,7 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
 # --- supervisor main (does the tee itself) ---
 def supervise():
     lp = log_path()
+    clean_temp_root()
     print(f"[PARENT]: EXE={sys.executable}")
     print(f"[PARENT]: log at {lp}")
     lp.parent.mkdir(parents=True, exist_ok=True)
