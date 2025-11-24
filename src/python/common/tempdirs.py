@@ -1,4 +1,4 @@
-# idragra_app/common/tempdirs.py
+# common/tempdirs.py
 from pathlib import Path
 import sys
 

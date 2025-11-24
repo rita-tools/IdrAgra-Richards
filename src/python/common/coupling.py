@@ -1,5 +1,5 @@
 from pathlib import Path
-from idragra_app.common.tempdirs import coupling_dir
+from common.tempdirs import coupling_dir
 
 
 # Idragra writes static simulation info here:

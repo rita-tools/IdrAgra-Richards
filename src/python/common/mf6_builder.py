@@ -1,6 +1,6 @@
 from __future__ import annotations
-from idragra_app.common.logger import get_fortran_logger, ensure_fortran_argv_registered
-from idragra_app.common.tempdirs import mf6_model_dir
+from common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from common.tempdirs import mf6_model_dir
 from pathlib import Path
 import sys
 

@@ -1,19 +1,19 @@
-# src/python/idragra_app/parent.py
+# src/python/parent.py
 # Note: the fortran logging procedures are not available here; use regular prints or the tee helpers.
 import os, sys, subprocess, threading
 from pathlib import Path
 import shutil
-from idragra_app.common.tempdirs import temp_root
 
 # Ensure package imports work when this file is executed directly as a script.
 if __package__ in (None, ""):
     _this = Path(__file__).resolve()
-    _pkg_root = _this.parents[1]  # .../src/python
+    _pkg_root = _this.parent  # .../src/python
     if str(_pkg_root) not in sys.path:
         sys.path.insert(0, str(_pkg_root))
 
 # --- imports from our logging helper (module, not process) ---
-from idragra_app.common.logger import log_path, tee_line_stream
+from common.tempdirs import temp_root
+from common.logger import log_path, tee_line_stream
 
 # --- small helpers ---
 def exe_dir() -> Path:
@@ -52,9 +52,12 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
     env.setdefault("GFORTRAN_UNBUFFERED_ALL", "1")  # helps many MinGW gfortran builds
 
     if is_frozen():
+        # Frozen (i.e. exe file, release): re-run the bundled exe with a role flag
         cmd = [sys.executable, "--role", role, *user_args]
     else:
-        cmd = [sys.executable, "-u", "-m", "idragra_app.parent", "--role", role, *user_args]
+        # Dev: run this .py file as a script, not as a module
+        script = Path(__file__).resolve()
+        cmd = [sys.executable, "-u", str(script), "--role", role, *user_args]
 
     return subprocess.Popen(
         cmd,
@@ -123,10 +126,10 @@ def dispatch_role():
         except Exception:
             role = ""
         if role == "idragra":
-            from idragra_app.roles.idragra import main as _main
+            from roles.idragra import main as _main
             return _main()
         elif role == "modflow":
-            from idragra_app.roles.modflow import main as _main
+            from roles.modflow import main as _main
             return _main()
         # Note: no "logger" role anymore (logger is a helper module)
         else:

@@ -5,16 +5,16 @@ import numpy as np
 from pymf6.mf6 import MF6
 import pymf6, sys
 
-from idragra_app.common.logger import get_fortran_logger, ensure_fortran_argv_registered
-from idragra_app.common.coupling import (
+from common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from common.coupling import (
     static_info_path,
     perc_path,
     perc_ready_path,
     wt_path,
     wt_ready_path,
 )
-from idragra_app.common.mf6_builder import MF6_READY_FLAG
-from idragra_app.common.tempdirs import mf6_model_dir
+from common.mf6_builder import MF6_READY_FLAG
+from common.tempdirs import mf6_model_dir
 
 loge, logw, logi = get_fortran_logger()
 ensure_fortran_argv_registered()
@@ -56,6 +56,24 @@ def _write_heads_for_day(day: int, heads_1d: np.ndarray):
         arr = array.array("d", heads_1d.ravel())
         arr.tofile(f)
     w_ready.touch()
+
+def format_array_for_log(arr, *, max_elems: int = 6, precision: int = 4) -> str:
+    arr = np.asarray(arr, dtype=float) * 1000
+
+    if arr.size > max_elems:
+        shown = arr[:max_elems]
+        suffix = "..."
+    else:
+        shown = arr
+        suffix = ""
+
+    s = np.array2string(
+        shown,
+        precision=precision,
+        separator=", ",
+        suppress_small=True,  # True avoids tiny sci-notation
+    )
+    return f"{s}{suffix}"
 
 # ---------- pymf6 / MF6 setup ----------
 
@@ -130,8 +148,8 @@ def _update_recharge_for_day(day: int, rch_bc, perc_mm: np.ndarray):
             f"Unsupported recharge ndim={recharge.ndim}, shape={recharge.shape}"
         )
 
-    logi(f"set recharge for day {day}")
-
+    vals_str = format_array_for_log(rech_m_per_day, max_elems=6, precision=4)
+    logi(f"           Received recharge (mm): {vals_str} for day {day}")
 
 # ---------- main entry point ----------
 

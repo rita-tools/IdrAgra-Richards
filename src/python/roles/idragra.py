@@ -1,10 +1,10 @@
-# src/python/idragra_app/roles/idragra.py
+# src/python/roles/idragra.py
 import os, sys, time, json, array
 from cffi import FFI
 from pathlib import Path
-from idragra_app.common.logger import get_fortran_logger, ensure_fortran_argv_registered
-from idragra_app.common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
-from idragra_app.common.mf6_builder import build_simple_mf6_model
+from common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
+from common.mf6_builder import build_simple_mf6_model
 
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
@@ -266,7 +266,7 @@ def main():
             heads_today = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
 #            heads_arr = ffi.new("double[]", heads_today)
 #            idragra.set_wt_heads(tot_cells, heads_arr)
-            logi(f"Received water table heads (m): {heads_today[:6]}... for day {day}", date=date)
+            logi(f"Received water table heads (m): {heads_today[:6]} for day {day}", date=date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()

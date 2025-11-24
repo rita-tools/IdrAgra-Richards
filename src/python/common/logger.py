@@ -1,4 +1,4 @@
-# src/python/idragra_app/common/logger.py
+# src/python/common/logger.py
 # Deals with logging to file and console; all log messages originates from the print_log Fortran procedure, inside the IdrAgra DLL.
 # future: improve the performance by:
     # 1. Adding the option to only print to log.txt (no console)
