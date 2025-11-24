@@ -111,42 +111,20 @@ def _update_recharge_for_day(day: int, rch_bc, perc_mm: np.ndarray):
       - 1 layer, 1 row, ncol = n_cells
       - RCH has one node per column in model order.
     """
-    rech_m_per_day = np.asarray(perc_mm, dtype=float) / 1000.0  # mm/day -> m/day
+    # mm/day -> m/day
+    rech_m_per_day = np.asarray(perc_mm, dtype=float) / 1000.0
 
-    if not hasattr(rch_bc, "recharge"):
+    # Sanity check on length
+    n_nodes = len(rch_bc.recharge)
+    if n_nodes != rech_m_per_day.size:
         raise RuntimeError(
-            f"RCH mutable BC has no '.recharge' attribute. "
-            f"Available attrs: {[a for a in dir(rch_bc) if not a.startswith('_')]}"
+            f"Recharge BC has {n_nodes} nodes, IdrAgra has "
+            f"{rech_m_per_day.size} cells; mapping needed."
         )
 
-    recharge = rch_bc.recharge
-
-    # Case 1: one value per node (single stress period or broadcast)
-    if recharge.ndim == 1:
-
-        if recharge.size != rech_m_per_day.size:
-            loge(f"Recharge BC has {recharge.size} nodes, IdrAgra has {rech_m_per_day.size} cells; mapping needed.")
-
-        recharge[:] = rech_m_per_day
-
-    # Case 2: [nper, nbound] style array
-    elif recharge.ndim == 2:
-        nper, nbound = recharge.shape
-        if nbound != rech_m_per_day.size:
-            raise RuntimeError(
-                f"Recharge BC has {nbound} nodes, "
-                f"IdrAgra has {rech_m_per_day.size} cells; mapping needed."
-            )
-        if day >= nper:
-            raise RuntimeError(
-                f"day={day} is out of range for recharge array with nper={nper}"
-            )
-        recharge[day, :] = rech_m_per_day
-
-    else:
-        raise RuntimeError(
-            f"Unsupported recharge ndim={recharge.ndim}, shape={recharge.shape}"
-        )
+    # *** KEY LINE: write back to the BC, don't just mutate a local copy ***
+    # pymf6 will push this array into the underlying MODFLOW variable.
+    rch_bc.recharge = rech_m_per_day
 
     vals_str = format_array_for_log(rech_m_per_day, max_elems=6, precision=4)
     logi(f"           Received recharge (mm): {vals_str} for day {day}")
