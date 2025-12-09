@@ -57,7 +57,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call read_user_options(options_file)
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
-    call logi(trim(options_file), ' succesfully imported!')
+    call logi(trim(options_file), ' successfully imported!')
     call logi('Simulation length:'//itop(opts%sim_length)//'days.')
     call logi('Warmup period:'//itop(opts%warmup_days)//'days.')
     call logi('control cells: '//array_to_string(opts%control_cells, ",")//' (certain outputs are only printed for these cells)')
@@ -80,7 +80,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call logi('Importing weather time series...')
     call read_weather_ts(w_ts)
     call calc_et0(cell(:)%latitude, cell(:)%altitude, w_ts)
-    call logi('Weather time series succesfully imported!')
+    call logi('Weather time series successfully imported!')
 
     ! if needed, corrects the kcb values in the crop database to better reflect local climate
     ! call correct_kcb_for_climate() ! todo: implement
@@ -89,7 +89,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     print *, ''
     call logi('Allocating crop time series...')
     call initialize_crop_ts(c_ts)
-    call logi('Crop time series succesfully allocated!')
+    call logi('Crop time series successfully allocated!')
 
     ! fills the cn_table variable (local to mod_runoff)
     call load_cn_table() ! todo: eventually read from file, to allow user edits
@@ -98,13 +98,13 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     print *, ''
     call logi('Setting initial moisture condition...')
     call set_initial_moisture_condition(soil, cell)
-    call logi('Initial moisture condition succesfully set!')
+    call logi('Initial moisture condition successfully set!')
 
     ! Reads the decision tables' files
     print *, ''
     call logi('Importing decision tables...')
     call import_decision_tables(paths%dtbls)
-    call logi('Decision tables succesfully imported!')
+    call logi('Decision tables successfully imported!')
 
     ! Pads data for warmup period if needed
     if (opts%needs_warmup) call pad_data_for_warmup(w_ts, c_ts)
@@ -268,6 +268,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     pad = opts%warmup_days
     call logi('Padding data for warmup period of'//itop(pad)//'days...')
 
+    ! Prepends "pad" days to weather time series arrays, taking the values from the first "pad" days
     call pad_2d(weather_ts%temp_max, pad)
     call pad_2d(weather_ts%temp_min, pad)
     call pad_2d(weather_ts%hum_min,  pad)
@@ -277,15 +278,16 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(weather_ts%rad,      pad)
     call pad_2d(weather_ts%et0,      pad)
 
-    call pad_2d(crop_ts%id, pad)
-    call pad_2d(crop_ts%root_z, pad)
-    call pad_2d(crop_ts%lai, pad)
-    call pad_2d(crop_ts%kc_b, pad)
-    call pad_2d(crop_ts%height, pad)
-    call pad_2d(crop_ts%cn_pheno, pad)
-    call pad_2d(crop_ts%gdd, pad)
+    ! Pads crop time series arrays (not yet initialized - just increase their size)
+    call pad_2d(crop_ts%id,         pad)
+    call pad_2d(crop_ts%root_z,     pad)
+    call pad_2d(crop_ts%lai,        pad)
+    call pad_2d(crop_ts%kc_b,       pad)
+    call pad_2d(crop_ts%height,     pad)
+    call pad_2d(crop_ts%cn_pheno,   pad)
+    call pad_2d(crop_ts%gdd,        pad)
     call pad_2d(crop_ts%is_growing, pad)
-    call pad_2d(crop_ts%vern_days, pad)
+    call pad_2d(crop_ts%vern_days,  pad)
 
     call logi('Padding complete!')
 end subroutine pad_data_for_warmup

@@ -64,20 +64,6 @@ FixedCanopyres = F
  	#		     Located in the weather directory.
  	CO2ConcFile = CO2_conc.txt
 
-########## CropCoeff parameters ##########
-
-#CropCoeffWindow: crop time series are generated starting from this many days before the simulation, and then are
-#                 cut back to the original simulation period. This allows to start the simulation with crops in place.
-#		  recommended value: 366
-CropCoeffWindow = 366
-
-#CropCoeffMovMean: number of days before and after each day to include in average temperature calculation
-# 		   recommended value: 2 (--> 5 total days are used: 2+1+2) 
-CropCoeffMovMean = 2
-
-# RandSowDaysWind: number of days of window for sowing date randomization [[currently unused(July 2025)!]]
-RandSowDaysWind = 0
-
 ########## Parameters ##########
 
 MaxIterations     = 20

@@ -134,7 +134,57 @@ def build_simple_mf6_model(
         pname="rch_0",                 # this is what pymf6 will see
     )
 
-    # ---------- 10) Output control (OC) ----------
+    # ---------- 10) Lateral outflow at ends (GHB) ----------
+    # Two general-head boundaries: left and right end cells.
+    #
+    # Reference head ~ initial water table (5 m).
+    # Conductance chosen to allow decent lateral leakage; you can tune this.
+    ghb_head = 5.0
+
+    left_cell  = (0, 0, 0)
+    right_cell = (0, 0, ncol - 1)
+
+    # Very rough conductance estimate: C ≈ K * A / L
+    # K = 10 m/d,
+    # thickness = 10 m, vertical extent = 100 m, A ≈ 10 * 100 = 1000 m²,
+    # L ≈ 50 m (distance between cell center and boundary) 
+    # → C ≈ 200 m²/d
+    ghb_cond = 200.0
+
+    ghb_spd = {
+        0: [
+            (left_cell,  ghb_head, ghb_cond),
+            (right_cell, ghb_head, ghb_cond),
+        ]
+    }
+
+    flopy.mf6.ModflowGwfghb(
+        gwf,
+        stress_period_data=ghb_spd,
+        save_flows=True,
+        pname="ghb_ends",
+    )
+
+    # ---------- 11) Surface drain to remove excess head (DRN) ----------
+    # One drain per column, at the soil surface (top). Drains only when
+    # head > drain_elev, with flux = cond * (h - drain_elev).
+    drain_elev = top    # Drains whenever head > top (i.e. water above soil surface)
+    drain_cond = 1000.0      # strong drainage to clamp heads near surface
+
+    drn_spd0 = [
+        ((0, 0, j), drain_elev, drain_cond)
+        for j in range(ncol)
+    ]
+
+    flopy.mf6.ModflowGwfdrn(
+        gwf,
+        maxbound=len(drn_spd0),
+        stress_period_data={0: drn_spd0},
+        save_flows=True,
+        pname="drn_surface",
+    )
+
+    # ---------- 12) Output control (OC) ----------
     headfile = f"{sim_name}.hds"
     budgetfile = f"{sim_name}.cbc"
     saverecord = [("HEAD", "ALL"), ("BUDGET", "ALL")]
@@ -148,11 +198,11 @@ def build_simple_mf6_model(
         printrecord=printrecord,
     )
 
-    # ---------- 11) Write all MF6 input files ----------
+    # ---------- 13) Write all MF6 input files ----------
     logi(f"MF6 builder: writing simulation in {ws}")
     sim.write_simulation()
 
-    # ---------- 12) Writes the ready flag for the worker process ----------
+    # ---------- 14) Ready flag ----------
     ready_flag = ws / MF6_READY_FLAG
     try:
         ready_flag.unlink()

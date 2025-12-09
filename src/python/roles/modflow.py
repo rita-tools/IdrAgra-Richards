@@ -5,6 +5,7 @@ import numpy as np
 from pymf6.mf6 import MF6
 import pymf6, sys
 
+from common.utils import format_array_for_log
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.coupling import (
     static_info_path,
@@ -36,7 +37,7 @@ def _read_perc_for_day(day: int, n_cells: int) -> np.ndarray:
     while not perc_ready_path(day).exists():
         time.sleep(0.001)
         elapsed += 0.001
-        if elapsed == 5:
+        if elapsed == 5: # todo: this value can be set dynamically depending on total number of cells and looseness of the coupling
             logi(f"Waiting for IdrAgra to pass percolation (recharge) amount for day {day}")
 
     arr = array.array("d")
@@ -56,24 +57,6 @@ def _write_heads_for_day(day: int, heads_1d: np.ndarray):
         arr = array.array("d", heads_1d.ravel())
         arr.tofile(f)
     w_ready.touch()
-
-def format_array_for_log(arr, *, max_elems: int = 6, precision: int = 4) -> str:
-    arr = np.asarray(arr, dtype=float) * 1000
-
-    if arr.size > max_elems:
-        shown = arr[:max_elems]
-        suffix = "..."
-    else:
-        shown = arr
-        suffix = ""
-
-    s = np.array2string(
-        shown,
-        precision=precision,
-        separator=", ",
-        suppress_small=True,  # True avoids tiny sci-notation
-    )
-    return f"{s}{suffix}"
 
 # ---------- pymf6 / MF6 setup ----------
 
@@ -126,8 +109,8 @@ def _update_recharge_for_day(day: int, rch_bc, perc_mm: np.ndarray):
     # pymf6 will push this array into the underlying MODFLOW variable.
     rch_bc.recharge = rech_m_per_day
 
-    vals_str = format_array_for_log(rech_m_per_day, max_elems=6, precision=4)
-    logi(f"           Received recharge (mm): {vals_str} for day {day}")
+    h_recharge = format_array_for_log(rech_m_per_day * 1000, max_elems=5, precision=2)
+    logi(f"           Received recharge (mm): {h_recharge} for day {day}")
 
 # ---------- main entry point ----------
 
@@ -141,7 +124,7 @@ def main():
     mf6, gwf, loop = _init_mf6()
 
     rch_bc = None
-    day = -1               # our own 0-based coupling index
+    day = -1
 
     for step in loop:
         state_name = getattr(step.state, "name", str(step.state))

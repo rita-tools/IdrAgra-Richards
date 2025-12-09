@@ -2,6 +2,7 @@
 import os, sys, time, json, array
 from cffi import FFI
 from pathlib import Path
+from common.utils import format_array_for_log
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
 from common.mf6_builder import build_simple_mf6_model
@@ -242,16 +243,18 @@ def main():
 
         date = get_date_string(year, doy)
 
+        # Runs IdrAgra for today (cells from 1 to tot_cells, in order)
+        # (also sets doy and year to tomorrow's values)
         idragra.run_one_day(doy_ptr, year_ptr)
         doy = int(doy_ptr[0])
         year = int(year_ptr[0])
 
+        # Receives some outputs from the fortran part
         mask   = ffi.NULL
         h_irr  = ffi.NULL
         h_perc = ffi.new(f"double[{tot_cells}]")
         h_t    = ffi.NULL
         h_e    = ffi.NULL
-
         idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
 
         # Sends percolation to MODFLOW and receives groundwater heads back
@@ -266,7 +269,9 @@ def main():
             heads_today = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
 #            heads_arr = ffi.new("double[]", heads_today)
 #            idragra.set_wt_heads(tot_cells, heads_arr)
-            logi(f"Received water table heads (m): {heads_today[:6]} for day {day}", date=date)
+            
+            vals = format_array_for_log(heads_today, max_elems=5, precision=2)
+            logi(f"Received water table heads (m): [{vals}] for day {day}", date=date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()

@@ -16,9 +16,6 @@ type parameters
     integer :: n_iterations      ! max number of soil balance iterations for each layer
     real(rk):: h_converg         ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days           ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    integer :: cropcoeff_padding !
-    integer :: cropcoeff_mov_mean!
-    integer :: rand_sow_days     ! number of days of window for sowing date randomization
 end type
 type(parameters) :: pars          !GLOBAL VARIABLE!
 
@@ -277,12 +274,6 @@ subroutine read_settings_file(filename, opt, par, pth)
                 call assign_value(val, par%signif_rain)
             case('canopyresistance')
                 call assign_value(val, par%canopy_res_fixd)
-            case('cropcoeffwindow')
-                call assign_value(val, par%cropcoeff_padding)
-            case('cropcoeffmovmean')
-                call assign_value(val, par%cropcoeff_mov_mean)
-            case('randsowdayswind')
-                call assign_value(val, par%rand_sow_days)
 
             ! ########## Paths ##########
             case('outputpath')
