@@ -1,19 +1,11 @@
 import time, json, array
-from pathlib import Path
 
 import numpy as np
 from pymf6.mf6 import MF6
-import pymf6, sys
 
 from common.utils import format_array_for_log
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
-from common.coupling import (
-    static_info_path,
-    perc_path,
-    perc_ready_path,
-    wt_path,
-    wt_ready_path,
-)
+from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
 from common.mf6_builder import MF6_READY_FLAG
 from common.tempdirs import mf6_model_dir
 
@@ -107,8 +99,8 @@ def _update_recharge_for_day(day: int, rch_bc, perc_mm: np.ndarray):
 
     rch_bc.recharge = rech_m_per_day
 
-    #h_recharge = format_array_for_log(rech_m_per_day * 1000, max_elems=5, precision=2)
-    #logi(f"           Received recharge (mm): {h_recharge} for day {day}")
+    h_recharge = format_array_for_log(rech_m_per_day * 1000, max_elems=5, precision=2)
+    logi(f"           Received recharge (mm): {h_recharge} for day {day}")
 
 # ---------- main entry point ----------
 

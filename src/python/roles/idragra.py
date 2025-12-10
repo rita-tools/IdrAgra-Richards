@@ -270,8 +270,8 @@ def main():
 #            heads_arr = ffi.new("double[]", heads_today)
 #            idragra.set_wt_heads(tot_cells, heads_arr)
             
-            #vals = format_array_for_log(heads_today, max_elems=5, precision=2)
-            #logi(f"Received water table heads (m): [{vals}] for day {day}", date=date)
+            vals = format_array_for_log(heads_today, max_elems=5, precision=2)
+            logi(f"Received water table heads (m): [{vals}] for day {day}", date=date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()
