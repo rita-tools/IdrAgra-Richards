@@ -1,9 +1,9 @@
 ################ Input file for IdrAgra ################
-#						       #
+#                                                      #
 #      Note: lines starting with <#> are comments      #
 #             Note: use "\\" as delimiter              #
 #          (e.g. desktop\\folder\\file.txt)            #
-# 						       #
+#                                                      #
 ########################################################
 
 ########## Settings ##########
@@ -64,20 +64,6 @@ FixedCanopyres = F
  	#		     Located in the weather directory.
  	CO2ConcFile = CO2_conc.txt
 
-########## CropCoeff parameters ##########
-
-#CropCoeffWindow: crop time series are generated starting from this many days before the simulation, and then are
-#                 cut back to the original simulation period. This allows to start the simulation with crops in place.
-#		  recommended value: 366
-CropCoeffWindow = 366
-
-#CropCoeffMovMean: number of days before and after each day to include in average temperature calculation
-# 		   recommended value: 2 (--> 5 total days are used: 2+1+2) 
-CropCoeffMovMean = 2
-
-# RandSowDaysWind: number of days of window for sowing date randomization [[currently unused(July 2025)!]]
-RandSowDaysWind = 0
-
 ########## Parameters ##########
 
 MaxIterations     = 20
@@ -91,16 +77,16 @@ CanopyResistance  = 70.039
 ########## Input files ##########
 
 # Input folders' paths [WeatherPath, SoilPath, LandusePath, IrrigationPath, UnitsPath, CropsPath]
-WeatherPath    = Weather\\
-SoilPath       = Soil\\
-LandusePath    = Landuse\\
-IrrigationPath = Irrigation\\
-UnitsPath      = Irrigation\\Units\\
-CropsPath      = Crop\\
+WeatherPath    = Input\\Weather\\
+SoilPath       = Input\\Soil\\
+LandusePath    = Input\\Landuse\\
+IrrigationPath = Input\\Irrigation\\
+UnitsPath      = Input\\Irrigation\\Units\\
+CropsPath      = Input\\Crop\\
 
-SoilDB         = soil_db.txt
-LandDB         = landuse_db.txt
-CellInfo       = cell_info.txt
+SoilDB         = soil_db.txt		# Located within SoilPath
+LandDB         = landuse_db.txt		# Located within LandusePath
+CellInfo       = Input\\cell_info.txt
 
 # Weather variables file names
 MaxHumidity    = hum_max.txt
@@ -111,7 +97,7 @@ Rain           = rain.txt
 Radiation      = rad.txt
 WindSpeed      = wind.txt
 
-DecisionTables = decision_table_new.txt
+DecisionTables = Input\\decision_table_new.txt
 
 # IrrMethFileName: file, located in irrigation folder, in which irrigation methods filenames are stored (default: irrmethods.txt)
 IrrMethFileName = irrmethods.txt

@@ -292,7 +292,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
 
         ! Ensures mass balance is conserved if the calculated humidity is above saturation or below residual humidity
         if (h_new > h_sat .or. h_new < h_res) then
-            call fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond_new)
+            call fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond_new, h_inf)
         end if
 
         ! Checks whether the difference with the previous iteration is low enough - if so, stable state has been reached
@@ -317,11 +317,11 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
     lyr%h_ = h_new
 end subroutine iterate_lyr_balance
 
-subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond)
+subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_perc_out, h_t, h_e, h_pond, h_inf)
     character(len=10), intent(in) :: date
     integer, intent(in) :: lyr_n, cell, hr
     real(rk), intent(in) :: h_sat, h_res
-    real(rk), intent(inout) :: h_new, h_perc_out, h_t, h_e, h_pond
+    real(rk), intent(inout) :: h_new, h_perc_out, h_t, h_e, h_pond, h_inf
 
     real(rk) :: surplus, deficit
 
@@ -329,6 +329,7 @@ subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_per
         surplus = h_new - h_sat
         if (lyr_n == 1) then
             h_pond = h_pond + surplus
+            h_inf = h_inf - surplus
         else
             ! future: after implementing capillary uptake, this will probably not hold true
             call logw("exceeding saturation by"//ftop(h_new - h_sat)//"mm. This should not happen: water entering deeper &

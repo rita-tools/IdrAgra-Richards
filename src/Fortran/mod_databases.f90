@@ -814,6 +814,8 @@ subroutine calc_hydr_soil_group(db)
     type(layer_info_for_HSG), allocatable :: lyr_data(:)
     integer :: p, l, imp_lyr, min_lyr, n_layers
 
+    max_d = no_value
+
     do p = 1, size(db)
         if (db(p)%id == 0) cycle ! Skips any empty entry (remember that size(db) can be higher than the actual number of profiles)
 

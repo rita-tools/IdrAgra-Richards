@@ -1,7 +1,7 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
                      & get_work_folder_name, itop, pause_and_stop, assign_value
-use mod_technical, only: os, delimiter
+use mod_technical, only: os, delimiter, wait_for_input
 use mod_spacetime, only: date, fill_date, parse_date
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
@@ -16,9 +16,6 @@ type parameters
     integer :: n_iterations      ! max number of soil balance iterations for each layer
     real(rk):: h_converg         ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
     integer :: fc_days           ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    integer :: cropcoeff_padding !
-    integer :: cropcoeff_mov_mean!
-    integer :: rand_sow_days     ! number of days of window for sowing date randomization
 end type
 type(parameters) :: pars          !GLOBAL VARIABLE!
 
@@ -160,7 +157,7 @@ subroutine print_arguments_help()
     print *, '-r, -reckless: overwrites output directory without asking the user for confirmation'
     print *, '-f, -filename <parameters> : reads file <parameters> instead of idragra_parameters.txt'
     print *, "-----------------------------------------------------------------------"
-    print *, "Press any key to continue the simulation."; read *
+    call wait_for_input()
 end subroutine print_arguments_help
 
 subroutine read_user_options(filename)
@@ -173,8 +170,7 @@ subroutine read_user_options(filename)
     if (overwriting) then
         call logw('The specified output directory ("'//trim(paths%out_fold)//'") already exists and will be overwritten.')
         if (.not. arg%reckless) then
-            print *, 'Press any key if you whish to continue.'
-            read *
+            call wait_for_input()
             call logi('Replacing output directory: '//trim(paths%out_fold))
         end if
     else
@@ -204,7 +200,7 @@ subroutine read_settings_file(filename, opt, par, pth)
 
     call get_work_folder_name(opt%proj_name)
 
-    open(newunit=unit, file=trim(filename), status="old", action="read", iostat=ios)
+    open(newunit=unit, file=trim("Input"//trim(delimiter)//filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file does not exist.')
         call pause_and_stop
@@ -278,12 +274,6 @@ subroutine read_settings_file(filename, opt, par, pth)
                 call assign_value(val, par%signif_rain)
             case('canopyresistance')
                 call assign_value(val, par%canopy_res_fixd)
-            case('cropcoeffwindow')
-                call assign_value(val, par%cropcoeff_padding)
-            case('cropcoeffmovmean')
-                call assign_value(val, par%cropcoeff_mov_mean)
-            case('randsowdayswind')
-                call assign_value(val, par%rand_sow_days)
 
             ! ########## Paths ##########
             case('outputpath')

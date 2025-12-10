@@ -3,5 +3,15 @@ obj
 Output
 release
 Risaia v3.xlsx
-*.mod
 *.o
+*.mod
+*.exe
+*.dll
+log.txt
+/build/
+**/__pycache__
+Jupyter books
+.pixi/*
+coupling
+/mf6_model
+/temp

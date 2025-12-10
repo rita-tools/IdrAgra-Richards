@@ -1,6 +1,7 @@
 module mod_utility
+use, intrinsic :: iso_c_binding, only: c_double
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
-use mod_technical, only: get_cwd, delimiter
+use mod_technical, only: get_cwd, delimiter, wait_for_input
 use mod_logger, only: loge, logw, logi
 implicit none
 private
@@ -14,7 +15,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
-integer, parameter :: rk = real64 ! former 'kind(1.0D0)'
+integer, parameter :: rk = c_double ! former 'kind(1.0D0)'
 !integer, parameter :: rk = real128
 
 real(rk), parameter :: no_value = -9999._rk ! useful in merge() statements when arguments "must be the same type and kind"
@@ -689,62 +690,47 @@ subroutine pad_2d_real(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     real(rk), allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2
-    integer :: og_size, data_len, nrep, nrow
-    integer :: c, i, pos
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
 
-    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
-    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
-    og_size = ub1 - lb1 + 1
-
-    if (lb1 == 0) then
-        ! Keep row 0; pad only rows 1:ub1
-        data_len = og_size - 1
-        if (data_len <= 0) then
-            print *, 'pad2d_real: nothing to pad (no data rows beyond 0).'
-            return
-        end if
-
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_real - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = 1 + data_len * (nrep + 1)  ! +1 for the preserved row 0
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            newarr(0, c) = arr(0, c)  ! preserve zeroth row
-            pos = 1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-        end do
-
-    else
-        ! Normal 1-based (or other positive lower bound) array
-        data_len = og_size
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_real - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = data_len * (nrep + 1)
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            pos = lb1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-        end do
+    ! --- basic checks ---
+    if (.not. allocated(arr)) then
+        call loge('pad_2d_real: array not allocated!')
+        return
     end if
+    if (window <= 0) then
+        call logw('pad_2d_real: non-positive warmup window!')
+        return
+    end if
+
+    ! --- bounds and sizes ---
+    lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
+    lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
+
+    data_len = ub1 - lb1 + 1
+    if (data_len <= 0) then
+        call logw('pad_2d_real: no data rows to pad. The array is empty?')
+        return
+    end if
+
+    if (window > data_len .and. mod(window, data_len) /= 0) then
+        call logw('pad_2d_real: warmup window (' // itoa(window) // ') is not a multiple of ' &
+                 // itoa(data_len)    // ' days; last repetition will be partial.')
+    end if
+
+    ! --- allocate output: warmup + original data ---
+
+    new_ub1 = lb1 + window + data_len - 1
+    allocate(newarr(lb1:new_ub1, lb2:ub2))
+
+    ! --- 1) warmup section: cycle through original rows ---
+    do k = 0, window - 1
+        src_row  = lb1 + mod(k, data_len)          ! cycles over lb1..ub1
+        dest_row = lb1 + k                         ! warmup = first warmup_len rows
+        newarr(dest_row, :) = arr(src_row, :)
+    end do
+
+    ! --- 2) append original data once ---
+    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_real
@@ -753,59 +739,46 @@ subroutine pad_2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     integer, allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2
-    integer :: og_size, data_len, nrep, nrow
-    integer :: c, i, pos
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
 
-    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
-    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
-    og_size = ub1 - lb1 + 1
-
-    if (lb1 == 0) then
-        data_len = og_size - 1
-        if (data_len <= 0) then
-            print *, 'pad2d_int: nothing to pad (no data rows beyond 0).'
-            return
-        end if
-
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_int - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = 1 + data_len * (nrep + 1)
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            newarr(0, c) = arr(0, c)
-            pos = 1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-        end do
-    else
-        data_len = og_size
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_int - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = data_len * (nrep + 1)
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            pos = lb1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-        end do
+    ! --- basic checks ---
+    if (.not. allocated(arr)) then
+        call loge('pad_2d_int: array not allocated!')
+        return
     end if
+    if (window <= 0) then
+        call logw('pad_2d_int: non-positive warmup window!')
+        return
+    end if
+
+    ! --- bounds and sizes ---
+    lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
+    lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
+
+    data_len = ub1 - lb1 + 1
+    if (data_len <= 0) then
+        call logw('pad_2d_int: no data rows to pad. The array is empty?')
+        return
+    end if
+
+    if (window > data_len .and. mod(window, data_len) /= 0) then
+        call logw('pad_2d_int: warmup window (' // itoa(window) // ') is not a multiple of ' &
+                 // itoa(data_len)    // ' days; last repetition will be partial.')
+    end if
+
+    ! --- allocate output: warmup + original data ---
+    new_ub1 = lb1 + window + data_len - 1
+    allocate(newarr(lb1:new_ub1, lb2:ub2))
+
+    ! --- 1) warmup section: cycle through original rows ---
+    do k = 0, window - 1
+        src_row  = lb1 + mod(k, data_len)   ! cycles over lb1..ub1
+        dest_row = lb1 + k                  ! warmup = first window rows
+        newarr(dest_row, :) = arr(src_row, :)
+    end do
+
+    ! --- 2) append original data once ---
+    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_int
@@ -814,67 +787,54 @@ subroutine pad_2d_bool(arr, window)
     logical, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     logical, allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2
-    integer :: og_size, data_len, nrep, nrow
-    integer :: c, i, pos
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
 
-    lb1 = lbound(arr,1); ub1 = ubound(arr,1)
-    lb2 = lbound(arr,2); ub2 = ubound(arr,2)
-    og_size = ub1 - lb1 + 1
-
-    if (lb1 == 0) then
-        data_len = og_size - 1
-        if (data_len <= 0) then
-            print *, 'pad2d_bool: nothing to pad (no data rows beyond 0).'
-            return
-        end if
-
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_bool - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = 1 + data_len * (nrep + 1)
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            newarr(0, c) = arr(0, c)
-            pos = 1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(1:ub1, c)
-        end do
-    else
-        data_len = og_size
-        nrep = window / data_len
-        if (mod(window, data_len) /= 0) then
-            call logw('In subroutine pad_2d_bool - warmup days ('//itoa(window)//') is not a multiple of '//itop(data_len)//'. &
-                     &Ignoring last '//itop(mod(window, data_len))//' days.')
-        end if
-
-        nrow = data_len * (nrep + 1)
-        allocate(newarr(lb1:lb1+nrow-1, lb2:ub2))
-
-        do c = lb2, ub2
-            pos = lb1
-            do i = 1, nrep
-                newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-                pos = pos + data_len
-            end do
-            newarr(pos:pos+data_len-1, c) = arr(lb1:ub1, c)
-        end do
+    ! --- basic checks ---
+    if (.not. allocated(arr)) then
+        call loge('pad_2d_bool: array not allocated!')
+        return
     end if
+    if (window <= 0) then
+        call logw('pad_2d_bool: non-positive warmup window!')
+        return
+    end if
+
+    ! --- bounds and sizes ---
+    lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
+    lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
+
+    data_len = ub1 - lb1 + 1
+    if (data_len <= 0) then
+        call logw('pad_2d_bool: no data rows to pad. The array is empty?')
+        return
+    end if
+
+    if (window > data_len .and. mod(window, data_len) /= 0) then
+        call logw('pad_2d_bool: warmup window (' // itoa(window) // ') is not a multiple of ' &
+                 // itoa(data_len)    // ' days; last repetition will be partial.')
+    end if
+
+    ! --- allocate output: warmup + original data ---
+    new_ub1 = lb1 + window + data_len - 1
+    allocate(newarr(lb1:new_ub1, lb2:ub2))
+
+    ! --- 1) warmup section: cycle through original rows ---
+    do k = 0, window - 1
+        src_row  = lb1 + mod(k, data_len)   ! cycles over lb1..ub1
+        dest_row = lb1 + k                  ! warmup = first window rows
+        newarr(dest_row, :) = arr(src_row, :)
+    end do
+
+    ! --- 2) append original data once ---
+    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_bool
 
 subroutine pause_and_stop()
     print *, ''
-    print *, 'Terminating program. Press any key to close...'
-    read(*, '(A)') ! Waits for user input
+    print *, 'Terminating program.'
+    call wait_for_input()
     stop
 end subroutine pause_and_stop
 
@@ -944,7 +904,7 @@ subroutine open_input_file(path, reckless, unit)
         call pause_and_stop()
     end if
 
-!    print *, "Succesfully opened file ", trim(path), ", whose format seems correct."
+!    print *, "successfully opened file ", trim(path), ", whose format seems correct."
     ! Prepare file for reading data (cursor at line 3)
     rewind(unit)
     read(unit,'(A)',iostat=ios) line(1)

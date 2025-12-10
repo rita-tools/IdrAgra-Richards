@@ -1,10 +1,11 @@
 module mod_technical
-use iso_c_binding
+use, intrinsic :: iso_c_binding
 use, intrinsic :: ieee_arithmetic
 use, intrinsic :: ieee_exceptions
+use, intrinsic :: iso_fortran_env, only: output_unit
 implicit none
 private
-public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION
+public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -67,5 +68,39 @@ subroutine init_fp()
   ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
   ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
 end subroutine
+
+pure function c_to_f_string(carr) result(s)
+  use iso_c_binding
+  character(kind=c_char), intent(in) :: carr(:)
+  integer :: n
+  character(len=:), allocatable :: s
+
+  n = findloc(carr, c_null_char, dim=1); if (n==0) n = size(carr)+1
+  allocate(character(len=n-1) :: s)
+  if (n>1) s = transfer(carr(1:n-1), repeat(' ', n-1))
+end function
+
+! Used whenever a “Press any key to continue” is neeeded - works when fortran is called from a different language
+subroutine wait_for_input()
+    integer :: ios, u
+    character(len=:), allocatable :: tty
+    character(len=1) :: ch
+
+    write(*,'(A)') 'Press any key if you wish to continue.'
+    flush(output_unit)
+
+    if (len(os) == 0) call get_os_information()
+
+    if (index(os(1:len(os)), 'Windows') > 0) then
+        tty = 'CONIN$'
+    else
+        tty = '/dev/tty'
+    end if
+
+    open(newunit=u, file=tty, status='old', action='read', iostat=ios)
+    if (ios /= 0) return
+    read(u, '(A)', iostat=ios) ch
+    close(u)
+end subroutine wait_for_input
 
 end module mod_technical

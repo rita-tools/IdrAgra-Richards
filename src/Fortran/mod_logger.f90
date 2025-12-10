@@ -1,4 +1,5 @@
 module mod_logger
+use, intrinsic :: iso_c_binding
 implicit none
 private
 public :: log_error, log_warn, log_info, log_level, loge, logw, logi
@@ -108,5 +109,83 @@ pure function colorize_pfx(tag, kind) result(colored)
     !case default; colored = tag ! Switch for non-colored infos [I]
     end select
 end function colorize_pfx
+
+
+! ----------------------- Interop with C ABI for logging from other languages -----------------------
+
+subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
+    bind(C, name="log_emit_c")
+    ! ----- Interop dummies (C ABI) -----
+    integer(c_int), value :: level
+    integer(c_int), value :: msg_len
+    character(kind=c_char), intent(in) :: msg(*)     ! use msg_len to slice
+    integer(c_int), value :: date_len
+    character(kind=c_char), intent(in) :: date(*)    ! use date_len to slice
+    integer(c_int), value :: cell, lyr_n, hour       ! use sentinels for "missing"
+
+    ! ----- Fortran locals -----
+    character(len=:), allocatable :: fmsg, fdate
+    logical :: has_date, has_cell, has_lyr, has_hour
+
+    ! Convert C char arrays (not NUL-terminated necessarily) using provided lengths
+    if (msg_len < 0) then
+        call loge("log_emit_c: invalid msg_len")
+        return
+    end if
+
+    allocate(character(len=msg_len) :: fmsg)
+    if (msg_len > 0) fmsg = transfer(msg(1:msg_len), fmsg)  ! fast copy
+
+    has_date = (date_len > 0)
+    if (has_date) then
+    allocate(character(len=date_len) :: fdate)
+    fdate = transfer(date(1:date_len), fdate)
+    end if
+
+    ! Treat these integers as not provided if they are an extreme, sentinel value set on the caller side
+    has_cell = (cell  > -huge(0_c_int)) ! Safer than the original: has_cell = (cell  /= int(-huge(0_c_int), kind=c_int))
+    has_lyr  = (lyr_n > -huge(0_c_int))
+    has_hour = (hour  > -huge(0_c_int))
+
+    ! Call your existing logging API
+    select case (level)
+    case (0)   ! error
+    if (has_date .and. has_cell .and. has_lyr .and. has_hour) then
+        call loge(fmsg, fdate, cell, lyr_n, hour)
+    elseif (has_date .and. has_cell .and. has_lyr) then
+        call loge(fmsg, fdate, cell, lyr_n)
+    elseif (has_date .and. has_cell) then
+        call loge(fmsg, fdate, cell)
+    elseif (has_date) then
+        call loge(fmsg, fdate)
+    else
+        call loge(fmsg)
+    end if
+    case (1)   ! warn
+    if (has_date .and. has_cell .and. has_lyr .and. has_hour) then
+        call logw(fmsg, fdate, cell, lyr_n, hour)
+    elseif (has_date .and. has_cell .and. has_lyr) then
+        call logw(fmsg, fdate, cell, lyr_n)
+    elseif (has_date .and. has_cell) then
+        call logw(fmsg, fdate, cell)
+    elseif (has_date) then
+        call logw(fmsg, fdate)
+    else
+        call logw(fmsg)
+    end if
+    case default   ! info and anything else
+    if (has_date .and. has_cell .and. has_lyr .and. has_hour) then
+        call logi(fmsg, fdate, cell, lyr_n, hour)
+    elseif (has_date .and. has_cell .and. has_lyr) then
+        call logi(fmsg, fdate, cell, lyr_n)
+    elseif (has_date .and. has_cell) then
+        call logi(fmsg, fdate, cell)
+    elseif (has_date) then
+        call logi(fmsg, fdate)
+    else
+        call logi(fmsg)
+    end if
+    end select
+end subroutine log_emit_c
 
 end module mod_logger
