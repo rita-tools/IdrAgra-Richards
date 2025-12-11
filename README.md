@@ -5,3 +5,21 @@ The main changes include:
 - Cropcoeff being fully integrated within the main code (phenology is now updated daily)
 
 Overview of the project's structure (outdated): https://xmind.ai/share/37DHi2z5?xid=KiUwkTTW
+
+Currently relies on pixi to deal with dependencies neededed for compilation.
+Collaborators are required to:
+  1. install pixi (https://pixi.sh/latest/installation/)
+  2. run these command line from their local copy of the repo:
+      "pixi install"
+      "pixi update"
+
+This should create a .pixi folder in your folder.
+Compilation can now be achieved through:
+      "pixi run make everything"
+This will generate the IdrAgraRunner.exe file.
+This file can be moved around to any folder contaning input data for idragra v3.
+
+One can also run the program without generating the .exe:
+  0. optionally clean the old idragra version: "pixi run make cleanobj" and "pixi run make cleandll"
+  1. "pixi run make dll" generates the idragra.dll dependency
+  2. "pixi run python ./src/python/parent.py" will run the model using input data found in your repo folder.
