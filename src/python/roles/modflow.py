@@ -17,11 +17,14 @@ ensure_fortran_argv_registered()
 def _wait_for_static_info():
     sip = static_info_path()
     logi(f"waiting for static info at {sip}")
-    while not sip.exists():
+    while True:
+        if sip.exists():
+            try:
+                return json.loads(sip.read_text(encoding="utf-8"))
+            except json.JSONDecodeError: # file exists but is not ready yet (partial write)
+                time.sleep(0.1)
+                continue
         time.sleep(0.1)
-    info = json.loads(sip.read_text(encoding="utf-8"))
-    logi(f"loaded static info: {info}")
-    return info
 
 #Block until percolation for `day` is ready; return array (n_cells,) mm/day.
 def _read_perc_for_day(day: int, n_cells: int) -> np.ndarray:
@@ -108,6 +111,12 @@ def main():
     logi("Process starting...")
 
     info = _wait_for_static_info()
+    if "shutdown_modflow" in info:
+        logi("Received info; no Modflow simulation is required. Terminating role...")
+        return 0
+    else:
+        logi(f"Received static info: {info}")
+
     n_cells = int(info["tot_cells"])
     total_days = int(info["total_days"])
 

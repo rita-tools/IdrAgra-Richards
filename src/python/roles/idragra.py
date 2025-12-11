@@ -221,20 +221,23 @@ def main():
 
     total_days = sim_length + warmup_days
 
+    # Sets up Modflow simulation if needed
     if needs_modflow_sim:
         mf6_ws = build_simple_mf6_model(tot_cells, total_days)
         logi(f"Built MF6 model in {mf6_ws}")
-
-    static_info = {
-        "tot_cells": tot_cells,
-        "sim_length_days": sim_length,
-        "warmup_days": warmup_days,
-        "total_days": total_days,
-    }
+        static_info = {
+            "tot_cells": tot_cells,
+            "sim_length_days": sim_length,
+            "warmup_days": warmup_days,
+            "total_days": total_days,
+        }
+    else:
+        static_info = {"shutdown_modflow": True}
     sip = static_info_path()
     sip.write_text(json.dumps(static_info), encoding="utf-8")
-    logi(f"Wrote static info to {sip}")
 
+
+    # todo: can this be merged with get_sim_info?
     doy_ptr  = ffi.new("int*")
     year_ptr = ffi.new("int*")
     idragra.start_loop(doy_ptr, year_ptr)
@@ -242,6 +245,7 @@ def main():
     year = int(year_ptr[0])
 
 
+    # Main simulation loop
     for day in range(total_days):
 
         date = get_date_string(year, doy)

@@ -131,7 +131,6 @@ def dispatch_role():
         elif role == "modflow":
             from roles.modflow import main as _main
             return _main()
-        # Note: no "logger" role anymore (logger is a helper module)
         else:
             print("Unknown role. Valid roles: idragra | modflow", flush=True)
             return 2
