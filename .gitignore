@@ -11,6 +11,7 @@ log.txt
 /build/
 **/__pycache__
 Jupyter books
+.pixi/*
 coupling
 /mf6_model
 /temp
