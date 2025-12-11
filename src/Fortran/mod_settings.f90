@@ -68,6 +68,7 @@ type simulation_options
     logical :: print_warmup = .false.       ! if .true., prints outputs relative to the warmup period.
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
     logical :: legacy_outputs = .true.      ! if .true., prints some more, outdated outputs. Eventually to be removed.
+    logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
 
     ! filled at runtime
     integer :: sim_length
@@ -221,6 +222,8 @@ subroutine read_settings_file(filename, opt, par, pth)
             ! ########## Options ##########
             case('mode')
                 call assign_value(val, opt%sim_mode)
+            case('needs_modflow_sim')
+                call assign_value(val, opt%needs_modflow_sim)
             case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string)

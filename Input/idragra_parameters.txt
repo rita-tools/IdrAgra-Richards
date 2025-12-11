@@ -24,6 +24,9 @@ EndDate   = 2020-12-31
  	# Mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
 Mode = 2
 
+# needs_modflow_sim: whether to simulate groundwater variations through a dedicated Modflow simulation [T F] (T=true, F= false)
+needs_modflow_sim = F
+
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01
 # EndIrrSeason: date in which irrigation season ends. Format according to ISO 8601 [yyyy-mm-dd].
