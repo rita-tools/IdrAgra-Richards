@@ -40,9 +40,10 @@ def try_add_search_dirs():
 
 # ---------- cffi setup ----------
 
+# todo: eventually move protos to a dedicated .h file
 _FALLBACK_PROTOS = r"""
 void initialize_sim(const char* sim_root);
-void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells);
+void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells, _Bool* needs_modflow_sim);
 void start_loop(int* doy, int* year);
 void run_one_day(int* doy, int* year);
 void finalize_sim(void);
@@ -92,7 +93,7 @@ def build_ffi_and_open() -> tuple[FFI, any]:
     lib = ffi.dlopen(str(so))
     return ffi, lib
 
-# Removes "--as-worker" and role flags from argv and makes sure Fortran runtime can access it
+# Removes "--as-worker" and role flags from the list of command line arguments and makes sure Fortran runtime can access it
 def set_gfortran_argv_if_available(ffi, lib) -> None:
     program_name = sys.argv[0]
     rest = []
@@ -153,6 +154,8 @@ def make_log_functions(ffi: FFI, lib):
     return loge, logw, logi
 
 # ---------- local helpers ----------
+
+# Converts year and doy to "YYYY-MM-DD" string
 def get_date_string(year: int, in_doy: int) -> str:
     doy = int(in_doy)
     y = int(year)
@@ -165,18 +168,17 @@ def get_date_string(year: int, in_doy: int) -> str:
     d = doy if doy > 0 else 1
     return f"{y:04d}-{m:02d}-{d:02d}"
 
+# Waits for the Modflow process to pass data; prints a message if this is taking a while
 def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[float]:
     ready = wt_ready_path(day)
     wt_file = wt_path(day)
 
-    # Waits for the Modflow process to pass data; prints a message if this is taking a while
     elapsed = 0
     while not ready.exists():
         time.sleep(0.001)
         elapsed += 0.001
         if elapsed == 5:
             logi(f"Waiting for MODFLOW to pass groundwater heads for day {day}...", date=date)
-
 
     arr = array.array("d")
     with wt_file.open("rb") as f:
@@ -207,18 +209,19 @@ def main():
 
     # Retrieves some static information about the simulation
     # (passed as pointers [_ptr], then converted as plain values)
-    sim_length_ptr  = ffi.new("int*")
-    warmup_days_ptr = ffi.new("int*")
-    tot_cells_ptr   = ffi.new("int*")
-    idragra.get_sim_info(sim_length_ptr, warmup_days_ptr, tot_cells_ptr) # todo: pass "needs_gw_sim" flag
-    sim_length = int(sim_length_ptr[0])
-    warmup_days = int(warmup_days_ptr[0])
-    tot_cells = int(tot_cells_ptr[0])
+    sim_length_ptr        = ffi.new("int*")
+    warmup_days_ptr       = ffi.new("int*")
+    tot_cells_ptr         = ffi.new("int*")
+    needs_modflow_sim_ptr = ffi.new("_Bool*")
+    idragra.get_sim_info(sim_length_ptr, warmup_days_ptr, tot_cells_ptr, needs_modflow_sim_ptr)
+    sim_length        = int(sim_length_ptr[0])
+    warmup_days       = int(warmup_days_ptr[0])
+    tot_cells         = int(tot_cells_ptr[0])
+    needs_modflow_sim = bool(needs_modflow_sim_ptr[0])
 
     total_days = sim_length + warmup_days
 
-    needs_gw_sim = True
-    if needs_gw_sim:
+    if needs_modflow_sim:
         mf6_ws = build_simple_mf6_model(tot_cells, total_days)
         logi(f"Built MF6 model in {mf6_ws}")
 
@@ -258,7 +261,7 @@ def main():
         idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
 
         # Sends percolation to MODFLOW and receives groundwater heads back
-        if needs_gw_sim:
+        if needs_modflow_sim:
             perc_today = [float(h_perc[c]) for c in range(tot_cells)]
             p = perc_path(day)
             with p.open("wb") as f:
