@@ -32,6 +32,12 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     integer :: i0
     character(len=32) :: options_file
 
+    print *, ''
+    print*, "======================================================================="
+    print*, "                      Initializing simulation...                       "
+    print*, "======================================================================="
+    print *, ''
+
     ! Convert C string to Fortran string
     i0 = 1
     do while (sim_path_c(i0) /= c_null_char)
@@ -57,7 +63,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call read_user_options(options_file)
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
-    call logi(trim(options_file), ' successfully imported!')
+    call logi(trim(options_file)//' successfully imported!')
     call logi('Simulation length:'//itop(opts%sim_length)//'days.')
     call logi('Warmup period:'//itop(opts%warmup_days)//'days.')
     call logi('control cells: '//array_to_string(opts%control_cells, ",")//' (certain outputs are only printed for these cells)')
@@ -115,17 +121,18 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     ! Opens all output files needed for this simulation
     call prepare_output_files(cell)
 
+    print *, ''
     call logi("Simulation initialization complete!")
 end subroutine initialize_sim
 
-subroutine get_sim_info(sim_length, warmup_days, tot_cells) bind(c, name = "get_sim_info")
+subroutine get_sim_info(sim_length, warmup_days, tot_cells, needs_modflow_sim) bind(c, name = "get_sim_info")
     integer(c_int), intent(out) :: sim_length, warmup_days, tot_cells
+    logical(c_bool), intent(out) :: needs_modflow_sim
 
-    call logi("Passing information to main...")
     sim_length = opts%sim_length
     warmup_days = opts%warmup_days
     tot_cells = opts%tot_cells
-    call logi("Finished passing information to main")
+    needs_modflow_sim = opts%needs_modflow_sim
 end subroutine get_sim_info
 
 ! Initializes the soil_stat variable for each cell, according to user options

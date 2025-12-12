@@ -5,7 +5,7 @@
 .PHONY: default all exe dll dist debug \
         cleanall cleanobj cleandll cleanmain cleanlib \
         bundle bundle-dir cleanbundle \
-        everything rebuild
+        everything rebuild buildinfo
 
 APPNAME = idragra_v3
 
@@ -19,6 +19,15 @@ RM := rm -f
 RMDIR := rm -rf
 
 # =========================
+# Build metadata (single source of truth)
+# =========================
+GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+BUILD_DATE  := $(shell date +"%Y-%m-%d")
+
+# Python build-info module (generated)
+PY_BUILDINFO := src/python/build_info.py
+
+# =========================
 # Compile / Link flags
 # =========================
 ifdef debug
@@ -29,11 +38,13 @@ ifdef debug
            -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow \
            -finit-integer=-999999 -fno-aggressive-loop-optimizations -fprotect-parens \
            -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
-          # -fno-inline -fno-omit-frame-pointer -fno-ipa-cp-clone -fno-lto # <-- suggested for making debugger smoother (appearently not needed! onlt gdwarf-4 is needed)
 else
   # Release build
   FFLAGS = -O2 -Wall
 endif
+
+# Enable preprocessing everywhere (needed for version/date macros)
+FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
 
 # Objects (edit lists as needed)
 FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings \
@@ -59,13 +70,21 @@ $(OBJDIR) $(RELDIR):
 	mkdir -p $@
 
 # =========================
+# Build-info generator (Python)
+# =========================
+buildinfo:
+	@mkdir -p $(dir $(PY_BUILDINFO))
+	@printf "__version__ = '%s'\n__build_date__ = '%s'\n" "$(GIT_VERSION)" "$(BUILD_DATE)" > $(PY_BUILDINFO)
+	@echo "Wrote $(PY_BUILDINFO) (version=$(GIT_VERSION), build=$(BUILD_DATE))"
+
+# =========================
 # Default / high level
 # =========================
 default: all
 all: $(DLL)  ## build the DLL by default (EXE optional)
 
-exe: $(APP_EXE)
-dll: $(DLL)
+exe: buildinfo $(APP_EXE)
+dll: buildinfo $(DLL)
 
 # One-shot Fortran: clean + exe + dll (no bundling)
 dist: cleanall exe dll
@@ -78,7 +97,7 @@ dist: cleanall exe dll
 $(OBJDIR)/mod_technical.o: $(SRCDIR)/mod_technical.f90 | $(OBJDIR)
 	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
-# Generic compile (no shell if — specific rule above takes mod_technical)
+# Generic compile
 $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
@@ -88,7 +107,7 @@ $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 
 # Optional EXE from your Fortran main (lands in RELDIR)
 $(APP_EXE): $(APP_OBJS) | $(OBJDIR)
-	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) -cpp $(SRCDIR)/main.f90
+	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/main.f90
 	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
@@ -113,6 +132,7 @@ cleanlib: cleandll  ## kept for compatibility
 
 cleanall: cleanobj cleandll cleanmain cleanbundle
 	$(RM) ./idragra.dll ./$(APPNAME).exe ./IdrAgraRunner.exe
+	$(RM) $(PY_BUILDINFO)
 
 # =========================
 # PyInstaller bundling
@@ -130,7 +150,7 @@ PYI_PATHS  := $(CURDIR)/src/python
 PYI_DLLABS := $(CURDIR)/idragra.dll
 
 # One-file EXE next to your DLL, bundling the DLL and worker.py as data.
-bundle: $(DLL)
+bundle: buildinfo $(DLL)
 	@echo "PYM6_RES = $(PYM6_RES)"
 	$(PYI) -y --onefile --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
@@ -142,7 +162,7 @@ bundle: $(DLL)
 		--hidden-import=roles.modflow \
 		--hidden-import=cffi
 
-bundle-dir: $(DLL)
+bundle-dir: buildinfo $(DLL)
 	$(PYI) -y --onedir --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \

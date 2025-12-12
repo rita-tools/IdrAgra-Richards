@@ -203,12 +203,13 @@ def main():
     loge, logw, logi = get_fortran_logger(lib=idragra, ffi=ffi)
     ensure_fortran_argv_registered(ffi=ffi, lib=idragra)
 
-    logi("Process starting...")
+    logi("Launching the IdrAgra fortran library...")
 
-    idragra.initialize_sim(sim_root_path_bytes())
+    idragra.initialize_sim(sim_root_path_bytes()); print("")
 
     # Retrieves some static information about the simulation
     # (passed as pointers [_ptr], then converted as plain values)
+    logi("Retrieving simulation info [fortran --> python]...")
     sim_length_ptr        = ffi.new("int*")
     warmup_days_ptr       = ffi.new("int*")
     tot_cells_ptr         = ffi.new("int*")
@@ -218,6 +219,7 @@ def main():
     warmup_days       = int(warmup_days_ptr[0])
     tot_cells         = int(tot_cells_ptr[0])
     needs_modflow_sim = bool(needs_modflow_sim_ptr[0])
+    logi("Simulation info retrieved!"); print("")
 
     total_days = sim_length + warmup_days
 

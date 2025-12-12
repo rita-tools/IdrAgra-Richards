@@ -1,5 +1,4 @@
 module mod_output
-use mod_technical, only: VERSION
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
@@ -12,6 +11,8 @@ implicit none
 private
 public :: print_final_condition, print_iterations_log, prepare_output_files, write_balance, &
         & write_control_cell_pheno, write_control_cell_moisture, close_output_files
+
+character(len=*), parameter :: VERSION = IDRAGRA_VERSION
 
 type output_file
     integer :: unit

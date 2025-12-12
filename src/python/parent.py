@@ -1,8 +1,31 @@
 # src/python/parent.py
 # Note: the fortran logging procedures are not available here; use regular prints or the tee helpers.
-import os, sys, subprocess, threading
+import os, sys, subprocess, threading, shutil
 from pathlib import Path
-import shutil
+from common.tempdirs import temp_root
+from common.logger import log_path, tee_line_stream
+
+def _load_build_info():
+    try:
+        from build_info import __version__, __build_date__ # build_info is generated at compilation ("make buildinfo")
+        return __version__, __build_date__
+    except Exception:
+        return "unknown", "unknown"
+
+def print_header():
+    version, build_date = _load_build_info()
+
+    print("")
+    print("[PARENT] =======================================================================")
+    print("[PARENT]                       IdrAgra v3 alpha - Welcome!                      ")
+    print("[PARENT] =======================================================================")
+    print("")
+    print(f"[PARENT] You are running version {version}, built on {build_date}.")
+    print("")
+    print("[PARENT] This is a work in progress, and might not work as expected.")
+    print("[PARENT] Bugs? Issues? Suggestions? Let us know at paolo.soffietti@unimi.it")
+    print("")
+
 
 # Ensure package imports work when this file is executed directly as a script.
 if __package__ in (None, ""):
@@ -10,10 +33,6 @@ if __package__ in (None, ""):
     _pkg_root = _this.parent  # .../src/python
     if str(_pkg_root) not in sys.path:
         sys.path.insert(0, str(_pkg_root))
-
-# --- imports from our logging helper (module, not process) ---
-from common.tempdirs import temp_root
-from common.logger import log_path, tee_line_stream
 
 # --- small helpers ---
 def exe_dir() -> Path:
@@ -132,11 +151,13 @@ def dispatch_role():
             from roles.modflow import main as _main
             return _main()
         else:
-            print("Unknown role. Valid roles: idragra | modflow", flush=True)
+            print("[PARENT] Unknown role. Valid roles: idragra | modflow", flush=True)
             return 2
     else:
         return supervise()
 
 if __name__ == "__main__":
+    if "--role" not in sys.argv: # makes sure header is only printed once
+        print_header()
     rc = dispatch_role()
     os._exit(0 if rc is None else int(rc))
