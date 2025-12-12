@@ -67,8 +67,9 @@ type simulation_options
     integer :: warmup_years = 0             ! number of warmup years to run before starting the actual simulation.
     logical :: print_warmup = .false.       ! if .true., prints outputs relative to the warmup period.
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
-    logical :: legacy_outputs = .true.      ! if .true., prints some more, outdated outputs. Eventually to be removed.
     logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
+    character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' ! which cell balance files to print
+    logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
 
     ! filled at runtime
     integer :: sim_length
@@ -248,10 +249,21 @@ subroutine read_settings_file(filename, opt, par, pth)
                 read(val, *, iostat=ios) opt%time_step
                 if (opt%time_step /= 'daily' .and. opt%time_step /= 'weekly' .and. &
                   & opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
-                    print *, "Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
-                            & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'"
+                    call loge("Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
+                            & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'")
                     call pause_and_stop
                 end if
+            case('print_cell_balance_files')
+                read(val, *, iostat=ios) opts%print_cell_balance_files
+                if (opts%print_cell_balance_files /= 'all' .and. &
+                  & opts%print_cell_balance_files /= 'control' .and. &
+                  & opts%print_cell_balance_files /= 'none') then
+                    call loge("Unrecognized print_cell_balance_files setting. Doublecheck idragra_parameters.txt. &
+                            & Valid values are 'all', 'control', and 'none'")
+                    call pause_and_stop
+                end if
+            case('print_full_balance_file')
+                call assign_value(val, opts%print_full_balance_file)
             case('needswarmup')
                 call assign_value(val, opt%needs_warmup)
             case('warmupyears')
@@ -261,8 +273,6 @@ subroutine read_settings_file(filename, opt, par, pth)
                 call assign_value(val, opt%print_warmup)
             case('fixedcanopyres')
                 call assign_value(val, opt%is_canopy_res_fixed)
-            case('legacyoutputs')
-                call assign_value(val, opts%legacy_outputs)
 
             ! ########## Parameters ##########)
             case('maxiterations')

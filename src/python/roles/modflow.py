@@ -32,8 +32,8 @@ def _read_perc_for_day(day: int, n_cells: int) -> np.ndarray:
     while not perc_ready_path(day).exists():
         time.sleep(0.001)
         elapsed += 0.001
-        if elapsed == 5: # todo: this value can be set dynamically depending on total number of cells and looseness of the coupling
-            logi(f"Waiting for IdrAgra to pass percolation (recharge) amount for day {day}")
+        if elapsed == 5: # todo: this value could be set dynamically depending on total number of cells and looseness of the coupling
+            logi(f"Waiting for IdrAgra to pass percolation (recharge) amount for day {day}...")
 
     arr = array.array("d")
     with perc_path(day).open("rb") as f:

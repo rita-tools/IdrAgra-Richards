@@ -285,6 +285,5 @@ def main():
 
     elapsed = time.time() - start_time
     logi(f"It took {elapsed} seconds (includes pauses).")
-    n_safe = tot_cells if tot_cells > 0 else 1
-    logi(f"i.e. {float(elapsed) * 1000.0 / float(n_safe)} ms per cell per year.")
+    logi(f"i.e. {float(elapsed) * 1000.0 / (float(tot_cells) * (float(total_days)/365.25))} ms per cell per year.")
     return 0

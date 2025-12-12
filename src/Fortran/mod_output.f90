@@ -19,8 +19,7 @@ type output_file
     character(len=32) :: name
     logical :: is_debug = .false.                  ! if .true., the file is only generated in verbose mode
     logical :: is_essential = .false.              ! if .true., the file is generated even in succint mode
-    logical :: is_legacy = .false.                 ! if .true., the file is only generated if opts%print_legacy_files
-    logical :: is_enabled                             ! Whether or not the file will be generated. Depends on the flags above.
+    logical :: is_enabled                          ! Whether or not the file will be generated. Depends on the flags above.
     character(len=32), allocatable :: col_names(:) ! names of the columns in the file (used to print headers)
 end type
 type(output_file), allocatable :: files(:) ! accessible throughout the module
@@ -46,7 +45,7 @@ subroutine prepare_output_files(cell_i)
     call gather_output_info(cell_i, files)
 
     ! According to simulation options decides which files need to be printed (file%enabled = .true.)
-    call apply_output_policy(files, arg%verbose, arg%succint, opts%legacy_outputs)
+    call apply_output_policy(files, arg%verbose, arg%succint)
 
     do i = 1, size(files)
         if (.not. files(i)%is_enabled) cycle
@@ -61,7 +60,7 @@ subroutine gather_output_info(cell_i, files_list)
     type(cell_information), intent(in) :: cell_i(:)
     type(output_file), allocatable, intent(out) :: files_list(:)
 
-    integer :: i, c, j
+    integer :: c, j
     character(len=:), allocatable :: cols(:)
     character(len=64) :: name
 
@@ -77,47 +76,54 @@ subroutine gather_output_info(cell_i, files_list)
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
-    call append_output_file_info(files_list, name, cols, is_legacy=.true.)
+    if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
     name = 'iterations_log.txt'
     cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
-    call append_output_file_info(files_list, name, cols, is_legacy=.true., is_debug=.true.)
+    call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     ! control-cells files
-    do i = 1, size(opts%control_cells)
-        c = opts%control_cells(i)
+    do c = 1, opts%tot_cells
 
-        name = ('pheno_' // itoa(c) // '.csv')
-        cols = [character(len=32) :: 'DoS', 'date', 'is_growing', 'crop id', 'GDD', 'height (m)', &
-               &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                           ]
-        call append_output_file_info(files_list, name, cols)
+        if (is_control_cell(c)) then
+
+            name = ('pheno_' // itoa(c) // '.csv')
+            cols = [character(len=32) :: 'DoS', 'date', 'is_growing', 'crop id', 'GDD', 'height (m)', &
+                &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                           ]
+            call append_output_file_info(files_list, name, cols)
+
+            name = ('moisture_' // itoa(c) // '.csv')
+            cols = [character(len=32) :: 'DoS', 'Date']
+            do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
+                cols = [character(len=32) :: cols, 'h_lyr'//itoa(j)//'(mm)']
+            end do
+            call append_output_file_info(files_list, name, cols)
+
+        end if
 
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
-               &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
+            &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
-        call append_output_file_info(files_list, name, cols, is_essential=.true.)
-
-        name = ('moisture_' // itoa(c) // '.csv')
-        cols = [character(len=32) :: 'DoS', 'Date']
-        do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
-            cols = [character(len=32) :: cols, 'h_lyr'//itoa(j)//'(mm)']
-        end do
-        call append_output_file_info(files_list, name, cols)
+        if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
+            call append_output_file_info(files_list, name, cols, is_essential=.true.)
+        else if (trim(opts%print_cell_balance_files) == 'all') then
+            call append_output_file_info(files_list, name, cols)
+        end if
 
     end do
 end subroutine gather_output_info
 
-subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug, is_legacy)
+subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug)
     type(output_file), allocatable, intent(inout) :: files_list(:)
     character(len=*), intent(in) :: name
     character(len=*), intent(in) :: columns(:)
-    logical, intent(in), optional :: is_essential, is_debug, is_legacy
+    logical, intent(in), optional :: is_essential, is_debug
 
     type(output_file), allocatable :: tmp(:) ! todo: will this not work without using tmp?
     integer :: n
@@ -130,22 +136,20 @@ subroutine append_output_file_info(files_list, name, columns, is_essential, is_d
     tmp(n+1)%col_names    = columns
     tmp(n+1)%is_essential = check_optional_flag(is_essential)
     tmp(n+1)%is_debug     = check_optional_flag(is_debug)
-    tmp(n+1)%is_legacy    = check_optional_flag(is_legacy)
 
     tmp(n+1)%path         = trim(paths%out_fold)//trim(name)
 
     call move_alloc(tmp, files_list)
 end subroutine
 
-subroutine apply_output_policy(f, verbose, succinct, legacy_mode)
+subroutine apply_output_policy(f, verbose, succinct)
   type(output_file), intent(inout) :: f(:)
-  logical, intent(in) :: verbose, succinct, legacy_mode
+  logical, intent(in) :: verbose, succinct
   integer :: i
   do i = 1, size(f)
     ! base rule: keep essential, drop debug unless verbose, drop non-essential if succinct
     f(i)%is_enabled = (f(i)%is_essential) .or. verbose .or. .not. f(i)%is_debug
     if (succinct .and. .not. f(i)%is_essential) f(i)%is_enabled = .false.
-    if (.not. legacy_mode .and. f(i)%is_legacy)      f(i)%is_enabled = .false.
   end do
 end subroutine apply_output_policy
 
@@ -222,9 +226,10 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
-
-        call write_row('full_balance.csv', val)                                                     ! general file containing outputs from all cells
-        if (any(opts%control_cells(:) == cell)) call write_row('balance_'//itoa(cell)//'.csv', val) ! cell-specific file (one for each control cell)
+        if (opts%print_full_balance_file) call write_row('full_balance.csv', val) ! general file containing outputs from all cells
+        if (any(opts%control_cells(:) == cell) .or. trim(opts%print_cell_balance_files) == 'all') then ! todo: move to a system with a single source of truth, e.g. based on files()%is_enabled.
+            call write_row('balance_'//itoa(cell)//'.csv', val)                   ! cell-specific file
+        end if
     end do
 end subroutine write_balance
 
