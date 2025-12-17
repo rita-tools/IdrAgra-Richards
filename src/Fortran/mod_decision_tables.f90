@@ -66,7 +66,7 @@ subroutine import_decision_tables(filename)
 
     ! ---------- canonical columns ----------
     call build_string_array(default_names, &
-         'DOY','GDD','h_pond','h_lyr1','h_forecast','t_soil_weighted','temp_avg','irr_method')
+         'DOY','GDD','h_pond','h_lyr1','h_forecast','t_soil_weighted','temp_avg','irr_method', 'crop_id')
     n_canon = size(default_names)
     call set_canonical_indices(default_names, opts%dtbls_col_idx, opts%dtbls_col_n)
 
@@ -236,6 +236,7 @@ subroutine set_canonical_indices(names, idx, ncanon)
     case('t_soil_weighted'); idx%t_soil_weighted = i
     case('temp_avg');        idx%temp_avg = i
     case('irr_method');      idx%irr_method = i
+    case('crop_id');         idx%crop_id = i
     case default
         call logw('There are no matching options%dtbls_col_idx field for canonical decision table column name "'//names(i)//'".')
     end select
@@ -736,7 +737,7 @@ pure function lev_dist(a, b) result(d)
     d = dp(la,lb)
     deallocate(dp)
 end function lev_dist
-!----------------------- "Keyword not recognized. Did you mean...?" -----------------------------
+!--------------------------------------------------------------------------------------
 
 subroutine check_keyword_accessibility(kwords, s_id, c_id, irr_method, et_frac, p_raw)
     character(len=*), intent(in) :: kwords(:)
@@ -823,9 +824,9 @@ contains
     end function keywords_requirements
 end subroutine check_keyword_accessibility
 
-pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, &
+pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, crop_id, &
                                      & dtbls_args)
-    integer,  intent(in) :: doy, irr_method
+    integer,  intent(in) :: doy, irr_method, crop_id
     real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
     real(rk), allocatable, intent(out) :: dtbls_args(:)
 
@@ -840,6 +841,7 @@ pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_so
     dtbls_args(opts%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
     dtbls_args(opts%dtbls_col_idx%temp_avg)        = temp_avg
     dtbls_args(opts%dtbls_col_idx%irr_method)      = real(irr_method, rk)
+    dtbls_args(opts%dtbls_col_idx%crop_id)         = real(crop_id, rk)
 end subroutine
 
 pure subroutine update_arg_real(args, icol, value)

@@ -194,6 +194,8 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
 def main():
     start_time = time.time()
 
+    # While debugging, gives the user time to attach the debugger to the process.
+    # Note that setting breakpoints before this point might mess with the attach procedure.
     if os.environ.get("IDRAGRA_DBG_WAIT"):
         print(f"IDRAGRA PID: {os.getpid()}", flush=True)
         time.sleep(int(os.environ["IDRAGRA_DBG_WAIT"]))
@@ -204,6 +206,7 @@ def main():
     ensure_fortran_argv_registered(ffi=ffi, lib=idragra)
 
     logi("Launching the IdrAgra fortran library...")
+    print(f"[IDRAGRA] CWD={Path.cwd()}", flush=True) # for debugging
 
     idragra.initialize_sim(sim_root_path_bytes()); print("")
 

@@ -89,11 +89,12 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
         ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbls_args
         call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
-                                  & no_value, temp_avg, cell(c)%irr_method, dtbls_args                  )
+                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbls_args  )
 
         ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
         call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, date, &
                                & c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts                       )
+        call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
 
         ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
         call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)

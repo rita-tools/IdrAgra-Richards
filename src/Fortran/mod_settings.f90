@@ -51,7 +51,7 @@ type(file_paths) :: paths           !GLOBAL VARIABLE!
 ! Set once in import_decision_tables() and used throughout the simulation
 type dtbls_column_indices
     integer :: doy = 0, gdd = 0, h_pond = 0, h_lyr1 = 0, h_forecast = 0, t_soil_weighted = 0
-    integer :: temp_avg = 0, irr_method = 0
+    integer :: temp_avg = 0, irr_method = 0, crop_id = 0
 end type
 
 type simulation_options

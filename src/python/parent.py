@@ -5,11 +5,47 @@ from pathlib import Path
 from common.tempdirs import temp_root
 from common.logger import log_path, tee_line_stream
 
+
+# ------------------ Deal with Windows DLL search path issues ------------------
+def _bootstrap_windows_dll_dirs():
+    if os.name != "nt":
+        return
+    if not hasattr(os, "add_dll_directory"):
+        return
+
+    exe = Path(sys.executable).resolve()
+    env_root = exe.parent                      # ...\.pixi\envs\default
+    repo_root = Path(__file__).resolve().parents[2]  # repo root
+
+    dll_dirs = [
+        env_root,
+        env_root / "Library" / "bin",          # IMPORTANT for numpy/openblas on conda-style envs
+        env_root / "Scripts",
+        repo_root,                             # if idragra.dll is in repo root
+        repo_root / "release",                 # if you move it back
+        Path("C:/msys64/mingw64/bin"),         # gfortran runtime DLLs (if you still rely on MSYS)
+    ]
+
+    for d in dll_dirs:
+        try:
+            if d.exists():
+                os.add_dll_directory(str(d))
+        except Exception:
+            pass
+
+_bootstrap_windows_dll_dirs()
+
+# Make relative file paths stable in debug + normal runs
+os.chdir(Path(__file__).resolve().parents[2])
+# ------------------------------------------------------------------------------
+
+
 def _load_build_info():
     try:
         from build_info import __version__, __build_date__ # build_info is generated at compilation ("make buildinfo")
         return __version__, __build_date__
     except Exception:
+        print("[PARENT] Could not load build info; has build_info.py been generated during compilation?")
         return "unknown", "unknown"
 
 def print_header():
@@ -25,7 +61,6 @@ def print_header():
     print("[PARENT] This is a work in progress, and might not work as expected.")
     print("[PARENT] Bugs? Issues? Suggestions? Let us know at paolo.soffietti@unimi.it")
     print("")
-
 
 # Ensure package imports work when this file is executed directly as a script.
 if __package__ in (None, ""):
@@ -53,7 +88,7 @@ def clean_temp_root():
             print(f"[PARENT] Could not fully remove temp directory {temp_dir}: {e}")
     temp_dir.mkdir(parents=True, exist_ok=True)
 
-# --- process launch helpers ---
+# Launches a subprocess for the given role
 def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
                            stdin=None, capture_io: bool = True) -> subprocess.Popen:
     user_args = [a for a in sys.argv[1:]
@@ -88,7 +123,7 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
         env=env,
     )
 
-# --- supervisor main (does the tee itself) ---
+# supervisor main; starts and monitors all roles
 def supervise():
     lp = log_path()
     clean_temp_root()
@@ -151,7 +186,7 @@ def dispatch_role():
             from roles.modflow import main as _main
             return _main()
         else:
-            print("[PARENT] Unknown role. Valid roles: idragra | modflow", flush=True)
+            print("[PARENT] Unknown role. Valid roles: idragra | modflow")
             return 2
     else:
         return supervise()

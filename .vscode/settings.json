@@ -1,0 +1,17 @@
+{
+    "makefile.configureOnOpen": false,
+    "todo-tree.general.tags": [
+        "BUG",
+        "HACK",
+        "FIXME",
+        "TODO",
+        "XXX",
+        "future"
+    ],
+  "python.defaultInterpreterPath": "C:\\msys64\\home\\Soffi\\IdrAgra_v3\\.pixi\\envs\\default\\python.exe",
+  "python.analysis.extraPaths": [
+    "src/python"
+  ],
+  "python.terminal.activateEnvironment": false,
+  "python.terminal.activateEnvInCurrentTerminal": false,
+}
