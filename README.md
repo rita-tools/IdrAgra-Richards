@@ -28,6 +28,7 @@ One can also run the program without generating the .exe:
   3. "pixi run python ./src/python/parent.py" will run the model using input data found in your repo folder.
 
 (NOTE: currently adding "pixi run" before "make" commands will result in an error; however a pixi installation is still required for the "make everything" and "make bundle" commands, since the makefile includes pixi calls for python-related parts)
+
 --------------------------------------------------------------------------------------------
 **Debugging**
 
