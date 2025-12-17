@@ -10,9 +10,9 @@ from cffi import FFI
 from pathlib import Path
 from typing import BinaryIO
 
+# Prints the log file at the current working directory
 def log_path() -> Path:
-    # next to the EXE / frozen binary (or interpreter)
-    return Path(sys.executable).resolve().parent / "log.txt"
+    return Path.cwd() / "log.txt"
 
 def tee_line_stream(src: BinaryIO, console: BinaryIO, log_fh: BinaryIO, prefix: str):
     """

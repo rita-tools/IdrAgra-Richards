@@ -6,7 +6,7 @@ from common.tempdirs import temp_root
 from common.logger import log_path, tee_line_stream
 
 
-# ------------------ Deal with Windows DLL search path issues ------------------
+# ------------------ Deal with Windows DLL search path issues ------------------ todo: is this actually needed?
 def _bootstrap_windows_dll_dirs():
     if os.name != "nt":
         return
