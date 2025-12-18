@@ -5,7 +5,7 @@ use, intrinsic :: ieee_exceptions
 use, intrinsic :: iso_fortran_env, only: output_unit
 implicit none
 private
-public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input
+public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, get_work_folder_name
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -23,6 +23,20 @@ character(len=2) :: delimiter
 character(len=*), parameter :: VERSION = "unknown"
 
 contains
+
+subroutine get_work_folder_name(folder_name, path)
+    character(len=*), intent(out) :: folder_name
+    character(len=1024), intent(out) :: path
+    path = get_cwd()
+    ! Remove trailing slash if present
+    if (path(len_trim(path):len_trim(path)) == delimiter) then
+        path = path(1:len_trim(path)-1)
+    else
+        path = path(1:len_trim(path))
+    end if
+    ! Extract the last part of the path as the folder name
+    folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
+end subroutine get_work_folder_name
 
 function get_cwd() result(path)
     character(len=1024) :: path

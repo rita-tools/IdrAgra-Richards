@@ -1,17 +1,17 @@
 module mod_utility
 use, intrinsic :: iso_c_binding, only: c_double
 use, intrinsic :: iso_fortran_env, only: real32, real64, real128
-use mod_technical, only: get_cwd, delimiter, wait_for_input
+use mod_technical, only: delimiter, wait_for_input
 use mod_logger, only: loge, logw, logi
 implicit none
 private
 
-public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array, &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
-        & split_into_tokens, parse_input_line, count_string_elements, get_work_folder_name, ftoa, itoa, btoa, add_to_array, &
-        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
-        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, splice_real
+public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,      &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,   &
+        & split_into_tokens, parse_input_line, count_string_elements, splice_real, ftoa, itoa, btoa, add_to_array,      &
+        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math, &
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real, &
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -602,20 +602,6 @@ subroutine count_string_elements(str, n)
         end do
     end do
 end subroutine count_string_elements
-
-subroutine get_work_folder_name(folder_name)
-    character(len=*), intent(out) :: folder_name
-    character(len=1024) :: path
-    path = get_cwd()
-    ! Remove trailing slash if present
-    if (path(len_trim(path):len_trim(path)) == delimiter) then
-        path = path(1:len_trim(path)-1)
-    else
-        path = path(1:len_trim(path))
-    end if
-    ! Extract the last part of the path as the folder name
-    folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
-end subroutine get_work_folder_name
 
 ! e.g. add_padding([2,3,4,5], 2) returns [2,3,2,3,4,5,4,5] (or [2,3,2,3,4,5] if left_only)
 pure function add_padding_int(og_array, window, left_only) result (new_array)

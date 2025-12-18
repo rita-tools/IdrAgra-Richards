@@ -78,8 +78,8 @@ def load_header_text() -> str:
             txt = p.read_text(encoding="utf-8")
             txt += "\n" + _LOGGER_PROTOS
             return txt
-    print("WARNING: idragra.h not found; using fallback prototypes.", flush=True) # todo: to be able to use logw() here, consider creating simple python only logi/logw/loge that are then upgraded after cffi load to call fortran logger
-                                                                                  # alternatively, consider loading the cffi earlier, i.e. in the parent.py
+    print("WARNING: idragra.h not found; using fallback prototypes. %PS: this is the intended way for now!",) # todo: to be able to use logw() here, consider creating simple python only logi/logw/loge that are then upgraded after cffi load to call fortran logger
+                                                                                                              # alternatively, consider loading the cffi earlier, i.e. in the parent.py
     return _FALLBACK_PROTOS + "\n" + _LOGGER_PROTOS
 
 def build_ffi_and_open() -> tuple[FFI, any]:
@@ -185,7 +185,7 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
         arr.fromfile(f, n_cells)
 
     if len(arr) != n_cells: #todo: eventually remove after testing
-        loge(f"IDRAGRA: wt file for day {day} has {len(arr)} cells, expected {n_cells}")
+        loge(f"wt file for day {day} has {len(arr)} cells, expected {n_cells}")
 
     heads = [float(x) for x in arr]
     return heads
@@ -202,16 +202,17 @@ def main():
 
     ffi, idragra = build_ffi_and_open()
     set_gfortran_argv_if_available(ffi, idragra)
-    loge, logw, logi = get_fortran_logger(lib=idragra, ffi=ffi)
     ensure_fortran_argv_registered(ffi=ffi, lib=idragra)
 
-    logi("Launching the IdrAgra fortran library...")
-    print(f"[IDRAGRA] CWD={Path.cwd()}", flush=True) # for debugging
+    loge, logw, logi = get_fortran_logger(lib=idragra, ffi=ffi)
+    logi("idragra.py is now using the mod_logger.f90 logging subroutines.")
 
-    idragra.initialize_sim(sim_root_path_bytes()); print("")
+    logi("Calling mod_interop_init.f90 from idragra.py...")
+    idragra.initialize_sim(sim_root_path_bytes())
 
     # Retrieves some static information about the simulation
     # (passed as pointers [_ptr], then converted as plain values)
+    print("")
     logi("Retrieving simulation info [fortran --> python]...")
     sim_length_ptr        = ffi.new("int*")
     warmup_days_ptr       = ffi.new("int*")
@@ -222,7 +223,8 @@ def main():
     warmup_days       = int(warmup_days_ptr[0])
     tot_cells         = int(tot_cells_ptr[0])
     needs_modflow_sim = bool(needs_modflow_sim_ptr[0])
-    logi("Simulation info retrieved!"); print("")
+    logi("Simulation info retrieved!")
+    print("")
 
     total_days = sim_length + warmup_days
 

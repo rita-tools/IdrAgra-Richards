@@ -81,16 +81,18 @@ subroutine import_decision_tables(filename)
     end if
 
     icol_action = 0; icol_out1 = 0; icol_out2 = 0; icol_out3 = 0
+    line_num = 0
     do
         read(unit,'(A)',iostat=ios) line
-        call clean_whitespace(line)
         if (ios /= 0) exit
+        line_num = line_num + 1
+
+        call clean_whitespace(line)
         if (is_comment_or_blank(line)) cycle
 
         if (.not. header_seen) then
-            allocate(tok(99))                 ! (kept as-is)
+            allocate(tok(99))
             call split_into_tokens(line, tok, n_cols)
-
             icol_action = find_col(tok, 'action')
             icol_out1   = find_col(tok, 'out1')
             icol_out2   = find_col(tok, 'out2')
@@ -116,7 +118,8 @@ subroutine import_decision_tables(filename)
 
         call parse_by_quotes(line, tok)
         if (size(tok) /= n_cols) then
-            call loge('Decision table appears to have'//itop(size(tok))//'columns; expected'//itop(n_cols)//'instead')
+            call loge('Decision table "'//trim(filename)//'" has '//itoa(size(tok))// &
+                    ' columns at line '//itoa(line_num)//'; expected '//itoa(n_cols)//'.')
             call pause_and_stop()
         end if
 
@@ -160,12 +163,6 @@ subroutine import_decision_tables(filename)
         call parse_by_quotes(line, tok)
         if (.not. header_seen) then
             header_seen = .true.; cycle
-        end if
-
-        if (size(tok) /= n_cols) then
-            call loge('Decision table appears to have'//itop(size(tok))//'columns at line '//itoa(line_num)//'; &
-                     &expected'//itop(n_cols)//'instead')
-            call pause_and_stop()
         end if
 
         cell = tok(icol_action)

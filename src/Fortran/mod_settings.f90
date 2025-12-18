@@ -1,7 +1,7 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & get_work_folder_name, itop, pause_and_stop, assign_value
-use mod_technical, only: os, delimiter, wait_for_input
+                     & itop, pause_and_stop, assign_value
+use mod_technical, only: os, delimiter, wait_for_input, get_work_folder_name
 use mod_spacetime, only: date, fill_date, parse_date
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
@@ -20,6 +20,7 @@ end type
 type(parameters) :: pars          !GLOBAL VARIABLE!
 
 type file_paths
+    character(len=1024) :: wd        ! Full path to the working directory
     character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file and the input folders are located)
     character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
     character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
@@ -56,7 +57,7 @@ end type
 
 type simulation_options
     ! read in input
-    character(len=32) :: proj_name          ! name of the project
+    character(len=32) :: proj_name = ''     ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     type(date) :: start_date, end_date      ! simulation start and end dates
     type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
@@ -200,11 +201,13 @@ subroutine read_settings_file(filename, opt, par, pth)
     character(len=10) :: date_string
     integer :: ios, line_n = 0, unit, n_contr_cells
 
-    call get_work_folder_name(opt%proj_name)
+    call get_work_folder_name(paths%main_folder, paths%wd)
+    if (trim(opts%proj_name) == '') opts%proj_name = paths%main_folder
 
     open(newunit=unit, file=trim("Input"//trim(delimiter)//filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
-        call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file does not exist.')
+        call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file likely does not exist at "'//&
+                 & trim(paths%wd)//trim(delimiter)//'Input'//trim(delimiter)//trim(filename)//'".'                 )
         call pause_and_stop
     end if
 

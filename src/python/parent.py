@@ -5,8 +5,21 @@ from pathlib import Path
 from common.tempdirs import temp_root
 from common.logger import log_path, tee_line_stream
 
+_ORIG_CWD = Path.cwd()
 
-# ------------------ Deal with Windows DLL search path issues ------------------ todo: is this actually needed?
+def desired_cwd() -> Path:
+    # Frozen: always run relative to the folder containing the .exe
+    if is_frozen():
+        return exe_dir()
+    # Dev: keep whatever folder you launched from (your real working directory)
+    return _ORIG_CWD
+
+def ensure_cwd():
+    d = desired_cwd()
+    os.chdir(d)
+    return d
+
+# Deals with Windows DLL search path issues #todo: is this actually needed?
 def _bootstrap_windows_dll_dirs():
     if os.name != "nt":
         return
@@ -35,11 +48,6 @@ def _bootstrap_windows_dll_dirs():
 
 _bootstrap_windows_dll_dirs()
 
-# Make relative file paths stable in debug + normal runs
-os.chdir(Path(__file__).resolve().parents[2])
-# ------------------------------------------------------------------------------
-
-
 def _load_build_info():
     try:
         from build_info import __version__, __build_date__ # build_info is generated at compilation ("make buildinfo")
@@ -60,6 +68,8 @@ def print_header():
     print("")
     print("[PARENT] This is a work in progress, and might not work as expected.")
     print("[PARENT] Bugs? Issues? Suggestions? Let us know at paolo.soffietti@unimi.it")
+    print("")
+    print("[PARENT] =======================================================================")
     print("")
 
 # Ensure package imports work when this file is executed directly as a script.
@@ -113,8 +123,11 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
         script = Path(__file__).resolve()
         cmd = [sys.executable, "-u", str(script), "--role", role, *user_args]
 
+    cwd = str(desired_cwd())
+
     return subprocess.Popen(
         cmd,
+        cwd=cwd,
         stdin=stdin,
         stdout=(subprocess.PIPE if capture_io else None),
         stderr=(subprocess.PIPE if capture_io else None),
@@ -125,10 +138,14 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
 
 # supervisor main; starts and monitors all roles
 def supervise():
+    cwd = ensure_cwd()
     lp = log_path()
     clean_temp_root()
-    print(f"[PARENT]: EXE={sys.executable}")
-    print(f"[PARENT]: log at {lp}")
+    print("")
+    print(f"[PARENT] EXE is {sys.executable}")
+    print(f"[PARENT] working directory is {cwd}")
+    print(f"[PARENT] logging at {lp}")
+    print("")
     lp.parent.mkdir(parents=True, exist_ok=True)
 
     # Start IdrAgra and MODFLOW workers (roles) with their own pipes.
@@ -170,9 +187,9 @@ def supervise():
     print(f"[PARENT]: IdrAgra rc={rc_idra}  MODFLOW rc={rc_mod}")
     return 0 if (rc_idra == 0 and rc_mod == 0) else 1
 
-# --- role dispatcher ---
+# Role dispatcher: when run with --role <name>, import and run that role in-process.
 def dispatch_role():
-    # When run with --role <name>, import and run that role in-process.
+    ensure_cwd()
     if "--role" in sys.argv:
         try:
             i = sys.argv.index("--role")
