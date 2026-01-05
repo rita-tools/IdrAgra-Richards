@@ -1,37 +1,51 @@
 #	      |-----------Decision parameters: HOW to perform the action?-----------| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
 
+
+
 Action		Out1			Out2			Out3			DOY							GDD			h_pond		h_lyr1		h_forecast	t_soil_weighted	temp_avg	irr_method	LAI
 
-#		Seeding depth [mm]*	N/A			N/A
+#@H		Seeding depth [mm]*	N/A			N/A
 'Sow'		'-'			'-'			'-'			'>= sow_date_min AND <= sow_date_min + sow_delay_max'	'-'			'-'		'-'		'-'		'-'		'-'		'-'		'-'
-#'Sow'		'-'			'-'			'-'			'>= sow_date_min AND <= sow_date_min + sow_delay_max'	'-'			'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'		'-'		'-'
-'Sow'		'-'			'-'			'-'			'= sow_date_min + sow_delay_max'      			'-'			'-'		'-'		'-'		'-'		'-'		'-'		'-'
+#'Sow'		'-'			'-'			'-'			'>= sow_date_min AND <= sow_date_min + sow_delay_max'	'-'			'<= 0'		'<= h_sat1'		'> 10'	'-'	'-'	'-'	'-'
+'Sow'		'-'			'-'			'-'			'= sow_date_min + sow_delay_max'			'-'			'-'		'-'		'-'	'-'	'-'	'-'	'-'
 
 
-#		Harvest fraction [-]*	Residue amount [?]*	N/A
-'Harvest'	'-'			'-'			'-'			'= harv_date_max'					'-'			'-'		'-'		'-'		'-'		'-'		'-'		'-'
-'Harvest'	'-'			'-'			'-'			'< harv_date_max'					'>= gdd_max'		'-'		'-'		'-'		'-'		'-'		'-'		'-'
-'Harvest'	'-'			'-'			'-'			'= next_crop_sow_date_min - next_crop_prep_days'	'-'			'-'		'-'		'-'		'-'		'-'		'-'		'-'
-'Harvest'	'-'			'-'			'-'			'< harv_date_max'   					'>= gdd_max'		'<= 0'		'<= h_sat1'	'> 10'		'-'		'-'		'-'		'-'
+#@H		Harvest fraction [-]*	Residue amount [?]*	N/A
+'Harvest'	'-'			'-'			'-'			'= harv_date_max'					'-'			'-'		'-'		'-'	'-'	'-'	'-'	'-'
+'Harvest'	'-'			'-'			'-'			'< harv_date_max'					'>= gdd_max'			'-'		'-'		'-'	'-'	'-'	'-'	'-'
+'Harvest'	'-'			'-'			'-'			'= next_crop_sow_date_min - next_crop_prep_days'	'-'			'-'		'-'		'-'	'-'	'-'	'-'	'-'
+'Harvest'	'-'			'-'			'-'			'< harv_date_max'					'>= gdd_max'			'<= 0'		'<= h_sat1'		'> 10'	'-'	'-'	'-'	'-'
 
 
-#		Fixed amount [mm]  	Target theta [-]	Target pond level [mm]
+#@H		Fixed amount [mm]  	Target theta [-]	Target pond level [mm]
 # normal
-'Irrigate'	'-'			't_fc'			'-'			'>= irr_start AND <= irr_end'				'-'			'-'		'-'		'-'		'< t_trigger'	'-'		'/= 4'		'-'
+'Irrigate'	'-'			't_fc'			'-'			'>= irr_start AND <= irr_end'				'-'			'-'		'-'		'-'	'< t_trigger'	'-'	'/= 4'	'-'
 
 # heat stress
-'Irrigate'	'10'			'-'			'-'			'>= irr_start AND <= irr_end'				'-'			'-'		'-'		'-'		'< t_sat'	'> 30'		'= 2'		'-'
+'Irrigate'	'10'			'-'			'-'			'>= irr_start AND <= irr_end'				'-'			'-'		'-'		'-'	'< t_sat'	'> 30'	'= 2'	'-'
 
 # rice
-'Irrigate'	'-'			'-'			'150'			'>= irr_start AND <= irr_end'				'<= 100'		'< 50'		'-'		'-'		'-'		'-'		'= 4'		'-'
-'Irrigate'	'-'			'-'			'100'			'>= irr_start AND <= irr_end'				'> 100 AND <= 500'	'< 50'		'-'		'-'		'-'		'-'		'= 4'		'-'
-'Irrigate'	'-'			'-'			'150'			'>= irr_start AND <= irr_end'				'> 500 AND <= 1000'	'< 100'		'-'		'-'		'-'		'-'		'= 4'		'-'
-'Irrigate'	'-'			'-'			'50'			'>= irr_start AND <= irr_end'				'>= 1000'		'<= 0'		'<= h_fc1'	'< 20'		'-'		'-'		'= 4'		'-'
+'Irrigate'	'-'			'-'			'150'			'>= irr_start AND <= irr_end'				'<= 100'		'< 50'		'-'		'-'		'-'		'-'		'= 4'	'-'
+'Irrigate'	'-'			'-'			'100'			'>= irr_start AND <= irr_end'				'> 100 AND <= 500'	'< 50'		'-'		'-'		'-'		'-'		'= 4'	'-'
+'Irrigate'	'-'			'-'			'150'			'>= irr_start AND <= irr_end'				'> 500 AND <= 1000'	'< 100'		'-'		'-'		'-'		'-'		'= 4'	'-'
+'Irrigate'	'-'			'-'			'50'			'>= irr_start AND <= irr_end'				'>= 1000'		'<= 0'		'<= h_fc1'	'< 20'		'-'		'-'	'= 4'	'-'
 
 
+# NOTES:
+# Values can be numeric or keywords. A list of the accepted keywords and actions can be found at: ...
+# Values must be enclosed by single quotes and be separated by at least one space or tab.
+# Strings (action names and keywords) are not case-sensitive, but using lowercase is encouraged.
+# Blank lines, as well as commented-out lines (starting with "#") are ignored.
 
+# An excel-based editor to simplify the editing of this file can be found on the project's GitHub repository. 
+# To use it, place the .xlsm file in the same folder as this file, open it and:
+#  	1. run the macro "ImportDecisionTableTxt".
+#  	2. apply your edits
+#  	3. run "ExportDecisionTableTxt" to generate a new .txt file
+#  	(4). make sure that the name of the new txt file matches the one set in the idragra_parameters file (default: Decision_table.txt)!
+# Note that it is still perfectly acceptable to modify the .txt itself manually.
 
+# The "#@H" symbol is used by the .xlsm editor to identify "hint" rows. 
+# They remind the user what output columns mean for each action, but, like normal comments, do not influence the model's behaviour.
 
-
-
-# "*": Not yet implemented
+# "*" indicates a not yet implemented feature.
