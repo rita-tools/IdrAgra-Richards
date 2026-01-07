@@ -1,17 +1,19 @@
-#	      |-----------Decision parameters: HOW to perform the action?-----------| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
+#	|---------Decision parameters: HOW to perform the action?---------| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
 Action      Out1                   Out2                 Out3                    DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_soil_weighted  temp_avg  irr_method  LAI
 
 #@H	Seeding depth [mm]*	N/A	N/A
-'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
-#'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+#'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
 'Sow'       '-'                    '-'                  '-'                     '= sow_date_min + sow_delay_max'                       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
 
 
 #@H	Harvest fraction [-]*	Residue amount [?]*	N/A
 'Harvest'   '-'                    '-'                  '-'                     '= harv_date_max'                                      '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
-'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '-'      '-'          '-'         '-'              '-'       '-'         '-'
+#'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '-'      '-'          '-'         '-'              '-'       '-'         '-'
 'Harvest'   '-'                    '-'                  '-'                     '= next_crop_sow_date_min - next_crop_prep_days'       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
 'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
 
 
 #@H	Fixed amount [mm]	Target theta [-]	Target pond level [mm]
@@ -51,6 +53,7 @@ Action      Out1                   Out2                 Out3                    
 # Note that it is still perfectly acceptable to modify the .txt itself manually.
 
 # The "#@H" symbol is used by the .xlsm editor to identify "hint" rows. 
-# They remind the user what output columns mean for each action, but, like normal comments, do not influence the model's behaviour.
+# They remind the user what output columns mean for each action, but, like regular comments, do not influence the model's behaviour.
+# For the excel editor to properly parse hint lines, their columns should be separated by tabs.
 
 # "*" indicates a not yet implemented feature.
