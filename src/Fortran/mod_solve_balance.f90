@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_soil, only: soil_layer_status
-use mod_settings, only: pars, arg
+use mod_settings, only: pars, arg, opts
 use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
@@ -10,6 +10,7 @@ use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: percolate
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log
+use mod_decision_tables, only: consult_decision_table
 implicit none
 private
 public :: solve_cell_balance
@@ -17,24 +18,26 @@ public :: solve_cell_balance
 contains
 
 ! solves soil balance for a single cell in a single day
-subroutine solve_cell_balance(h_rain, h_et0,                                     &!<--weather
-                            & c_id, kc_b, lai, cn_pheno,                         &!<--crop
-                            & s_id, h_pond, fw, fe, lyr,                         &!<--soil
-                            & h_e_24, h_inf_24, h_runoff,                        &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
-                            & h_irr, slope, irr_method, date, cell, kc_max, p_raw)!<--other
+subroutine solve_cell_balance(h_rain, h_et0,                             &!<--weather
+                            & c_id, kc_b, lai, cn_pheno,                 &!<--crop
+                            & s_id, h_pond, fw, fe, lyr,                 &!<--soil
+                            & h_e_24, h_inf_24, h_runoff,                &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
+                            & slope, irr_method, cell_area,              &!<--cell info
+                            & h_irr, date, cell, kc_max, p_raw, dtbl_args)!<--other
 
     character(len=10), intent(in) :: date
-    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe
+    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area
     integer, intent(in) :: c_id, s_id, irr_method, cell
-    real(rk), intent(inout) :: h_pond, fw, p_raw
+    real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24
-    real(rk), intent(out) :: h_irr, h_runoff
+    real(rk), intent(out) :: h_runoff
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: lyr_n, hr
-    real(rk) :: cn, h_next_lyr, h_intercept, few, h_rain_net, h_irr_net
+    real(rk) :: cn, h_next_lyr, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain
     real(rk) :: h_rain_ground, h_irr_above, h_irr_ground, h_perc_in, h_perc_out
+    logical :: is_a_dry_but_closed_paddy
 
     ! ########## Daily part ##########
 
@@ -47,21 +50,42 @@ subroutine solve_cell_balance(h_rain, h_et0,                                    
     few = min(fe, fw) ! FAO56 eq. 75
 
     ! Calculates interception of rain and/or irrigation (if above canopy)
+    ! Keeps the two fluxes separate to be able to deal with them differently later on (e.g. runoff calculation, spread to hourly values...)
     if (irr_db(irr_method)%above_canopy) then
-        h_irr_above = h_irr; h_irr_ground = 0.0
+        h_irr_above = h_irr; h_irr_ground = 0._rk
     else
-        h_irr_above = 0.0; h_irr_ground = h_irr
+        h_irr_above = 0._rk; h_irr_ground = h_irr
     end if
     h_intercept = calc_interception(h_rain + h_irr_above, lai, c_id)
     h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
     h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
 
-    ! Calculates runoff from rain and/or irrigation
-    cn = get_cn(s_id, c_id, slope, lyr(1)%h_, cn_pheno)
-    h_runoff = get_runoff(cn, h_rain_ground) ! Currently, runoff is not calculated for below-canopy irrigation, for consistency with v2.
-                                             ! todo: implement in a way that is reasonable
+    ! drains ponding (partially or completely) in 2 scenarios:
+    !   1. the decision table requested it (i.e. farmer action)
+    !   2. the pond exceeds a maximum height (e.g. 20 mm)(max is reduced according to slope)
+    if (h_pond > 0) then
+        call drain_pond(slope, cell_area, h_pond, h_surf_drain,                              &!<--actual input/outputs
+                       & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)!<--needed for consult_decision_table()
+    else
+        h_surf_drain = 0._rk
+    end if
+
+    ! Calculates runoff from rain and/or irrigation*
+    is_a_dry_but_closed_paddy = .false. ! future: implement this logic (how? needs a lot of info that we don't track). Most commonly, it can happen in the case of AWD.
+    if (h_pond > 0._rk .or. is_a_dry_but_closed_paddy) then
+        h_runoff = 0._rk ! no runoff when there is ponding already
+    else
+        cn = get_cn(s_id, c_id, slope, lyr(1)%h_, cn_pheno)
+        h_runoff = get_runoff(cn, h_rain_ground) ! *Currently, runoff is not calculated for below-canopy irrigation, for consistency with v2.
+                                                 ! The logic is that the farmer would not irrigate in a way that causes runoff.
+                                                 ! todo: implement in a way that is reasonable (e.g. only for flood irrigation?)
+    end if
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
     h_irr_net = h_irr_ground - h_runoff * proportion(h_irr_ground, h_rain_ground)
+
+    h_runoff = h_runoff + h_surf_drain ! only adds drained water to runoff after calculating infiltration
+                                       ! (the drainage is assumed to happen right at the start of the day; after draining, rain/irrigation can infiltrate/runoff as usual)
+                                       ! future: this kinda works for rice paddies, but maybe not for a very steep slope with fast drainage, where an hourly approach would be better
 
     ! Spreads daily values into hourly ones
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
@@ -73,8 +97,8 @@ subroutine solve_cell_balance(h_rain, h_et0,                                    
     hour_by_hour: do hr = 1, 24
 
         ! Future: it would be nice to update fw here using hourly rain, but the FAO approach requires a daily pars%signif_rain threshold
-        !         (also consider that fw update is only relevant for those cells that are drip-irrigated)
-        !         technically, one would then have to update p_raw, if we confirm that it depends on few
+        !         (also consider that fw update would only be relevant for those cells where irr_db(irr_method)%fw < 1._rk) )
+        !         technically, one would then have to update p_raw, if we confirm/decide that it depends on few (see adjust_p)
 
         h_perc_out = 0._rk
 
@@ -128,28 +152,27 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     integer :: f, hr_fracs
     real(rk) :: h_e_f, h_t_f, h_perc_f, h_inf_f
     real(rk) :: h_t
-    integer, parameter :: max_hr_frac = 4 ! e.g. max_hr_frac = 4 reduces time-step down to 15 minutes (60/4) if stable state is not reached at 60, 30 or 20 minutes
     unstable_flag = .false.
 
     ! Tries to solve the balance at a hourly time-step
     h_pond_temp = h_pond
-    call iterate_lyr_balance(hr, h_surf_net, h_et0,                         &
+    call iterate_lyr_balance(hr, h_surf_net, h_et0,                                   &
                             & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
                             & h_next_lyr, h_perc_in, h_pond_temp,                     &
                             & h_e_temp, h_t, h_perc_out, h_inf_temp, is_stable        )
 
     ! If that didn't work (i.e. stable state was not reached), divides the hour into smaller fractions and tries to solve each
     if (.not. is_stable) then
-        increase_precision: do hr_fracs = 2, max_hr_frac ! setting max_hr_frac at 1 skips this loop entirely
+        increase_precision: do hr_fracs = 2, pars%max_hr_frac ! setting max_hr_frac at 1 skips this loop entirely
             h_e_temp=0._rk; h_t=0._rk; h_perc_out=0._rk; h_inf_temp=0._rk
             h_pond_temp = h_pond
             unstable_flag = .false.
 
             do f = 1, hr_fracs
 
-                call iterate_lyr_balance(hr, h_surf_net/hr_fracs, h_et0/hr_fracs, &
-                                        & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b,             &
-                                        & h_next_lyr, h_perc_in/hr_fracs, h_pond_temp,                        &
+                call iterate_lyr_balance(hr, h_surf_net/hr_fracs, h_et0/hr_fracs,                              &
+                                        & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b,              &
+                                        & h_next_lyr, h_perc_in/hr_fracs, h_pond_temp,                         &
                                         & h_e_f, h_t_f, h_perc_f, h_inf_f, is_stable, hour_fractions = hr_fracs)
 
                 h_t        = h_t        + h_t_f
@@ -158,11 +181,11 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
                 h_inf_temp = h_inf_temp + h_inf_f
 
                 if (.not. is_stable) then
-                    if (hr_fracs < max_hr_frac) then
+                    if (hr_fracs < pars%max_hr_frac) then
                         cycle increase_precision ! Cycles the outer loop
                     else
                         unstable_flag = .true. ! Continues at the max precision level, but notes that convergence wasn't reached at least once ("converged" might be overwritten later in the hour)
-                        ! call note_unstable_state(date, cell, lyr_n, discrepancy) future: print uncertainty in an output file (define "discrepancy; it could be an output of iterate_lyr_balance())
+                        ! call note_unstable_state(date, cell, lyr_n, discrepancy) future: print uncertainty in an output file (define "discrepancy"; it could be an output of iterate_lyr_balance())
                     end if
                 end if
 
@@ -172,7 +195,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
 
     if (.not. is_stable .or. unstable_flag) then
         call logw("soil moisture didn't reach stable state after"//itop(pars%n_iterations)//"iterations performed at a"//&
-                 &ftop(60._rk/real(max_hr_frac))//"minutes time-step.", date, cell, lyr_n, hr)
+                 &ftop(60._rk/real(pars%max_hr_frac))//"minutes time-step.", date, cell, lyr_n, hr)
     end if
 
     ! Passes outputs
@@ -185,10 +208,11 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     lyr%h_perc_24(hr) = h_perc_out ! percolation
 end subroutine solve_layer_balance
 
-subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
+! The core of the soil balance model. Edit carefully.
+subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                                 &
                               lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
-                              h_next_lyr, h_perc_in, h_pond,                &
-                              h_e, h_t, h_perc_out, h_inf, is_stable, hour_fractions)
+                              h_next_lyr, h_perc_in, h_pond,                          &
+                              h_e, h_t, h_perc_out, h_inf, is_stable, hour_fractions  )
     type(soil_layer_status), intent(inout) :: lyr
     real(rk), intent(in)    :: h_surf_net, h_et0, kc_max, p_raw, few, h_next_lyr, kc_b
     integer,  intent(in)    :: lyr_n, s_id, cell, hr
@@ -205,9 +229,9 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, &
     real(rk) :: h_free_next_lyr, k_stress
 
     if (present(hour_fractions)) then
-        fr = hour_fractions
+        fr = hour_fractions ! time-step is reduced to a fraction of the hour (e.g. if fr=2, time-step is 30 minutes)
     else
-        fr = 1
+        fr = 1              ! It's the full hour
     end if
 
     h_sat = soil_db(s_id)%t_sat(lyr_n) * soil_db(s_id)%thickness(lyr_n)
@@ -371,5 +395,71 @@ subroutine redistribute_fluxes(deficit, flux1, flux2, flux3)
         if (present(flux3)) flux3 = 0._rk
     end if
 end subroutine redistribute_fluxes
+
+! triggers once at the beginning of the day if there is ponding. Decides how much to drain based on decision table and/or slope and max pond height
+! todo: consider splitting this into two subroutines: one for farmer decision-based drainage, and one for drainage based on slope and max pond height
+!       The first one should be called at the beginning of the day; the second at the end or during the hourly loop
+!       But: decision table weir height should be able to affect the max pond height used in the second part... so maybe keeping them together is better after all
+subroutine drain_pond(slope, cell_area, h_pond, h_drain,                            &!<--actual input/outputs
+                     & dtbl_args, cell, date, c_id, s_id, irr_method, et_frac, p_raw)!<--needed for consult_decision_table()
+    real(rk), intent(in) :: slope, p_raw, cell_area, dtbl_args(:)
+    integer, intent(in) :: cell, c_id, s_id, irr_method
+    real(rk), dimension(:), intent(in) :: et_frac
+    character(len=10), intent(in) :: date
+    real(rk), intent(inout) :: h_pond
+    real(rk), intent(out) :: h_drain
+
+    logical :: weir_is_open
+    real(rk) :: weir_height, h_drain_cap, h_pond_max, cell_side_length, spill_distance, h_dz, h_edge, h_spill
+    h_drain = 0._rk
+
+    ! use irr_method's specific h_pond_max, if defined; otherwise use global value
+    h_pond_max = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, irr_db(irr_method)%h_pond_max /= no_value)
+
+    call consult_decision_table('drain_pond', dtbl_args, cell, date,                                     &
+                                weir_is_open, out1=weir_height, out2=h_drain_cap,                        &
+                                c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
+
+    if (weir_is_open) then
+        if (weir_height < 0._rk .or. weir_height == no_value .or. weir_height > h_pond_max) then
+            call loge("Weir height specified in decision table ("//ftop(weir_height)//" mm) is invalid."//&
+                     & "It must be between 0 and "//ftop(h_pond_max)//" mm. Double-check your decision table.", date, cell)
+        end if
+        h_pond_max = weir_height
+    else
+        h_pond_max = pars%h_pond_max
+    end if
+
+    if (h_pond_max <= 0._rk) then ! No storage allowed: drain everything (or up to cap)
+        h_drain = h_pond
+        if (h_drain_cap /= no_value) h_drain = min(h_drain, h_drain_cap)
+        h_drain = min(h_drain, h_pond)
+        h_pond = h_pond - h_drain
+        return
+    end if
+
+    ! --------------------todo: double-check the geometry logic here----------------------
+    ! Assumes that the cell is squared and the slope is orthogonal to one side of the cell
+    cell_side_length = sqrt(cell_area)
+    spill_distance = 0.5_rk * cell_side_length !or: min(0.5_rk * cell_side_length, pars%spill_length_m)
+    ! Note: using 0.5*cell_side_length, drainage becomes strongly grid-size dependent.
+    ! Future: consider capping it by a physical micro-scale (bund spacing / furrow spacing / roughness scale) represented by pars%spill_length_m
+
+    ! Vertical drop from center to spill edge [mm]
+    h_dz = slope * spill_distance * 1000._rk
+
+    ! Depth at the downslope edge (since ground is lower there) [mm]
+    h_edge = h_pond + h_dz
+
+    ! How much must leave instantly to bring edge back to the lip [mm]
+    h_spill = max(0._rk, h_edge - h_pond_max)
+    ! ------------------------------------------------------------------------------------
+
+    h_drain = min(h_spill, h_pond)
+
+    if (h_drain_cap /= no_value) h_drain = min(h_drain, h_drain_cap)
+
+    h_pond = h_pond - h_drain
+end subroutine drain_pond
 
 end module mod_solve_balance

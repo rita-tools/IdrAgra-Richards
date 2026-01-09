@@ -69,13 +69,19 @@ FixedCanopyres = F
 
 ########## Parameters ##########
 
-MaxIterations     = 20
-IterationsConverg = 0.0001
-ForecastDays	  = 4
-BrooksPercolFit   = 10.0
+cell_size	  = 10000	# [m2] surface area of each cell. Eventually the model will allow the simulation of differently-sized fields.
+
+MaxIterations     = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_hour_fracs	  = 4		# [-] Maximum number of fractions of hour the timestep can be reduced to if stable state isn't reached.
+				#     e.g. max_hour_fracs = 4 reduces time-step down to 15 minutes (60/4) if stable state is not reached at 60, 30 or 20 minutes.
+IterationsConverg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
+
+ForecastDays	  = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min		  = 0.175
-significantRain   = 3
-CanopyResistance  = 70.039
+significantRain   = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
+CanopyResistance  = 70.039 	# [?] This value used if no CO2 concentration is specified.
+h_pond_max        = 20		# [mm] If pond height is above this value at the start of the day, it drains to this value (excess is considered runoff) 
+				# This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 
 ########## Input files ##########
 

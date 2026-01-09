@@ -257,6 +257,7 @@ subroutine import_cell_info
         cell(cell_id)%latitude = latitude
         cell(cell_id)%altitude = altitude
         cell(cell_id)%irr_method = irr_method
+        cell(cell_id)%area_m2 = pars%cell_size_m2 ! All cells have the same area for now (set in idragra_parameters.txt)
     end do
     close(unit)
 

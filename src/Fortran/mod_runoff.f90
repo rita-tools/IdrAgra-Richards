@@ -21,8 +21,8 @@ subroutine load_cn_table()
     ! ==== BARE SOIL (1) ====
 !                     [A , B , C , D ]
     cn_table(:,1,1) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
-    cn_table(:,1,2) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
-    cn_table(:,1,3) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil
+    cn_table(:,1,2) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil ! todo
+    cn_table(:,1,3) = [77, 86, 91, 94]  ! Poor = fair = good; otherwise residue (class 8) can be considered fair and good condition for bare soil ! future
 
     ! ==== ROW CROPS (2) ====
     cn_table(:,2,1) = [72, 81, 88, 91]  ! Poor

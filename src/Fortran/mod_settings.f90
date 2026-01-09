@@ -10,14 +10,18 @@ public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_c
         & is_control_cell
 
 type parameters
-    real(rk) :: kc_min           ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
-    real(rk) :: signif_rain      ! FAO56 recommends 3-4 mm
-    real(rk) :: canopy_res_fixd  ! Canopy resistance value used if is_canopy_res_fixed
-    integer :: n_iterations      ! max number of soil balance iterations for each layer
-    real(rk):: h_converg         ! steady state is assumed to have been reached when the difference between soil water in two consecutive iterations is smaller than this value
-    integer :: fc_days           ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
+    real(rk) :: cell_size_m2    ! Global cell size in m2
+    real(rk) :: kc_min          ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
+    real(rk) :: signif_rain     ! FAO56 recommends 3-4 mm
+    real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
+    integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
+    real(rk) :: h_pond_max      ! [mm] If pond height is above this value at the start of the day, it drains to this value (excess is considered runoff). Can be overridden by irr_db values.
+
+    integer :: max_hr_frac  ! [-] Maximum number of fractions of hour the timestep can be reduced to if stable state isn't reached.
+    integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
+    real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
 end type
-type(parameters) :: pars          !GLOBAL VARIABLE!
+type(parameters) :: pars        !GLOBAL VARIABLE!
 
 type file_paths
     character(len=1024) :: wd        ! Full path to the working directory
@@ -290,6 +294,12 @@ subroutine read_settings_file(filename, opt, par, pth)
                 call assign_value(val, par%signif_rain)
             case('canopyresistance')
                 call assign_value(val, par%canopy_res_fixd)
+            case('cell_size', 'cellsize_m2', 'cell_size_m2')
+                call assign_value(val, par%cell_size_m2)
+            case('max_hour_fractions', 'max_hr_frac', 'max_hour_frac')
+                call assign_value(val, par%max_hr_frac)
+            case('max_pond_height', 'h_pond_max', 'h_max_pond')
+                call assign_value(val, par%h_pond_max)
 
             ! ########## Paths ##########
             case('outputpath')

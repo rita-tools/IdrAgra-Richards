@@ -36,6 +36,7 @@ type irrigation_methods_database
     real(rk) :: eff                      ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
                                          !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
     real(rk) :: h_fixed                  ! amount of water to apply with each event when simulating fixed volume irrigation
+    real(rk) :: h_pond_max = no_value    ! maximum pond height allowed before surface runoff occurs. Overrides pars%h_pond_max if /= no_value.
 
 end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff
@@ -80,7 +81,7 @@ type crop_properties_database
     integer :: vern_end_days
     real(rk) :: vern_slope
 
-    integer :: photo_class   ! impact of photoperiod [0=Day-neutral plants, 1=Long-day plants, 2=Short-day plants]
+    integer :: photo_class    ! impact of photoperiod [0=Day-neutral plants, 1=Long-day plants, 2=Short-day plants]
     real(rk) :: photo_min_hrs ! day length threshold below (above) which no accumulation of physiological time occurs for long-day (short-day) crops
     real(rk) :: photo_max_hrs ! day length threshold above (below) which maximum accumulation of physiological time occurs for long-day (short-day) crops
 
@@ -553,6 +554,8 @@ subroutine read_irr_method_file(filename, irr)
                 else
                     irr%above_canopy = .false.
                 end if
+            case('h_pond_max')
+                call assign_value(val, irr%h_pond_max)
             case default
                 call logw("Unrecognized variable in irrigation method file "//trim(filename)//": "//trim(label))
         end select

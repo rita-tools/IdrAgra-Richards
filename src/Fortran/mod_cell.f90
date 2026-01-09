@@ -6,6 +6,7 @@ private
 public :: cell_information
 
 type cell_information
+    real(rk) :: area_m2                 ! Cell area [m2]
     integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
     integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id
     integer :: district_id              ! not yet implemented. todo.

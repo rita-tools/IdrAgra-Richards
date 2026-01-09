@@ -1,35 +1,36 @@
 #	|---------Decision parameters: HOW to perform the action?---------| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
-Action      Out1                   Out2                 Out3                    DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_soil_weighted  temp_avg  irr_method  LAI
+Action        Out1                   Out2                 Out3                    DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_soil_weighted  temp_avg  irr_method  LAI
 
 #@H	Seeding depth [mm]*	N/A	N/A
-#'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
-'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
-'Sow'       '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
-'Sow'       '-'                    '-'                  '-'                     '= sow_date_min + sow_delay_max'                       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+#'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '= sow_date_min + sow_delay_max'                       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
 
 
 #@H	Harvest fraction [-]*	Residue amount [?]*	N/A
-'Harvest'   '-'                    '-'                  '-'                     '= harv_date_max'                                      '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
-#'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '-'      '-'          '-'         '-'              '-'       '-'         '-'
-'Harvest'   '-'                    '-'                  '-'                     '= next_crop_sow_date_min - next_crop_prep_days'       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
-'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
-'Harvest'   '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '= harv_date_max'                                      '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+#'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '= next_crop_sow_date_min - next_crop_prep_days'       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
 
 
 #@H	Fixed amount [mm]	Target theta [-]	Target pond level [mm]
 # normal
-'Irrigate'  '-'                    't_fc'               '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_trigger'    '-'       '/= 4'      '-'
+'Irrigate'    '-'                    't_fc'               '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_trigger'    '-'       '/= 4'      '-'
 
 # heat stress
-'Irrigate'  '10'                   '-'                  '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_sat'        '> 30'    '= 2'       '-'
+'Irrigate'    '10'                   '-'                  '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_sat'        '> 30'    '= 2'       '-'
 
 # rice
-'Irrigate'  '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '<= 100'             '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
-'Irrigate'  '-'                    '-'                  '100'                   '>= irr_start AND <= irr_end'                          '> 100 AND <= 500'   '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
-'Irrigate'  '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '> 500 AND <= 1000'  '< 100'  '-'          '-'         '-'              '-'       '= 4'       '-'
-'Irrigate'  '-'                    '-'                  '50'                    '>= irr_start AND <= irr_end'                          '>= 1000'            '<= 0'   '<= h_fc1'   '< 20'      '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '<= 100'             '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '100'                   '>= irr_start AND <= irr_end'                          '> 100 AND <= 500'   '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '> 500 AND <= 1000'  '< 100'  '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '50'                    '>= irr_start AND <= irr_end'                          '>= 1000'            '<= 0'   '<= h_fc1'   '< 20'      '-'              '-'       '= 4'       '-'
 
-
+#@H	Weir level [mm]	Drain cap [mm/d]	
+'drain_pond'  '0'                    '-'                  '-'                     '= 202'                                                '-'                  '-'      '-'          '-'         '-'              '-'       '= 4'       '-'
 # NOTES:
 
 # Fields can contain numbers or keywords. A list of the accepted keywords and their meaning can be found at: ...

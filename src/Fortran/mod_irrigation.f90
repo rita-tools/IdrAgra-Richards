@@ -15,12 +15,13 @@ contains
 subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
                                 & is_growing, c_id, height, kc_b,                   &!<--crop
                                 & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
-                                & sim_mode, method, date, cell, dtbls_args, h_pond, &!<--other
+                                & sim_mode, method, date, cell, dtbl_args, h_pond, &!<--other
                                 & h_irr, kc_max, p_raw, fe                          )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, cell
     logical, intent(in) :: is_growing
-    real(rk), intent(in) :: dtbls_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw, h_pond
+    real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
     character(len=10), intent(in) :: date
+    real(rk), intent(inout) :: h_pond
     real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
     real(rk) :: t_target, h_pond_target, few
@@ -36,30 +37,34 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
 
-    call consult_decision_table('irrigate', dtbls_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
+    call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
                                & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                         )
 
+    if (irrigating .and. t_target == no_value .and. h_pond_target == no_value .and. h_irr == no_value) then
+        call logw("irrigation was triggered in decision table, but no target theta, pond height or irrigation amount &
+                 &was specified. Irrigation will not be performed. Please doublecheck your decision table.", date)
+        irrigating = .false.
+    end if
     if (.not. irrigating) return
 
     ! If the decision table returns t_target or h_pond_target, convert them to an h_irr value
-    if (t_target /= 0._rk .and. h_pond_target /= 0._rk) then
+    if (t_target /= no_value .and. h_pond_target /= no_value) then
         call logw("both target theta and target pond height found in table. Pond height will be used.", date)
-        t_target = 0._rk
+        t_target = no_value
     end if
-    if (t_target /= 0._rk) then
-        if (h_irr /= 0._rk) call logw("both irrigation amount and target theta found in table. &
-                                     &Target theta will be used.", date                        )
+    if (t_target /= no_value) then
+        if (h_irr /= no_value) call logw("both irrigation amount and target theta found in table. &
+                                        &Target theta will be used.", date                        )
         h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
     end if
-    if (h_pond_target /= 0._rk) then
-        if (h_irr /= 0._rk) call logw("both irrigation amount and target pond height found in table. &
-                                     &Target pond height will be used.", date                        )
+    if (h_pond_target /= no_value) then
+        if (h_irr /= no_value) call logw("both irrigation amount and target pond height found in table. &
+                                        &Target pond height will be used.", date                        )
         h_irr = soil_db(s_id)%thickness(1) * soil_db(s_id)%t_sat(1) - h_lyr(1) + h_pond_target - h_pond
     end if
 
     ! corrects for irrigation efficiency
-    if (method == 4) return ! todo: temporary no efficiency correction for method 4 (flood irrigation)
-    h_irr = h_irr / irr_db(method)%eff
+    h_irr = merge(h_irr / irr_db(method)%eff, h_irr, method /= 4) ! todo: temporary no efficiency correction for method 4 (flood irrigation)
 
     if (sim_mode == 2) then
         call take_from_sources(h_irr)

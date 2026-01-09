@@ -20,10 +20,10 @@ pure function adjust_p(h_et0, kc_max, kc_b, c_id, few) result(p)
     ! calculates daily evapotranspiration assuming unlimited water availability
     h_t_pot = kc_b * h_et0
     h_e_pot = (kc_max - kc_b) * h_et0 * few ! for evaporation to be considered entirely "potential", it should not reduced when few < 1.
-                                           ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
-                                           ! p's adjustment only depends on weather (hot-dry weather --> plants stressed earlier)
-                                           ! On the other hand, few does have an effect on the field's micro-climate.
-                                           ! Todo: figure this out once and for all!
+                                            ! While FAO56 is ambiguous in this regard (see early chapter 8), it makes it sound like
+                                            ! p's adjustment only depends on weather (hot-dry weather --> plants stressed earlier)
+                                            ! On the other hand, few does have an effect on the field's micro-climate.
+                                            ! Todo: figure this out once and for all!
     p = max(0.1_rk, min(0.8_rk, crop_db(c_id)%p_raw + 0.04_rk * (5._rk- (h_e_pot + h_t_pot))))
 end function adjust_p
 
@@ -50,6 +50,7 @@ pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result
 
     else ! No rain or irrigation, and no ponding
         fw_new = fw_old ! todo: consider reducing fw gradually after a rain event if fw_irr is < 1 (see IdrAgra_v2)
+                        !       (or not: is fw supposed to represent the currently wetted fraction, or rather the potentially wetted fraction after an irrigation/rain event?)
 
     end if
 end function get_wet_fraction

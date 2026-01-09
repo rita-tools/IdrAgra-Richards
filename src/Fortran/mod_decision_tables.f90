@@ -392,7 +392,7 @@ end subroutine maybe_add_fragments
 
 subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1, out2, out3,  &
                                  & c_id, s_id, irr_method, et_frac, p_raw, next_c_id)
-    character(len=*), intent(in) :: name
+    character(len=*), intent(in) :: name ! i.e. 'sow', 'harvest', 'irrigate', etc.
     real(rk),         intent(in) :: arguments(:)
     integer,          intent(in) :: cell_n
     character(len=10),intent(in) :: date
@@ -406,14 +406,15 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     character(len=256) :: s
 
     decision = .false.
-    if (present(out1)) out1 = 0._rk
-    if (present(out2)) out2 = 0._rk
-    if (present(out3)) out3 = 0._rk
+    if (present(out1)) out1 = no_value
+    if (present(out2)) out2 = no_value
+    if (present(out3)) out3 = no_value
 
     ! find table
     t = findloc(dtbls%name, name, dim=1)
     if (t == 0) then
-        call loge("Decision table named "//trim(name)//" not found.")
+        call loge("The program tried to access decision table entries with action "//trim(name)//", but none was found."//&
+                 &" Ensure that your decision table file("//trim(paths%dtbls)//") contains at least one entry with this name.")
         call pause_and_stop()
     end if
     table = dtbls(t)
@@ -822,23 +823,23 @@ contains
 end subroutine check_keyword_accessibility
 
 pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, crop_id, &
-                                     & dtbls_args)
+                                     & dtbl_args)
     integer,  intent(in) :: doy, irr_method, crop_id
     real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
-    real(rk), allocatable, intent(out) :: dtbls_args(:)
+    real(rk), allocatable, intent(out) :: dtbl_args(:)
 
-    allocate(dtbls_args(opts%dtbls_col_n))
-    dtbls_args = no_value
+    allocate(dtbl_args(opts%dtbls_col_n))
+    dtbl_args = no_value
 
-    dtbls_args(opts%dtbls_col_idx%doy)             = real(doy, rk)
-    dtbls_args(opts%dtbls_col_idx%gdd)             = gdd
-    dtbls_args(opts%dtbls_col_idx%h_pond)          = h_pond
-    dtbls_args(opts%dtbls_col_idx%h_lyr1)          = h_lyr1
-    dtbls_args(opts%dtbls_col_idx%h_forecast)      = h_forecast
-    dtbls_args(opts%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
-    dtbls_args(opts%dtbls_col_idx%temp_avg)        = temp_avg
-    dtbls_args(opts%dtbls_col_idx%irr_method)      = real(irr_method, rk)
-    dtbls_args(opts%dtbls_col_idx%crop_id)         = real(crop_id, rk)
+    dtbl_args(opts%dtbls_col_idx%doy)             = real(doy, rk)
+    dtbl_args(opts%dtbls_col_idx%gdd)             = gdd
+    dtbl_args(opts%dtbls_col_idx%h_pond)          = h_pond
+    dtbl_args(opts%dtbls_col_idx%h_lyr1)          = h_lyr1
+    dtbl_args(opts%dtbls_col_idx%h_forecast)      = h_forecast
+    dtbl_args(opts%dtbls_col_idx%t_soil_weighted) = t_soil_weighted
+    dtbl_args(opts%dtbls_col_idx%temp_avg)        = temp_avg
+    dtbl_args(opts%dtbls_col_idx%irr_method)      = real(irr_method, rk)
+    dtbl_args(opts%dtbls_col_idx%crop_id)         = real(crop_id, rk)
 end subroutine
 
 pure subroutine update_arg_real(args, icol, value)

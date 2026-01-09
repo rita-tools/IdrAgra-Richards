@@ -22,6 +22,10 @@ K_stress = 0.01
 # fw: exposed and wetted soil fraction
 fw = 1.0
 
+# h_pond_max: maximum pond height (mm) that cells using this irrigation method can hold before surface drainage occurs.
+#             Overrides the global value set in idragra_parameters.txt
+h_pond_max = 500
+
 # Min_a & Max_a: parameters of percolation model
 #Min_a = 0.0
 #Max_a = 0.0

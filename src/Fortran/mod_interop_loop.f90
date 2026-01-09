@@ -16,7 +16,7 @@ use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
 use mod_interop_init, only: w_ts, & ! weather time series, containing all weather data for the simulation period
-                          & c_ts, & ! crop time series, containing all phenological data for the simulation period
+                          & c_ts, & ! crop time series, containing phenological data for the simulation period (updated daily)
                           & soil, & ! current soil status
                           & cell    ! cell information (basic info + ids to look up databases)
 use iso_c_binding
@@ -53,7 +53,7 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
     integer :: warmup_year = 0, d = 1, c
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg
-    real(rk), allocatable :: dtbls_args(:)
+    real(rk), allocatable :: dtbl_args(:)
     character(len=10) :: date
 
     if (warming_up .and. d > opts%warmup_days) then
@@ -87,33 +87,34 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
         ! Calculates forecast rain
         call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, opts%sim_length, h_forecast)
 
-        ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbls_args
+        ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbl_args
         call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
-                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbls_args  )
+                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbl_args  )
 
         ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
-        call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbls_args, date, &
+        call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbl_args, date, &
                                & c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts                       )
-        call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
+        call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
 
         ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
         call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
-        call update_dtbls_argument(dtbls_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
+        call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
         call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                        &!<-- weather
                                   & c_ts%is_growing(d,c), c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),   &!<-- crop
                                   & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,             &!<-- soil
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                      &!<-- soil
-                                  & opts%sim_mode, cell(c)%irr_method, date, c, dtbls_args, soil(c)%h_pond, &!<-- misc.
+                                  & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &!<-- misc.
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                 )!<-- outputs
 
         ! Solves the balance for the current cell (c) on the current day (d)
-        call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                        &!<-- weather
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),       &!<-- crop
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,  &!<-- soil
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                    &!<-- fluxes
-                               & h_irr_day(c), cell(c)%slope, cell(c)%irr_method, date, c, kc_max, p_raw)!<-- misc.
+        call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                       &!<-- weather
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),      &!<-- crop
+                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr, &!<-- soil
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                   &!<-- fluxes
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2,                   &!<-- cell info
+                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                       )!<-- misc.
 
     end do cell_by_cell
 
