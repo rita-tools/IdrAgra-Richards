@@ -38,18 +38,23 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
 
     call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
-                               & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                         )
+                               & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                        )
 
-    if (irrigating .and. t_target == no_value .and. h_pond_target == no_value .and. h_irr == no_value) then
-        call logw("irrigation was triggered in decision table, but no target theta, pond height or irrigation amount &
-                 &was specified. Irrigation will not be performed. Please doublecheck your decision table.", date)
-        irrigating = .false.
+    ! Leaves the subroutine if irrigation is not triggered
+    if (.not. irrigating) then
+        if (h_irr == no_value) h_irr = 0._rk
+        return
     end if
-    if (.not. irrigating) return
+    if (t_target == no_value .and. h_pond_target == no_value .and. h_irr == no_value) then
+        call logw("irrigation was triggered in decision table, but no target theta, pond height or irrigation amount &
+                 &was specified. Irrigation will not be performed. Please doublecheck your decision table.", date    )
+        h_irr = 0._rk
+        return
+    end if
 
     ! If the decision table returns t_target or h_pond_target, convert them to an h_irr value
     if (t_target /= no_value .and. h_pond_target /= no_value) then
-        call logw("both target theta and target pond height found in table. Pond height will be used.", date)
+        call logw("both target theta and target pond height found in table. Target pond height will be used.", date)
         t_target = no_value
     end if
     if (t_target /= no_value) then

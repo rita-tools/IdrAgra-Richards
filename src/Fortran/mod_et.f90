@@ -73,7 +73,7 @@ pure function get_exposed_fraction(kc_max, kc_b, h) result(f_exposed)
     kc_min = pars%kc_min
 
     ! FAO 56 eq. 76. Sometimes results are unrealistic (too low) future: verify goodness + alternatives.
-    f_covered = max(0._rk, min(1._rk, ((kc_b - kc_min)/(kc_max - kc_min))**(1._rk + 0.5_rk*h))) 
+    f_covered = max(0._rk, min(1._rk, ((kc_b - kc_min)/(kc_max - kc_min))**(1._rk + 0.5_rk*h)))
     f_exposed = 1._rk - f_covered
 end function get_exposed_fraction
 

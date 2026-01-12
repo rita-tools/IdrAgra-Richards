@@ -211,7 +211,7 @@ subroutine read_settings_file(filename, opt, par, pth)
     open(newunit=unit, file=trim("Input"//trim(delimiter)//filename), status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file likely does not exist at "'//&
-                 & trim(paths%wd)//trim(delimiter)//'Input'//trim(delimiter)//trim(filename)//'".'                 )
+                 & trim(paths%wd)//'\Input\'//trim(filename)//'".'                                                 )
         call pause_and_stop
     end if
 

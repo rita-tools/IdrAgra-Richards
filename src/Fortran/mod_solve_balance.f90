@@ -439,7 +439,7 @@ subroutine drain_pond(slope, cell_area, h_pond, h_drain,                        
     end if
 
     ! --------------------todo: double-check the geometry logic here----------------------
-    ! Assumes that the cell is squared and the slope is orthogonal to one side of the cell
+    ! Assumes that the cell is squared and the slope is orthogonal to one side of the cell (pretty big assumption!)
     cell_side_length = sqrt(cell_area)
     spill_distance = 0.5_rk * cell_side_length !or: min(0.5_rk * cell_side_length, pars%spill_length_m)
     ! Note: using 0.5*cell_side_length, drainage becomes strongly grid-size dependent.
