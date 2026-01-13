@@ -26,7 +26,6 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
 
     real(rk) :: t_target, h_pond_target, few
     logical :: irrigating = .false.
-    h_irr = 0._rk
 
     ! Calculates always needed variables
     kc_max = get_kc_max(wind, hum_min, height, kc_b)
@@ -35,7 +34,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
-    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return ! todo: should we allow irrigation outside growing season?
 
     call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
                                & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                        )
@@ -54,7 +53,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
 
     ! If the decision table returns t_target or h_pond_target, convert them to an h_irr value
     if (t_target /= no_value .and. h_pond_target /= no_value) then
-        call logw("both target theta and target pond height found in table. Target pond height will be used.", date)
+        call logw("both target theta and target pond height found in decision table. Target pond height will be used.", date)
         t_target = no_value
     end if
     if (t_target /= no_value) then
