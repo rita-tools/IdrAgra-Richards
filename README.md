@@ -3,6 +3,7 @@ A mostly rewritten from scratch version of IdrAgra.
 The main changes include:
 - The fortran code becoming a .DLL called from python
 - Cropcoeff being fully integrated within the main code (phenology is now updated daily)
+- Soil structure being more flexible (Each cell can have different thickness and number of layers)
 
 Overview of the project's structure (outdated): https://xmind.ai/share/37DHi2z5?xid=KiUwkTTW
 
@@ -36,8 +37,8 @@ The debugging setup is somewhat complicated due to having to go through both pyt
 
 Before attempting debugging make sure to have the idragra.dll compiled with debug-friendly flags:
   1. `make cleanall` (or: `make cleanobj` + `make cleandll`)
-  2. `make dll debug=1
-`
+  2. `make dll debug=1`
+
 Currently the debugger is idragra-focused: it will go straight from parent.py to idragra.py without launching other processes (e.g. modflow, logger).\
 Breakpoints can be set through the vscode interface (i.e. red dots) for .py files, while they must be manually typed in launch.json for .f90 files.\
 The debugger can be launched on Visual Studio Code's "Run and Debug" tab.
