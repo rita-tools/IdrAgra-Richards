@@ -12,22 +12,22 @@ Overview of the project's structure (outdated): https://xmind.ai/share/37DHi2z5?
 Currently relies on pixi to deal with dependencies neededed for compilation.\
 Collaborators are required to:
   1. install pixi (https://pixi.sh/latest/installation/)
-  2. run these command lines from their local copy of the repo:\
-      - "pixi install"\
-      - "pixi update"
+  2. run these command lines from their local copy of the repo:
+      - `pixi install`
+      - `pixi update`
 
 This should create a .pixi folder in your local copy of the repo.\
 Compilation can now be achieved through:\
-      "make everything"
+      `make everything`
 This will generate the IdrAgraRunner.exe file.\
 This file can be moved around to any folder contaning input data for idragra v3.
 
 One can also run the program without generating the .exe:
-  1. optionally clean the old idragra version: "make cleanobj" and "make cleandll"
-  2. "make dll" generates the idragra.dll dependency
-  3. "pixi run python ./src/python/parent.py" will run the model using input data found in your repo folder.
+  1. optionally clean the old idragra version using `make cleanobj` and `make cleandll`
+  2. `make dll` generates the idragra.dll dependency
+  3. `pixi run python ./src/python/parent.py` will run the model using input data found in your repo folder.
 
-(NOTE: currently adding "pixi run" before "make" commands will result in an error; however a pixi installation is still required for the "make everything" and "make bundle" commands, since the makefile includes pixi calls for python-related parts)
+(NOTE: currently adding `pixi run` before `make ...` commands will result in an error; however a pixi installation is still required for the `make everything` and `make bundle` commands, since the makefile includes pixi calls for python-related parts)
 
 --------------------------------------------------------------------------------------------
 **Debugging**
@@ -35,9 +35,9 @@ One can also run the program without generating the .exe:
 The debugging setup is somewhat complicated due to having to go through both python and fortran scripts.
 
 Before attempting debugging make sure to have the idragra.dll compiled with debug-friendly flags:
-  1. "make cleanall" (or: "make cleanobj" + "make cleandll")
-  2. "make dll debug=1"
-
+  1. `make cleanall` (or: `make cleanobj` + `make cleandll`)
+  2. `make dll debug=1
+`
 Currently the debugger is idragra-focused: it will go straight from parent.py to idragra.py without launching other processes (e.g. modflow, logger).\
 Breakpoints can be set through the vscode interface (i.e. red dots) for .py files, while they must be manually typed in launch.json for .f90 files.\
 The debugger can be launched on Visual Studio Code's "Run and Debug" tab.
