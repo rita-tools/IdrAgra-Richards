@@ -131,7 +131,7 @@ subroutine import_databases()
     call import_landuse_db(land_db, crop_file_names)
     db_entries = count(land_db(:)%id > 0)
     call logi("Imported parameters for"//itop(db_entries)//"landuse classes")
-    call warn_abt_missing_ids(size(land_db), db_entries, "landuse")
+    call warn_abt_missing_ids(size(land_db)-1, db_entries, "landuse") ! -1 because landuse_db is 0-based with 0 being added by the model (not user)
 
     ! Import crop database
     call import_crop_db(crop_file_names, crop_db)
@@ -805,7 +805,8 @@ subroutine fill_missing_n_brooks(db)
     end do
 
     if (arg%verbose) then
-        call logi('Calculated the Brooks "N" percolation parameter for'//itop(done)//'soil layers (no input data was found).')
+        call logi('Calculated the Brooks "N" percolation parameter for'//itop(done)//&
+                 &'soil layers (no input data was found for these layers in '//paths%soil_db//').')
     end if
 end subroutine fill_missing_n_brooks
 

@@ -1,0 +1,61 @@
+#                   |-Decision parameters: HOW to perform the action?-| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
+Action        Param1                 Param2               Param3                  DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_soil_weighted  temp_avg  irr_method  crop_id
+
+#@H	Seeding depth [mm]*	N/A	N/A
+#'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
+'Sow'         '-'                    '-'                  '-'                     '= sow_date_min + sow_delay_max'                       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+
+
+#@H	Harvest fraction [-]*	Residue amount [?]*	N/A
+'Harvest'     '-'                    '-'                  '-'                     '= harv_date_max'                                      '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+#'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '= next_crop_sow_date_min - next_crop_prep_days'       '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_sat1'  '> 10'      '-'              '-'       '-'         '-'
+'Harvest'     '-'                    '-'                  '-'                     '< harv_date_max'                                      '>= gdd_max'         '<= 0'   '<= h_fc1'   '-'         '-'              '-'       '-'         '-'
+
+
+#@H	Fixed amount [mm]	Target theta [-]	Target pond level [mm]
+# normal
+'Irrigate'    '-'                    't_fc'               '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_trigger'    '-'       '/= 4'      '-'
+
+# heat stress
+'Irrigate'    '10'                   '-'                  '-'                     '>= irr_start AND <= irr_end'                          '-'                  '-'      '-'          '-'         '< t_sat'        '> 30'    '= 2'       '-'
+
+# rice
+'Irrigate'    '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '<= 100'             '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '100'                   '>= irr_start AND <= irr_end'                          '> 100 AND <= 500'   '< 50'   '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '> 500 AND <= 1000'  '< 100'  '-'          '-'         '-'              '-'       '= 4'       '-'
+'Irrigate'    '-'                    '-'                  '50'                    '>= irr_start AND <= irr_end'                          '>= 1000'            '<= 0'   '<= h_fc1'   '< 20'      '-'              '-'       '= 4'       '-'
+
+#@H	Weir level [mm]	Drain cap [mm/d]	N/A
+'drain_pond'  '0'                    '-'                  '-'                     '> 201 AND <= 215'                                     '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
+
+# NOTES:
+
+# Fields can contain numbers or keywords. A list of the accepted keywords and their meaning can be found at: ...
+# Fields must be enclosed by single quotes and be separated by at least one space or tab.
+
+# Each field can contain up to five conditions linked by an "AND" particle.
+# Moreover, a condition can contain *one* numerical operation (+, -, *, /, ^) between keywords and/or numbers. 
+# Assuming "a" and "b" are accepted keywords, an example field is: '>=a AND <a+2 AND /=17.5 AND /=a^b'
+# Spacing within a field is irrelevant.
+
+# Strings (action names, column names, keywords) are not case-sensitive, but using lowercase is encouraged.
+# Column order of required conditions can be changed. Any of those columns can be eliminated; they will be ignored.
+# Blank lines, as well as commented-out lines (starting with "#") are ignored.
+
+# An excel-based editor to simplify the editing of this file can be found on the project's GitHub repository. 
+# To use it, place the .xlsm file in the same folder as this file, open it and:
+#  	1. run the macro "ImportDecisionTableTxt".
+#  	2. apply your edits
+#  	3. run "ExportDecisionTableTxt" to generate a new .txt file
+#  	(4). make sure that the name of the new txt file matches the one set in the idragra_parameters file (default: Decision_table.txt)!
+# Note that it is still perfectly acceptable to modify the .txt itself manually.
+
+# The "#@H" symbol is used by the .xlsm editor to identify "hint" rows. 
+# They remind the user what output columns mean for each action, but, like regular comments, do not influence the model's behaviour.
+# For the excel editor to properly parse hint lines, their columns should be separated by tabs.
+
+# "*" indicates a not yet implemented feature.

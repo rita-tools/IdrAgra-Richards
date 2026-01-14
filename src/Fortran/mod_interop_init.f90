@@ -4,7 +4,7 @@ use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, &
                      & open_input_file, split_into_tokens, clean_whitespace, array_to_string
 use mod_technical, only: get_os_information, c_to_f_string
 use mod_runoff, only: load_cn_table
-use mod_databases, only: import_databases, soil_db
+use mod_databases, only: import_databases, soil_db, land_db, irr_db
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
@@ -258,6 +258,26 @@ subroutine import_cell_info
         cell(cell_id)%altitude = altitude
         cell(cell_id)%irr_method = irr_method
         cell(cell_id)%area_m2 = pars%cell_size_m2 ! All cells have the same area for now (set in idragra_parameters.txt)
+
+        ! Verifies whether the referenced soil, landuse and irrigation method exist in their respective databases
+        if (arg%verbose) then
+            if (all(soil_db(:)%id /= soil_id)) then
+                call loge('Invalid reference to soil with ID '//itop(soil_id)//&
+                        &', which is not present in the soil database.', cell=cell_id)
+                call pause_and_stop
+            end if
+            if (all(land_db(:)%id /= landuse_id)) then
+                call loge('Invalid reference to landuse with ID '//itop(landuse_id)//&
+                        &', which is not present in the landuse database.', cell=cell_id)
+                call pause_and_stop
+            end if
+            if (all(irr_db(:)%id /= irr_method)) then
+                call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
+                        &', which is not present in the irrigation database.', cell=cell_id)
+                call pause_and_stop
+            end if
+        end if
+
     end do
     close(unit)
 
