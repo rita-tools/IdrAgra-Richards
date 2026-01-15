@@ -228,8 +228,9 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
         if (opts%print_full_balance_file) call write_row('full_balance.csv', val) ! general file containing outputs from all cells
-        if (any(opts%control_cells(:) == cell) .or. trim(opts%print_cell_balance_files) == 'all') then ! todo: move to a system with a single source of truth, e.g. based on files()%is_enabled.
-            call write_row('balance_'//itoa(cell)//'.csv', val)                   ! cell-specific file
+        if ((any(opts%control_cells(:) == cell) .or. trim(opts%print_cell_balance_files) == 'all') &
+           & .and. trim(opts%print_cell_balance_files) /= 'none') then
+            call write_row('balance_'//itoa(cell)//'.csv', val)                   ! cell-specific file ! todo: move to a system with a single source of truth, e.g. based on files()%is_enabled.
         end if
     end do
 end subroutine write_balance

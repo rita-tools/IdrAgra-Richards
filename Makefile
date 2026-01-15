@@ -40,7 +40,7 @@ ifdef debug
            -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
 else
   # Release build
-  FFLAGS = -O2 -Wall
+  FFLAGS = -O3 -Wall
 endif
 
 # Enable preprocessing everywhere (needed for version/date macros)
