@@ -102,7 +102,7 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
         call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                       &!<-- weather
-                                  & c_ts%is_growing(d,c), c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),  &!<-- crop
+                                  & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &!<-- crop
                                   & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,            &!<-- soil
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &!<-- soil
                                   & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &!<-- misc.

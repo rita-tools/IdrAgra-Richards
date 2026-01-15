@@ -13,12 +13,11 @@ public :: calc_daily_irrigation
 contains
 
 subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
-                                & is_growing, c_id, height, kc_b,                   &!<--crop
+                                & c_id, height, kc_b,                               &!<--crop
                                 & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
                                 & sim_mode, method, date, cell, dtbl_args, h_pond, &!<--other
                                 & h_irr, kc_max, p_raw, fe                          )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, cell
-    logical, intent(in) :: is_growing
     real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
     character(len=10), intent(in) :: date
     real(rk), intent(inout) :: h_pond
@@ -34,7 +33,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
-    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. .not. is_growing) return ! todo: should we allow irrigation outside growing season?
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0) return
 
     call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
                                & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                        )
