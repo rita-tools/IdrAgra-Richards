@@ -139,6 +139,8 @@ subroutine import_databases()
     call logi("Imported parameters for"//itop(db_entries)//"crops")
     call warn_abt_low_kc_b()
     call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
+    if (.not. crop_db(0)%is_irrig) call logw("Due to 0_empty_crop.tab having Irrigation = 0, decision tables for irrigation"//&
+                                            &"won't be able to trigger irrigation outside a crop's growing period.")
 
     ! Import irrigation database (if irrigation is needed)
     if (opts%sim_mode /= 0) then
