@@ -426,8 +426,6 @@ subroutine drain_pond(slope, cell_area, h_pond, h_drain,                        
                      & "It must be between 0 and "//ftop(h_pond_max)//" mm. Double-check your decision table.", date, cell)
         end if
         h_pond_max = weir_height
-    else
-        h_pond_max = pars%h_pond_max
     end if
 
     if (h_pond_max <= 0._rk) then ! No storage allowed: drain everything (or up to cap)
