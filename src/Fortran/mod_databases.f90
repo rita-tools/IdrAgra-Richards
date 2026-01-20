@@ -126,6 +126,7 @@ subroutine import_databases()
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_n_brooks(soil_db)
     call calc_hydr_soil_group(soil_db)
+    ! todo: add a function that warns the user if the thickness of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
 
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)

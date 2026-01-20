@@ -166,7 +166,7 @@ subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e) bind(
 
     do c = 1, tot_cells
         return_c = .true.
-        last_lyr = size(soil(c)%lyr(:), dim=1)
+        last_lyr = size(soil(c)%lyr(:), dim=1) ! todo: if water table is simulated, this should be adjusted to the last non-fully-submerged layer
         if (associated(mask)) return_c = (mask(c) /= 0_c_int)
 
         if (return_c) then
