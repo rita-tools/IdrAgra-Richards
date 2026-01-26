@@ -4,10 +4,10 @@ use mod_soil, only: soil_layer_status
 use mod_settings, only: pars, arg, opts
 use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
-use mod_et, only: distribute_et, evaporate, evaporate_pond, get_wet_fraction, &
+use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_percolation, only: percolate
+use mod_percolation, only: percolate, capillary_rise, distribute_cap_rise
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log
 use mod_decision_tables, only: consult_decision_table
@@ -19,14 +19,14 @@ contains
 
 ! solves soil balance for a single cell in a single day
 subroutine solve_cell_balance(h_rain, h_et0,                             &!<--weather
-                            & c_id, kc_b, lai, cn_pheno,                 &!<--crop
+                            & c_id, kc_b, lai, cn_pheno, root_z,         &!<--crop
                             & s_id, h_pond, fw, fe, lyr,                 &!<--soil
                             & h_e_24, h_inf_24, h_runoff,                &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
-                            & slope, irr_method, cell_area,              &!<--cell info
+                            & slope, irr_method, cell_area, wtable_z,    &!<--cell info
                             & h_irr, date, cell, kc_max, p_raw, dtbl_args)!<--other
 
     character(len=10), intent(in) :: date
-    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area
+    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, root_z, wtable_z
     integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr
     type(soil_layer_status), intent(inout) :: lyr(:)
@@ -35,7 +35,7 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: lyr_n, hr
-    real(rk) :: cn, h_next_lyr, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain
+    real(rk) :: cn, h_next_lyr, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain, h_cap_rise
     real(rk) :: h_rain_ground, h_irr_above, h_irr_ground, h_perc_in, h_perc_out
     logical :: is_a_dry_but_closed_paddy
 
@@ -101,6 +101,14 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
         !         technically, one would then have to update p_raw, if we confirm/decide that it depends on few (see adjust_p)
 
         h_perc_out = 0._rk
+
+        if (opts%cap_rise_is_enabled) then
+            h_cap_rise = capillary_rise(root_z, wtable_z, h_et0_24(hr), h_et0_24(hr)*kc_b, &
+                                       & lyr(:), soil_db(s_id)%liu, cell, s_id, date, hr   )
+            call distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr(:)) ! Distributes capillary rise into the layers (total cap_rise amount may be larger than h_cap_rise since it only accounts for explored layers)
+        else
+            lyr(:)%h_capil_24(hr) = 0._rk
+        end if
 
         layer_by_layer: do lyr_n = 1, size(lyr)
 
@@ -182,7 +190,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
 
                 if (.not. is_stable) then
                     if (hr_fracs < pars%max_hr_frac) then
-                        cycle increase_precision ! Cycles the outer loop
+                        cycle increase_precision ! Cycles the outer loop: restarts the hour at an higher precision level
                     else
                         unstable_flag = .true. ! Continues at the max precision level, but notes that convergence wasn't reached at least once ("converged" might be overwritten later in the hour)
                         ! call note_unstable_state(date, cell, lyr_n, discrepancy) future: print uncertainty in an output file (define "discrepancy"; it could be an output of iterate_lyr_balance())
@@ -299,12 +307,12 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                           
         if (lyr%k_expl > 0._rk) then
             k_stress = calculate_stress(h_mean, lyr%k_expl, s_id, lyr_n, p_raw)
             h_t = h_et0 * lyr%et_frac * k_stress * kc_b
-            !if (lyr_n == 1) h_t = 0._rk ! todo remove, for testing only 
         else
             h_t = 0._rk
         end if
 
         ! Deals with percolation (out of the layer)
+        ! in v2, percolation was only calculated if capillary rise was 0. I think we don't need that, because percolation is very low if cap_rise is high and viceversa.
         h_perc_out = percolate(h_mean, s_id, lyr_n) / fr
         if (h_next_lyr /= no_value) then ! If this isn't the last layer, percolation is capped by the next layer's saturation
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
@@ -312,7 +320,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                           
         end if
 
         ! Solves the balance equation, updating h_new
-        h_new = h_0 - h_t - h_perc_out - h_e + h_inf + h_perc_in ! for layer 1 we have h_perc_in == 0 and for layers >1 we have h_e == h_inf == 0
+        h_new = h_0 - h_t - h_perc_out - h_e + h_inf + h_perc_in + lyr%h_capil_24(hr) ! for layer 1 we have h_perc_in == 0 and for layers >1 we have h_e == h_inf == 0
 
         ! Ensures mass balance is conserved if the calculated humidity is above saturation or below residual humidity
         if (h_new > h_sat .or. h_new < h_res) then
@@ -333,7 +341,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                           
             h_old = h_new
         end if
     end do
- 
+
     ! update state
     if (lyr_n == 1) then
         h_pond = h_pond_new
@@ -355,7 +363,7 @@ subroutine fix_out_of_bounds_h(date, lyr_n, cell, hr, h_new, h_sat, h_res, h_per
             h_pond = h_pond + surplus
             h_inf = h_inf - surplus
         else
-            ! future: after implementing capillary uptake, this will probably not hold true
+            ! future: after implementing capillary uptake, this will probably not hold true ! todo
             call logw("exceeding saturation by"//ftop(h_new - h_sat)//"mm. This should not happen: water entering deeper &
                      &layers should be capped by saturation. Investigate!", date, cell, lyr_n, hr)
         end if

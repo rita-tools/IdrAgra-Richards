@@ -5,6 +5,7 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg, pars
+use mod_soil, only: capillary_params_liu
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
@@ -24,6 +25,7 @@ type soil_properties_database
     real(rk), allocatable :: t_wp(:)      ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
     real(rk), allocatable :: t_res(:)     ! residual volumetric water content (-). Size is equal to the number of layers.
     real(rk), allocatable :: n_brooks(:)  ! fitting parameter for the percolation model. Read in input or calculated at runtime if = *
+    type(capillary_params_liu) :: liu     ! Percolation parameters used in the Liu's p
 end type
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
 
@@ -126,7 +128,7 @@ subroutine import_databases()
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_n_brooks(soil_db)
     call calc_hydr_soil_group(soil_db)
-    ! todo: add a function that warns the user if the thickness of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
+    ! todo: add a function that warns the user if the max storage of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
 
     ! Import landuse database
     call import_landuse_db(land_db, crop_file_names)

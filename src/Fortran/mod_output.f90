@@ -76,6 +76,7 @@ subroutine gather_output_info(cell_i, files_list)
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Capil.'//itoa(j)//'(mm)']
         end do
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
@@ -110,6 +111,7 @@ subroutine gather_output_info(cell_i, files_list)
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Capil.'//itoa(j)//'(mm)']
         end do
         if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
             call append_output_file_info(files_list, name, cols, is_essential=.true.)
@@ -226,6 +228,7 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
+            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_capil_24))! capillary rise into layer
         end do
         if (opts%print_full_balance_file) call write_row('full_balance.csv', val) ! general file containing outputs from all cells
         if ((any(opts%control_cells(:) == cell) .or. trim(opts%print_cell_balance_files) == 'all') &

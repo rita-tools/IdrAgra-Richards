@@ -2,15 +2,15 @@ module mod_soil
     use mod_utility, only: rk
     implicit none
     private
-    public :: soil_layer_status, soil_status
+    public :: soil_layer_status, soil_status, capillary_params_liu
 
 type soil_layer_status
-    real(rk) :: h_                        ! current water content in the layer (mm)
-    real(rk) :: k_expl                    ! fraction of the layer's thickness that is explored by roots
-    real(rk) :: et_frac                   ! fraction of the total ET0 for the day that should be extracted from this layer
-    real(rk), dimension(24) :: h_t_24     ! transpiration out of the layer in the last 24 hours ! todo: eventually move all fluxes (h_t, h_e, h_inf, h_perc, h_capil, h_runoff) somewhere else
-    real(rk), dimension(24) :: h_perc_24  ! percolation out of the layer in the last 24 hours
-    real(rk), dimension(24) :: h_capil_24 ! layer's capillary uptake in the last 24 hours
+    real(rk) :: h_                       ! current water content in the layer (mm)
+    real(rk) :: k_expl                   ! fraction of the layer's thickness that is explored by roots
+    real(rk) :: et_frac                  ! fraction of the total ET0 for the day that should be extracted from this layer
+    real(rk), dimension(24) :: h_t_24    ! transpiration out of the layer in the last 24 hours ! todo: eventually move all fluxes (h_t, h_e, h_inf, h_perc, h_capil, h_runoff) somewhere else
+    real(rk), dimension(24) :: h_perc_24 ! percolation out of the layer in the last 24 hours
+    real(rk), dimension(24) :: h_capil_24  ! layer's capillary uptake in the last 24 hours
 end type
 type soil_status
     real(rk) :: h_pond                  ! ponding height (mm)
@@ -21,6 +21,15 @@ type soil_status
     real(rk), dimension(24) :: h_inf_24 ! infiltration in the last 24 hours
     real(rk) :: h_runoff                ! Runoff in the current day
     type(soil_layer_status), allocatable :: lyr (:)
+end type
+
+type capillary_params_liu ! See Liu et al. (2006) - Fluxes through the bottom boundary of the root zone in silty soils: Parametric approaches to estimate groundwater contribution and percolation
+    real(rk) :: a3 = -1.3_rk
+    real(rk) :: a4 = 4.6_rk
+    real(rk) :: b1 = -0.17_rk
+    real(rk) :: b2 = -0.27_rk
+    real(rk) :: b3 = 6.6_rk
+    real(rk) :: b4 = -0.65_rk
 end type
 
 end module mod_soil

@@ -1,11 +1,11 @@
 module mod_percolation
 use mod_databases, only: soil_db
-use mod_utility, only: rk
+use mod_utility, only: rk, ftop, itop
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status
+use mod_soil, only: soil_layer_status, capillary_params_liu
 implicit none
 private
-public :: percolate
+public :: percolate, capillary_rise, distribute_cap_rise
 
 contains
 
@@ -37,28 +37,30 @@ end function percolate
 !   Liu, Pereira, Fernando, 2006
 !   Fluxes through the bottom boundary of the root zone in silty soils: Parametric approaches to estimate groundwater contribution and percolation
 !   Agricultural water management 84(2006):27-40
-function capillary_rise(root_z, wtable_z, h_et_pot, lyr, pp, cell, s_id, date) result(h_cap_rise)
+! todo: for bare soil, use 1m and consider evaporation only (also in place of transpiration eq 7)
+function capillary_rise(root_z, wtable_z, h_et0, h_t_pot, lyr, liu, cell, s_id, date, hr) result(h_cap_rise)
     real(rk), intent(in) :: root_z, wtable_z ! root and water table depths from soil surface (positive, m)
-    real(rk), intent(in) :: h_et_pot         ! potential evapotranspiration (mm/hour)
-    integer, intent(in) :: cell, s_id
+    real(rk), intent(in) :: h_et0, h_t_pot ! ET0 and potential transpiration (mm/hour)
+    integer, intent(in) :: cell, s_id, hr
     character(len=10), intent(in) :: date
-    type(percolation_params), intent(in) :: pp
+    type(capillary_params_liu), intent(in) :: liu ! a3-4 and b1-4 parameters from Liu's paper
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk) :: h_cap_rise, h_cap_pot
     real(rk) :: delta_z, d_z_shift, d_z_crit
-    real(rk) :: w_fc_root, w_wp_root, a2, w_crit, w_steady ! water storage variables (mm)
+    real(rk) :: w_fc_root, w_wp_root, a2, w_crit, w_steady, w_root ! water storage variables (mm)
 
     delta_z = wtable_z - root_z
-    d_z_shift = delta_z + 1._rk ! Shift for consistency with Liu et al., in which root length is fixed at 1 m and groundwater depth is relative to the surface.
-                                ! Here, we allow variable root depths and consider groundwater depth relative to root depth
-                                ! (but offsetted by 1, so that when zroot = 1 m the equations are equivalent to Liu et al., because then dz_shift = wtable_z).
-
     if (delta_z < 0) then
         call logw("water table seems to be above the root zone depth. This is incompatible with the capillary rise model. "//&
-                 &" ensure that the root can't extend into the acquifer.", date, cell)
+                 &" ensure that the root can't extend into the acquifer.", date, cell, hour=hr)
         h_cap_rise = 0._rk
         return
     end if
+
+    ! Distance between water table and root, + 1 m shift
+    d_z_shift = delta_z + 1._rk ! Shift for consistency with Liu et al., in which root length is fixed at 1 m and groundwater depth is relative to the surface.
+                                ! Here, we allow variable root depths and consider groundwater depth relative to root depth
+                                ! (but offset by 1, so that when root_z = 1 m the equations become equivalent to Liu et al., because then dz_shift = wtable_z = Dw [in the paper]).
 
     ! Calculates the a1 and a2 parameters
     w_fc_root = sum(lyr(:)%k_expl * soil_db(s_id)%t_fc(:) * soil_db(s_id)%thickness(:)) ! a1
@@ -66,37 +68,100 @@ function capillary_rise(root_z, wtable_z, h_et_pot, lyr, pp, cell, s_id, date) r
     a2 = 1.1_rk * (w_fc_root + w_wp_root) / 2._rk
 
     ! Liu et al. Eq. 4
-    w_crit = w_fc_root * d_z_shift**pp%b1
+    ! Critical water storage: water storage below which upward fluxes initiate.
+    ! In reality, this also depends on ET demand, but it's only noticeable when d_z_shift is high -
+    ! - and in that case, the upward fluxes are very small anyway.
+    w_crit = w_fc_root * d_z_shift**liu%b1
 
     ! Liu et al. Eq. 5
-    w_steady = a2 * d_z_shift**pp%b2
+    w_steady = a2 * d_z_shift**liu%b2
 
-    ! Liu et al. Eq. 6 ! The v2 equation here had + (-1 + root_z) on the right-hand side.
-                       ! todo: verify whether that was correct or not (this version seems more consistent with the original paper?)
-    if (h_et_pot <= 4._rk / 24._rk) then
-        d_z_crit = pp%a3 * h_et_pot * 24._rk + pp%b3
+    ! Liu et al. Eq. 6 ! The v2 equation here had + (-1 + root_z) on the right-hand side. This version is more consistent with Liu.
+    ! Distance between water table and root zone below which capillary rise can fully meet ET demand (h_cap_pot = h_et_pot)
+    if (h_et0 <= 4._rk / 24._rk) then
+        d_z_crit = liu%a3 * h_et0 * 24._rk + liu%b3
     else
-        d_z_crit = pp%a3 * 4._rk + pp%b3
+        d_z_crit = liu%a3 * 4._rk + liu%b3
     end if
 
     ! Liu et al. Eq. 7
-    h_cap_pot = min((pp%a4 * d_z_shift**pp%b4) / 24._rk, h_et_pot)
-
-    if (d_z_shift <= d_z_crit) then
-        h_cap_pot = h_et_pot
+    ! Maximum capillary rise, depends on water table depth but is limited by transpiration demand
+    if (d_z_shift <= d_z_crit) then ! Note: This might look like we are comparing a shifted depth with a non-shifted depth. But the key here is that the left term was shifted to make sure it's consistent with Liu's formulation, and the right term was obtained as a function of ET only - so it's necessarily consistent as well.
+        h_cap_pot = h_t_pot
+    else
+        h_cap_pot = min(liu%a4 * d_z_shift**liu%b4 / 24._rk, h_t_pot)
     end if
 
     ! Liu et al. Eq. 9
-    w_soil = sum(lyr(:)%k_expl * lyr(:)%h_)
-    if (w_soil < w_steady) then
+    w_root = sum(lyr(:)%k_expl * lyr(:)%h_)
+    if (w_root < w_steady) then
         h_cap_rise = h_cap_pot
-    else if (w_soil < w_crit) then
-        h_cap_rise = h_cap_pot * (w_crit - w_soil) / max(1.0e-9_rk, w_crit - w_steady)
+    else if (w_root < w_crit) then
+        h_cap_rise = h_cap_pot * (w_crit - w_root) / max(1.0e-9_rk, w_crit - w_steady)
     else
         h_cap_rise = 0._rk
     end if
 
 end function capillary_rise
+
+! Distributes h_cap_rise into the rootzone layers
+subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
+    real(rk), intent(in) :: h_cap_rise, root_z
+    integer, intent(in) :: s_id, hr
+    type(soil_layer_status), intent(inout) :: lyr(:)
+
+    integer :: bottom_lyr, i
+    real(rk) :: h_sat, h_lyr, h_free, h_remaining, tot_depth
+
+    lyr(:)%h_capil_24(hr) = 0._rk
+    tot_depth = 0._rk
+    h_remaining = h_cap_rise
+
+    do i = 1, size(lyr)
+        tot_depth = tot_depth + soil_db(s_id)%thickness(i)
+        if (root_z <= tot_depth) then
+            bottom_lyr = max(i - 1, 1)
+            exit
+        end if
+    end do
+
+    ! Temporarily fills the bottom layer up to saturation, then redistributes the excess to upper layers
+    ! Todo: consider implementing a distribution equation based on thickness and depth of each layer
+    do i = bottom_lyr, 1, -1 ! goes from bottom layer to layer 1 going backwards (-1)
+        h_sat = soil_db(s_id)%t_sat(i) * soil_db(s_id)%thickness(i)
+        h_lyr = lyr(i)%h_
+        h_free = h_sat - h_lyr
+        if (h_remaining <= h_free) then
+            lyr(i)%h_capil_24(hr) = h_remaining
+            exit
+        else
+            lyr(i)%h_capil_24(hr) = h_sat - h_lyr
+            h_remaining = h_remaining - lyr(i)%h_capil_24(hr)
+            if (i == 1) call logw("A cell with soil id"//itop(s_id)//"couldn't accept"//ftop(h_remaining)//"mm of capillary "// &
+                                & "rise due to reaching full saturation", hour=hr)
+        end if
+    end do
+
+    call ensure_fringe_wetting (s_id, bottom_lyr, hr, lyr(:))
+end subroutine distribute_cap_rise
+
+! Gives extra water to layers below the rootzone if they are drier than the rootzone's bottom layer
+! Todo: consider implemnting a distribution which follows a curve bringing layers closer to the water table closer to saturation
+subroutine ensure_fringe_wetting(s_id, bottom, hr, lyr)
+    integer, intent(in) :: s_id, bottom, hr
+    type(soil_layer_status), intent(inout) :: lyr(:)
+    real(rk) :: t_target, t_lyr, h_capil_target
+    integer :: i
+
+    t_target = (lyr(bottom)%h_ + lyr(bottom)%h_capil_24(hr)) / soil_db(s_id)%thickness(bottom)
+
+    do i = bottom + 1, size(lyr)
+        t_lyr = lyr(i)%h_ / soil_db(s_id)%thickness(i)
+        if (t_lyr >= t_target) cycle
+        h_capil_target = (t_target - t_lyr) * soil_db(s_id)%thickness(i) ! Tries to reach the same theta as the rootzone's bottom layer...
+        lyr(i)%h_capil_24(hr) = min(h_capil_target, (soil_db(s_id)%t_sat(i) - t_lyr) * soil_db(s_id)%thickness(i)) ! But is capped by saturation
+    end do
+end subroutine ensure_fringe_wetting
 
 ! OLD FUNCTION from IdrAgra v2, reported for reference
 function cap_rise(sr, depth_under_rz, theta_act, theta_fc, theta_wp, &

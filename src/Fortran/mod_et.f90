@@ -6,7 +6,7 @@ use mod_databases, only: soil_db, crop_db, irr_db
 use mod_logger, only: loge, logw, logi
 implicit none
 private
-public :: distribute_et, calculate_stress, evaporate, evaporate_pond, get_wet_fraction, get_kc_max &
+public :: distribute_et, calculate_stress, evaporate, get_wet_fraction, get_kc_max &
         & , get_exposed_fraction, adjust_p
 
 contains
@@ -77,18 +77,19 @@ pure function get_exposed_fraction(kc_max, kc_b, h) result(f_exposed)
     f_exposed = 1._rk - f_covered
 end function get_exposed_fraction
 
+! todo: review everything
 pure function evaporate(kc_b, h_, few, id, kc_max, h_et0) result(h_e)
     real(rk), intent(in) :: kc_b, h_, kc_max, h_et0, few
     integer, intent(in) :: id
-    real(rk) :: h_e, kr, t_fc, t_wp, thickness, ke, tew, rew, h_de, h_fc
-    ! REW and TEW follow FAO 56 definition. They DO NOT represent the total water content at a certain humidity.
+    real(rk) :: h_e, kr, t_fc, t_res, thickness, ke, tew, rew, h_de, h_fc
+    ! REW and TEW follow FAO 56 definition. Unlike in v2, they DO NOT represent the total water content at a certain humidity.
     ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
     thickness = soil_db(id)%thickness(1)
     t_fc = soil_db(id)%t_fc(1)
-    t_wp = soil_db(id)%t_wp(1)
-    tew = (t_fc - 0.5*t_wp) * thickness ! todo: consider using t_res instead of 0.5*t_wp
-                                        ! currently, if t_res>0.5*t_wp, evaporation happens below residual water content.
-    rew = tew * 0.4                                   ! IdrAgra_v2 approach.
+    t_res = soil_db(id)%t_res(1)
+    tew = (t_fc - t_res) * thickness ! v2 used 0.5*t_wp instead of t_res (following FAO's approach, but that's just because FAO56 assumes we don't have t_res) (FAO56 eq. 73)
+                                     ! if t_res>0.5*t_wp, using t_res ensures evaporation doesn't happen below residual water content.
+    rew = tew * 0.4                                   ! IdrAgra_v2 approach. todo? doublecheck
 !    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! IdrAgraTools approach. Source? Consider implementing.
     h_fc = t_fc * thickness
 
@@ -105,13 +106,6 @@ pure function evaporate(kc_b, h_, few, id, kc_max, h_et0) result(h_e)
     ke = kr * (kc_max - kc_b) * few ! IdrAgra_v2 approach (todo: verify the logic behind this - is this better than FAO56?)
     h_e = ke * h_et0
 end function evaporate
-
-! Tentative function for evaporation to be used when h_pond > 0.
-pure function evaporate_pond(h_et0) result(h_e)
-    real(rk), intent(in) :: h_et0
-    real(rk) :: h_e
-    h_e = h_et0  ! TODO implement an actual equation (look into pan evaporation?)
-end function evaporate_pond
 
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
@@ -190,7 +184,7 @@ pure function calculate_stress(h_, k_expl, s_id, lyr_n, p) result(k_stress)
     h_fc = soil_db(s_id)%t_fc(lyr_n) * soil_db(s_id)%thickness(lyr_n)
     h_wp = soil_db(s_id)%t_wp(lyr_n) * soil_db(s_id)%thickness(lyr_n)
 
-    taw = (h_fc - h_wp) * k_expl      ! FAO 56 eq. 82 re-elaborated to account for soil layers
+    taw = (h_fc - h_wp) * k_expl ! FAO 56 eq. 82 re-elaborated to account for soil layers ! todo: double-check whether we actually want this reduction and if it's sensible
     raw = p * taw ! FAO 56 eq. 83
     if (h_ <= h_wp) then
         dry_stress = 0 ! max stress (no transpiration)

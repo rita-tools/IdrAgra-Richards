@@ -45,7 +45,7 @@ _FALLBACK_PROTOS = r"""
 void initialize_sim(const char* sim_root);
 void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells, _Bool* needs_modflow_sim);
 void start_loop(int* doy, int* year);
-void run_one_day(int* doy, int* year);
+void run_one_day(int* doy, int* year, int tot_cells, double* wtable_modflow);
 void finalize_sim(void);
 const char* last_error(void);
 
@@ -251,6 +251,7 @@ def main():
     doy = int(doy_ptr[0])
     year = int(year_ptr[0])
 
+    mf_heads = [0.0] * tot_cells # todo: replace with actual modflow starting condition
 
     # Main simulation loop
     for day in range(total_days):
@@ -259,7 +260,12 @@ def main():
 
         # Runs IdrAgra for today (cells from 1 to tot_cells, in order)
         # (also sets doy and year to tomorrow's values)
-        idragra.run_one_day(doy_ptr, year_ptr)
+        if needs_modflow_sim:
+            heads_ptr = ffi.new("double[]", mf_heads)
+            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, heads_ptr)
+        else:
+            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, ffi.NULL)
+
         doy = int(doy_ptr[0])
         year = int(year_ptr[0])
 
@@ -280,11 +286,11 @@ def main():
                 arr.tofile(f)
             perc_ready_path(day).touch()
 
-            heads_today = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
-#            heads_arr = ffi.new("double[]", heads_today)
+            mf_heads = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
+#            heads_arr = ffi.new("double[]", mf_heads)
 #            idragra.set_wt_heads(tot_cells, heads_arr)
             
-            vals = format_array_for_log(heads_today, max_elems=5, precision=2)
+            vals = format_array_for_log(mf_heads, max_elems=5, precision=2)
             logi(f"Received water table heads (m): [{vals}] for day {day}", date=date)
 
     logi("Reached the end of the simulation period")

@@ -48,13 +48,17 @@ subroutine start_loop(doy, year) bind(c, name = "start_loop")
 
 end subroutine start_loop
 
-subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
+subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run_one_day")
     integer(c_int), intent(inout) :: doy, year
+    integer, intent(in) :: tot_cells ! needs to be passed to give wtable_modflow an explicit size (standard c interop)
+    real(rk), intent(in) :: wtable_modflow(tot_cells)
 
     integer :: warmup_year = 0, d = 1, c
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg
     real(rk), allocatable :: dtbl_args(:)
     character(len=10) :: date
+
+    if (opts%needs_modflow_sim) cell(:)%wtable_z = wtable_modflow(:)
 
     if (warming_up .and. d > opts%warmup_days) then
         warming_up = .false.
@@ -109,12 +113,12 @@ subroutine run_one_day(doy, year) bind(c, name = "run_one_day")
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs
 
         ! Solves the balance for the current cell (c) on the current day (d)
-        call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                       &!<-- weather
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),      &!<-- crop
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr, &!<-- soil
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                   &!<-- fluxes
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2,                   &!<-- cell info
-                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                       )!<-- misc.
+        call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c),                                                    &!<-- weather
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c), c_ts%root_z(d,c), &!<-- crop
+                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &!<-- soil
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                                &!<-- fluxes
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &!<-- cell info
+                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                    )!<-- misc.
 
     end do cell_by_cell
 

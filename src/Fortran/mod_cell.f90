@@ -14,6 +14,7 @@ type cell_information
     real(rk) :: slope                   ! [m/m]
     real(rk) :: latitude                ! [?]
     real(rk) :: altitude                ! [m]
+    real(rk) :: wtable_z                ! [m] current water table depth (positive)
 end type
 
 end module mod_cell
