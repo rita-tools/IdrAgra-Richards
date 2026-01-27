@@ -8,7 +8,7 @@
 
 ########## Settings ##########
 
-#ProjectName: used to identify output files. If edited out or left blank, the name of the working folder is used instead.
+#ProjectName: used to tag output files. If edited out or left blank, the name of the working folder is used instead.
 ProjectName =
 
 # StartDate: simulation start day. Format according to ISO 8601 [yyyy-mm-dd].
@@ -25,17 +25,14 @@ EndDate   = 2020-12-31
 Mode = 2
 
 # needs_modflow_sim: whether to simulate groundwater flow through a dedicated Modflow simulation [T F] (T=true, F= false)
-needs_modflow_sim = F
+needs_modflow_sim = T
+
+enable_cap_rise = T # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01
 # EndIrrSeason: date in which irrigation season ends. Format according to ISO 8601 [yyyy-mm-dd].
 EndIrrSeason   = 2020-12-31
-
-# CapillaryFlag: switch, simulation of capillary rise [T F] (T=true, F= false)
- 	# CapillaryFlag = T --> capillary rise simulated
- 	# CapillaryFlag = F --> capillary rise not simulated
-CapillaryFlag = F
 
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells

@@ -1,0 +1,36 @@
+################ MODFLOW 6 parameters (IdrAgra coupling) ################
+# Syntax: key = value
+# Comments: lines starting with #, or inline after #
+# Booleans: T/F
+#########################################################################
+
+########## Geometry / grid ##########
+
+# Grid size
+delr      = 100.0      # [m] x
+delc      = 100.0      # [m] y
+
+top_elev  = 10.0       # [m] Elevation at the surface. The IdrAgra elevation data will be used in the future.
+botm_elev = 0.0        # [m] Elevation at the bottom of the water table.
+
+########## Initial condition ##########
+strt_head = 5.0        # [m] Initial head (gw depth = top_elev - head)
+
+########## Hydraulic properties ##########
+k_horiz   = 10.0       # [m/day] Lateral conductivity
+
+########## Storage ##########
+ss = 1e-5              # [1/m] Specific storage (
+sy = 0.1               # [-] Specific yield (> 0)
+
+########## Boundary conditions ##########
+enable_ghb = T
+ghb_head   = 5.0       # [m]
+ghb_cond   = 200.0     # [m^2/day] Flux entering/leaving the cells interfacing the boundaries to try and keep their head == ghb_head
+
+enable_drn = T	       # If T, water table drains when above top_elev (at a drn_cond rate)
+drn_cond   = 1000.0    # [m^2/day] drains clamp head near top_elev
+
+########## Debug I/O ##########
+print_exchanges = T    # If T, prints on screen the recharge values received by modflow and the heads it calculates
+

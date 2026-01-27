@@ -63,11 +63,13 @@
 
         // Breakpoints:
         { "text": "break mod_interop_init::initialize_sim" },
-        { "text": "break mod_interop_loop::run_one_day" },
+      //  { "text": "break mod_interop_loop::run_one_day" },
         { "text": "break mod_interop_end::finalize_sim" },
-        { "text": "break mod_interop_init.f90:37" },
+      //  { "text": "break mod_interop_init.f90:37" },
+        { "text": "break mod_solve_balance.f90:107" },
+        { "text": "break mod_settings.f90:209" },
         { "text": "break mod_logger::loge" },
-        { "text": "break mod_irrigation::calc_daily_irrigation" },
+     //   { "text": "break mod_irrigation::calc_daily_irrigation" },
 
 
 

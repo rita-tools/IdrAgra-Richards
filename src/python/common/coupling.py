@@ -1,5 +1,7 @@
+# common/coupling.py
+
 from pathlib import Path
-from common.tempdirs import coupling_dir
+from common.runtime_paths import coupling_dir
 
 
 # Idragra writes static simulation info here:
@@ -9,15 +11,15 @@ def static_info_path() -> Path:
 
 # Idragra writes percolation here:
 def perc_path(day: int) -> Path:
-    return coupling_dir() / f"{day:05d}perc.bin"
+    return coupling_dir() / f"{day:05d}_perc.bin"
 
 def perc_ready_path(day: int) -> Path:
-    return coupling_dir() / f"{day:05d}perc.ready"
+    return coupling_dir() / f"{day:05d}_perc.ready"
 
 
 # Modflow writes water table heads here:
 def wt_path(day: int) -> Path:
-    return coupling_dir() / f"{day:05d}wt.bin"
+    return coupling_dir() / f"{day:05d}_wt.bin"
 
 def wt_ready_path(day: int) -> Path:
-    return coupling_dir() / f"{day:05d}wt.ready"
+    return coupling_dir() / f"{day:05d}_wt.ready"

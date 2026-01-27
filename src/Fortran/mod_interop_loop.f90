@@ -50,7 +50,7 @@ end subroutine start_loop
 
 subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run_one_day")
     integer(c_int), intent(inout) :: doy, year
-    integer, intent(in) :: tot_cells ! needs to be passed to give wtable_modflow an explicit size (standard c interop)
+    integer(c_int), value :: tot_cells ! Passed because wtable_modflow must have an explicit size (standard c interop)
     real(rk), intent(in) :: wtable_modflow(tot_cells)
 
     integer :: warmup_year = 0, d = 1, c
@@ -93,11 +93,11 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
         ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbl_args
         call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
-                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbl_args  )
+                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbl_args   )
 
         ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
         call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), cell(c)%latitude, dtbl_args, date, &
-                               & c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts                       )
+                               & c, d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z    )
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
 
         ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer

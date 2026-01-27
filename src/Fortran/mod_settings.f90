@@ -200,7 +200,7 @@ subroutine read_settings_file(filename, opt, par, pth)
     type(parameters), intent(out) :: par
     type(file_paths), intent(out) :: pth
 
-    character(len=512) :: line
+    character(len=512) :: line, full_path
     character(len=256) :: val, comment
     character(len=32) :: label
     character(len=10) :: date_string
@@ -209,10 +209,11 @@ subroutine read_settings_file(filename, opt, par, pth)
     call get_work_folder_name(paths%main_folder, paths%wd)
     if (trim(opts%proj_name) == '') opts%proj_name = paths%main_folder
 
-    open(newunit=unit, file=trim("Input"//trim(delimiter)//filename), status="old", action="read", iostat=ios)
+    full_path = trim(paths%wd)//trim(delimiter)//"Input"//trim(delimiter)//trim(filename)
+
+    open(newunit=unit, file=full_path, status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
-        call loge('Cannot open the parameters file ("'//trim(filename)//'"). The file likely does not exist at "'//&
-                 & trim(paths%wd)//'\Input\'//trim(filename)//'".'                                                 )
+        call loge('Cannot open the parameters file ("'//trim(full_path)//'"). The file likely does not exist.')
         call pause_and_stop
     end if
 

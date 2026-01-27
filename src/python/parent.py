@@ -1,23 +1,10 @@
-# src/python/parent.py
+# parent.py
 # Note: the fortran logging procedures are not available here; use regular prints or the tee helpers.
-import os, sys, subprocess, threading, shutil
+
+import os, sys, subprocess, threading
 from pathlib import Path
-from common.tempdirs import temp_root
+from common.runtime_paths import ensure_cwd, desired_cwd, temp_root, is_frozen, reset_temp_root
 from common.logger import log_path, tee_line_stream
-
-_ORIG_CWD = Path.cwd()
-
-def desired_cwd() -> Path:
-    # Frozen: always run relative to the folder containing the .exe
-    if is_frozen():
-        return exe_dir()
-    # Dev: keep whatever folder you launched from (your real working directory)
-    return _ORIG_CWD
-
-def ensure_cwd():
-    d = desired_cwd()
-    os.chdir(d)
-    return d
 
 # Deals with Windows DLL search path issues #todo: is this actually needed?
 def _bootstrap_windows_dll_dirs():
@@ -79,24 +66,6 @@ if __package__ in (None, ""):
     if str(_pkg_root) not in sys.path:
         sys.path.insert(0, str(_pkg_root))
 
-# --- small helpers ---
-def exe_dir() -> Path:
-    return Path(sys.executable).resolve().parent
-
-def is_frozen() -> bool:
-    return getattr(sys, "frozen", False)
-
-def clean_temp_root():
-    root = temp_root()  # also ensures exe_dir()/temp exists
-    # Go up one level to delete the whole temp directory
-    temp_dir = root  # root IS the temp dir
-    if temp_dir.exists():
-        try:
-            shutil.rmtree(temp_dir)
-            print(f"[PARENT] Removed old temp directory {temp_dir}")
-        except Exception as e:
-            print(f"[PARENT] Could not fully remove temp directory {temp_dir}: {e}")
-    temp_dir.mkdir(parents=True, exist_ok=True)
 
 # Launches a subprocess for the given role
 def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
@@ -138,9 +107,9 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
 
 # supervisor main; starts and monitors all roles
 def supervise():
-    cwd = ensure_cwd()
+    cwd = desired_cwd()
     lp = log_path()
-    clean_temp_root()
+    reset_temp_root()
     print("")
     print(f"[PARENT] EXE is {sys.executable}")
     print(f"[PARENT] working directory is {cwd}")
@@ -189,7 +158,6 @@ def supervise():
 
 # Role dispatcher: when run with --role <name>, import and run that role in-process.
 def dispatch_role():
-    ensure_cwd()
     if "--role" in sys.argv:
         try:
             i = sys.argv.index("--role")
@@ -209,6 +177,7 @@ def dispatch_role():
         return supervise()
 
 if __name__ == "__main__":
+    ensure_cwd()
     if "--role" not in sys.argv: # makes sure header is only printed once
         print_header()
     rc = dispatch_role()

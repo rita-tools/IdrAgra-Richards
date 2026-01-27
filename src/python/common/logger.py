@@ -1,8 +1,9 @@
-# src/python/common/logger.py
+# common/logger.py
 # Deals with logging to file and console; all log messages originates from the print_log Fortran procedure, inside the IdrAgra DLL.
 # future: improve the performance by:
     # 1. Adding the option to only print to log.txt (no console)
     # 2. Buffering messages and flushing periodically (instead of line-by-line)
+
 from __future__ import annotations
 from pathlib import Path
 import os, sys

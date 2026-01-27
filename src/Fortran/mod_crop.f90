@@ -146,8 +146,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     call logi("Initial crop condition set!")
 end subroutine set_starting_crops
 
-subroutine update_crop_status(temp_max, temp_min, latitude, dtbl_args, date, c, d, s_id, l_id, doy, c_ts)
-    real(rk), intent(in) :: temp_max, temp_min, latitude
+subroutine update_crop_status(temp_max, temp_min, latitude, dtbl_args, date, c, d, s_id, l_id, doy, c_ts, wtable_z)
+    real(rk), intent(in) :: temp_max, temp_min, latitude, wtable_z
     real(rk), intent(in) :: dtbl_args(:)
     integer, intent(in) :: s_id, l_id, doy, c, d
     character(len=10), intent(in) :: date
@@ -179,7 +179,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbl_args, date, c, 
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
     call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kc_b(d,c), c_ts%height(d,c), &
-                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c)                       )
+                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c), wtable_z             )
 
     ! Passes the remaining results of this subroutine to c_ts
     c_ts%id(d,c) = c_id
@@ -255,15 +255,17 @@ subroutine update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd_cu
 end subroutine
 
 ! Todo: how would this work if measured data was present?
-subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_pheno)
+subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_pheno, wtable_z)
     integer, intent(in) :: c_id
     real(rk), intent(in) :: gdd
+    real(rk), intent(in), optional :: wtable_z
     real(rk), intent(out) :: lai, kc_b, height, root_z, cn_pheno
 
     lai    = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%lai_prog(:))
     kc_b   = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kc_b_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
     root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
+    if (present(wtable_z)) root_z = min(root_z, wtable_z)
     !root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
     cn_pheno = merge(2, 1, kc_b >= maxval(crop_db(c_id)%kc_b_prog)) ! todo: eventually rework the cn_pheno system
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:

@@ -102,6 +102,11 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
         h_perc_out = 0._rk
 
+        ! debug (todo: remove)
+        if (cell == 6 .and. (trim(date) == "2020/05/01" .or. trim(date) == "2020-05-01")) then
+            print *, "handy breakpoint"
+        end if
+
         if (opts%cap_rise_is_enabled) then
             h_cap_rise = capillary_rise(root_z, wtable_z, h_et0_24(hr), h_et0_24(hr)*kc_b, &
                                        & lyr(:), soil_db(s_id)%liu, cell, s_id, date, hr   )

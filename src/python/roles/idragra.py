@@ -1,12 +1,13 @@
-# src/python/roles/idragra.py
+# roles/idragra.py
+
 import os, sys, time, json, array
 from cffi import FFI
 from pathlib import Path
-from common.utils import format_array_for_log
+from common.runtime_paths import ensure_cwd
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
 from common.mf6_builder import build_simple_mf6_model
-
+from common.mf6_params_reader import load_modflow_params
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
@@ -177,8 +178,9 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
     while not ready.exists():
         time.sleep(0.001)
         elapsed += 0.001
-        if elapsed == 5:
+        if elapsed >= 5.0:
             logi(f"Waiting for MODFLOW to pass groundwater heads for day {day}...", date=date)
+            elapsed = 0.0
 
     arr = array.array("d")
     with wt_file.open("rb") as f:
@@ -193,6 +195,7 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
 # ---------- main loop ----------
 def main():
     start_time = time.time()
+    ensure_cwd()
 
     # While debugging, gives the user time to attach the debugger to the process.
     # Note that setting breakpoints before this point might mess with the attach procedure.
@@ -238,6 +241,9 @@ def main():
             "warmup_days": warmup_days,
             "total_days": total_days,
         }
+        mf6p = load_modflow_params()
+        wtable0 = max(mf6p.top_elev - mf6p.strt_head, 0.0) # water table's depth below soil surface (positive)
+        wtable_z = [wtable0] * tot_cells
     else:
         static_info = {"shutdown_modflow": True}
     sip = static_info_path()
@@ -251,7 +257,6 @@ def main():
     doy = int(doy_ptr[0])
     year = int(year_ptr[0])
 
-    mf_heads = [0.0] * tot_cells # todo: replace with actual modflow starting condition
 
     # Main simulation loop
     for day in range(total_days):
@@ -261,8 +266,8 @@ def main():
         # Runs IdrAgra for today (cells from 1 to tot_cells, in order)
         # (also sets doy and year to tomorrow's values)
         if needs_modflow_sim:
-            heads_ptr = ffi.new("double[]", mf_heads)
-            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, heads_ptr)
+            wtable_z_ptr = ffi.new("double[]", wtable_z)
+            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, wtable_z_ptr)
         else:
             idragra.run_one_day(doy_ptr, year_ptr, tot_cells, ffi.NULL)
 
@@ -286,12 +291,7 @@ def main():
                 arr.tofile(f)
             perc_ready_path(day).touch()
 
-            mf_heads = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
-#            heads_arr = ffi.new("double[]", mf_heads)
-#            idragra.set_wt_heads(tot_cells, heads_arr)
-            
-            vals = format_array_for_log(mf_heads, max_elems=5, precision=2)
-            logi(f"Received water table heads (m): [{vals}] for day {day}", date=date)
+            wtable_z = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()
