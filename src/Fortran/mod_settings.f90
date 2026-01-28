@@ -25,7 +25,6 @@ type(parameters) :: pars        !GLOBAL VARIABLE!
 
 type file_paths
     character(len=1024) :: wd        ! Full path to the working directory
-    character(len=32) :: main_folder ! Name of the working folder (i.e. the folder in which the options file and the input folders are located)
     character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
     character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
     character(len=128) :: crop_fold  ! Path to the crop input folder       (from wd)
@@ -168,11 +167,11 @@ subroutine print_arguments_help()
     call wait_for_input()
 end subroutine print_arguments_help
 
-subroutine read_user_options(filename)
-    character(len=*), intent(in) :: filename
+subroutine read_user_options(sim_path, filename)
+    character(len=*), intent(in) :: sim_path, filename
     logical :: overwriting
 
-    call read_settings_file(filename, opts, pars, paths)
+    call read_settings_file(sim_path, filename, opts, pars, paths)
 
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
@@ -194,23 +193,26 @@ subroutine read_user_options(filename)
 end subroutine read_user_options
 
 ! Adapted from IdrAgra v2 (subroutine read_sim_parameters).
-subroutine read_settings_file(filename, opt, par, pth)
-    character(len=*), intent(in) :: filename
+subroutine read_settings_file(sim_path, filename, opt, par, pth)
+    character(len=*), intent(in) :: sim_path, filename
     type(simulation_options), intent(out) :: opt
     type(parameters), intent(out) :: par
     type(file_paths), intent(out) :: pth
 
     character(len=512) :: line, full_path
     character(len=256) :: val, comment
-    character(len=32) :: label
+    character(len=32) :: label, main_folder_name
     character(len=10) :: date_string
     integer :: ios, line_n = 0, unit, n_contr_cells
 
-    call get_work_folder_name(paths%main_folder, paths%wd)
-    if (trim(opts%proj_name) == '') opts%proj_name = paths%main_folder
+    paths%wd = sim_path ! todo: can this be moved earlier in the code?
 
+    ! Gets the name of the simulation fodler and set it as the project's name
+    call get_work_folder_name(paths%wd, main_folder_name)
+    if (trim(opts%proj_name) == '') opts%proj_name = main_folder_name
+
+    ! Opens idragra_parameters.txt (or equivalent file)
     full_path = trim(paths%wd)//trim(delimiter)//"Input"//trim(delimiter)//trim(filename)
-
     open(newunit=unit, file=full_path, status="old", action="read", iostat=ios)
     if (ios /= 0 ) then
         call loge('Cannot open the parameters file ("'//trim(full_path)//'"). The file likely does not exist.')

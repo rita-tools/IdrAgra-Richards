@@ -24,18 +24,18 @@ character(len=*), parameter :: VERSION = "unknown"
 
 contains
 
-subroutine get_work_folder_name(folder_name, path)
+subroutine get_work_folder_name(sim_path, folder_name)
+    character(len=*), intent(inout) :: sim_path
     character(len=*), intent(out) :: folder_name
-    character(len=1024), intent(out) :: path
-    path = get_cwd()
+
     ! Remove trailing slash if present
-    if (path(len_trim(path):len_trim(path)) == delimiter) then
-        path = path(1:len_trim(path)-1)
+    if (sim_path(len_trim(sim_path):len_trim(sim_path)) == delimiter) then
+        sim_path = sim_path(1:len_trim(sim_path)-1)
     else
-        path = path(1:len_trim(path))
+        sim_path = sim_path(1:len_trim(sim_path))
     end if
     ! Extract the last part of the path as the folder name
-    folder_name = adjustl(path(scan(adjustl(path), delimiter, back=.true.)+1:))
+    folder_name = sim_path(scan(adjustl(sim_path), delimiter, back=.true.)+1:)
 end subroutine get_work_folder_name
 
 function get_cwd() result(path)

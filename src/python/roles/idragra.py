@@ -3,7 +3,8 @@
 import os, sys, time, json, array
 from cffi import FFI
 from pathlib import Path
-from common.runtime_paths import ensure_cwd
+
+from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, is_frozen
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
 from common.mf6_builder import build_simple_mf6_model
@@ -13,31 +14,56 @@ _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
 # ---------- paths & environment ----------
 
-def exe_dir() -> Path:
-    return Path(sys.executable).resolve().parent
+def _dll_candidates() -> list[Path]:
+    """
+    Search order:
+      1) explicit override via env var
+      2) frozen/exe-adjacent
+      3) project working dir (dev)
+      4) a couple legacy fallbacks
+    """
+    env = os.environ.get("IDRAGRA_DLL")
+    cands: list[Path] = []
+    if env:
+        cands.append(Path(env))
+
+    # Where the "app" lives (exe folder when frozen, launch cwd when dev)
+    app_root = desired_cwd()
+
+    cands += [
+        exe_dir() / "idragra.dll",                 # next to exe / python interpreter
+        app_root / "idragra.dll",                  # directly in desired cwd
+        app_root / "IdrAgra_v3" / "idragra.dll",   # dev layout you showed
+    ]
+
+    # Your hardcoded debug path can still live behind an env var if you want:
+    dbg = os.environ.get("IDRAGRA_DLL_DEBUG_PATH")
+    if dbg:
+        cands.insert(1, Path(dbg))
+
+    return cands
 
 def dll_path() -> Path:
-    candidates = [
-        Path("C:/msys64/home/Soffi/IdrAgra_v3/idragra.dll"),  # hardcoded full path for debugging
-        exe_dir() / "idragra.dll",          # next to the .exe
-        Path.cwd() / "IdrAgra_v3" / "idragra.dll",         # current working dir
-        Path(sys.executable).parent / "idragra.dll",  # when frozen
-    ]
+    candidates = _dll_candidates()
     for p in candidates:
         if p.exists():
             return p
     raise FileNotFoundError("idragra.dll not found in: " + " | ".join(map(str, candidates)))
 
-def sim_root_path_bytes() -> bytes:
-    root = exe_dir()
-    return str(root).encode("utf-8")
-
 def try_add_search_dirs():
+    # Only relevant on Windows where dependent DLL search paths can bite.
     if hasattr(os, "add_dll_directory"):
+        # Always add exe_dir (frozen: exe folder; dev: env python folder)
         os.add_dll_directory(str(exe_dir()))
+
+        # Also add desired_cwd (dev: where you launched from; frozen: same as exe_dir anyway)
+        os.add_dll_directory(str(desired_cwd()))
+
+        # Keep your msys fallback
         msys_bin = Path(r"C:\msys64\mingw64\bin")
         if msys_bin.exists():
             os.add_dll_directory(str(msys_bin))
+
 
 # ---------- cffi setup ----------
 
@@ -69,16 +95,24 @@ void log_emit_c(int level,
                 int cell, int lyr_n, int hour);
 """
 
+# Search in both exe_dir and desired_cwd, because in dev exe_dir is pixi/venv python dir.
 def load_header_text() -> str:
-    candidates = [
-        exe_dir() / "idragra.h",
-        exe_dir() / "include" / "idragra.h"
-    ]
+    roots = [exe_dir(), desired_cwd()]
+    candidates: list[Path] = []
+    for r in roots:
+        candidates += [
+            r / "idragra.h",
+            r / "include" / "idragra.h",
+            r / "IdrAgra_v3" / "idragra.h",
+            r / "IdrAgra_v3" / "include" / "idragra.h",
+        ]
+
     for p in candidates:
         if p.exists():
             txt = p.read_text(encoding="utf-8")
             txt += "\n" + _LOGGER_PROTOS
             return txt
+
     print("WARNING: idragra.h not found; using fallback prototypes. %PS: this is the intended way for now!",) # todo: to be able to use logw() here, consider creating simple python only logi/logw/loge that are then upgraded after cffi load to call fortran logger
                                                                                                               # alternatively, consider loading the cffi earlier, i.e. in the parent.py
     return _FALLBACK_PROTOS + "\n" + _LOGGER_PROTOS
@@ -87,12 +121,13 @@ def build_ffi_and_open() -> tuple[FFI, any]:
     hdr = load_header_text()
     ffi = FFI()
     ffi.cdef(hdr)
+
     so = dll_path()
-    if not so.exists():
-        raise FileNotFoundError(f"idragra.dll not found at {so}")
     try_add_search_dirs()
     lib = ffi.dlopen(str(so))
     return ffi, lib
+
+# ---------- command line arguments ----------
 
 # Removes "--as-worker" and role flags from the list of command line arguments and makes sure Fortran runtime can access it
 def set_gfortran_argv_if_available(ffi, lib) -> None:
@@ -120,6 +155,7 @@ def set_gfortran_argv_if_available(ffi, lib) -> None:
             global _CFFI_ARGV_KEEPALIVE
             _CFFI_ARGV_KEEPALIVE = (argv_bufs, c_argv)
             break
+
 
 # ---------- python→fortran logger helpers ----------
 
@@ -153,6 +189,7 @@ def make_log_functions(ffi: FFI, lib):
     def logw(msg: str, **kw): flog(1, msg, **kw)
     def logi(msg: str, **kw): flog(2, msg, **kw)
     return loge, logw, logi
+
 
 # ---------- local helpers ----------
 
@@ -192,10 +229,13 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
     heads = [float(x) for x in arr]
     return heads
 
+
 # ---------- main loop ----------
 def main():
     start_time = time.time()
-    ensure_cwd()
+
+    # Sets process cwd to desired_cwd() and returns it.
+    sim_root = ensure_cwd()
 
     # While debugging, gives the user time to attach the debugger to the process.
     # Note that setting breakpoints before this point might mess with the attach procedure.
@@ -211,7 +251,10 @@ def main():
     logi("idragra.py is now using the mod_logger.f90 logging subroutines.")
 
     logi("Calling mod_interop_init.f90 from idragra.py...")
-    idragra.initialize_sim(sim_root_path_bytes())
+
+    # os.fspath() keeps Path/str handling clean.
+    sim_root_c = ffi.new("char[]", os.fsencode(os.fspath(sim_root)))
+    idragra.initialize_sim(sim_root_c)
 
     # Retrieves some static information about the simulation
     # (passed as pointers [_ptr], then converted as plain values)

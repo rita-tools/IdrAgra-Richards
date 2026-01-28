@@ -94,12 +94,13 @@ function capillary_rise(root_z, wtable_z, h_et0, h_t_pot, lyr, liu, cell, s_id, 
 
     ! Liu et al. Eq. 9
     w_root = sum(lyr(:)%k_expl * lyr(:)%h_)
-    if (w_root < w_steady) then
-        h_cap_rise = h_cap_pot
-    else if (w_root < w_crit) then
+
+    if (w_root >= w_crit) then
+        h_cap_rise = 0._rk ! soil too wet to trigger rise
+    else if (w_root > w_steady) then
         h_cap_rise = h_cap_pot * (w_crit - w_root) / max(1.0e-9_rk, w_crit - w_steady)
     else
-        h_cap_rise = 0._rk
+        h_cap_rise = h_cap_pot ! soil very dry, pulls a lot from groundwater
     end if
 
 end function capillary_rise
@@ -114,6 +115,8 @@ subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
     real(rk) :: h_sat, h_lyr, h_free, h_remaining, tot_depth
 
     lyr(:)%h_capil_24(hr) = 0._rk
+    if (h_cap_rise <= 0) return
+
     tot_depth = 0._rk
     h_remaining = h_cap_rise
 

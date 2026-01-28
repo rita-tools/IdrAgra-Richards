@@ -3,7 +3,7 @@
 
 import os, sys, subprocess, threading
 from pathlib import Path
-from common.runtime_paths import ensure_cwd, desired_cwd, temp_root, is_frozen, reset_temp_root
+from common.runtime_paths import ensure_cwd, desired_cwd, is_frozen, reset_temp_root
 from common.logger import log_path, tee_line_stream
 
 # Deals with Windows DLL search path issues #todo: is this actually needed?
@@ -109,7 +109,6 @@ def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
 def supervise():
     cwd = desired_cwd()
     lp = log_path()
-    reset_temp_root()
     print("")
     print(f"[PARENT] EXE is {sys.executable}")
     print(f"[PARENT] working directory is {cwd}")
@@ -180,5 +179,9 @@ if __name__ == "__main__":
     ensure_cwd()
     if "--role" not in sys.argv: # makes sure header is only printed once
         print_header()
+    
+    # cleans the temporary folder (might contain last simulation's files) (todo: putting it here it cleans more than once?)
+    reset_temp_root()
+
     rc = dispatch_role()
     os._exit(0 if rc is None else int(rc))

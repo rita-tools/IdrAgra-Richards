@@ -1,11 +1,3 @@
 {
   "version": "2.0.0",
-  //"tasks": [
-  //  {
-  //    "label": "Build Fortran DLL (Debug)",
-  //    "type": "shell",
-  //    "command": "make dll debug=1",
-  //    "problemMatcher": []
-  //  }
-  //]
 }

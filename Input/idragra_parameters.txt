@@ -25,7 +25,7 @@ EndDate   = 2020-12-31
 Mode = 2
 
 # needs_modflow_sim: whether to simulate groundwater flow through a dedicated Modflow simulation [T F] (T=true, F= false)
-needs_modflow_sim = T
+needs_modflow_sim = F
 
 enable_cap_rise = T # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
 

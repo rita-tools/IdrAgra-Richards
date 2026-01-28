@@ -58,7 +58,11 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     real(rk), allocatable :: dtbl_args(:)
     character(len=10) :: date
 
-    if (opts%needs_modflow_sim) cell(:)%wtable_z = wtable_modflow(:)
+    if (opts%needs_modflow_sim) then
+        cell(:)%wtable_z = wtable_modflow(:)
+    else
+        cell(:)%wtable_z = 5._rk ! todo: temporary test. Eventually add reading from file
+    end if
 
     if (warming_up .and. d > opts%warmup_days) then
         warming_up = .false.

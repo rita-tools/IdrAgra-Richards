@@ -60,7 +60,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
 
     ! reads simulation options as well as user-defined parameters
     call logi('Reading '//trim(options_file)//'...')
-    call read_user_options(options_file)
+    call read_user_options(sim_path, options_file)
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year)) ! todo: what if start_date is after Feb 28?
     call logi(trim(options_file)//' successfully imported!')

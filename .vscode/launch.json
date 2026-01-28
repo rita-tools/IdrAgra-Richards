@@ -1,9 +1,11 @@
-// Notes (Dec 2025):
+// Notes (Jan 2026):
 // - This configuration works on both the main python code and the Fortran code called as a subprocess DLL.
-// - Breakpoints in Fortran code are set here before starting the session ( {text": "break filename.f90:line" } or {text "break mod_name:procedure_name"}).
+// - Breakpoints in Fortran code can now be set through the vscode visual interface (red dots), 
+//   but in case of problems, they can be set here before starting the session:
+//   {text": "break filename.f90:line" } or {text "break mod_name::procedure_name"} (note the .f90 and : :: differences)
 
 // See the readme for instructions on how to use this launch configuration.
-// - NOTE: try unchecking the "Raised exceptions" option in the breakpoints panel (VScode, bottom left) if you are having problems launching the debug session.
+// - NOTE: try unchecking the "Raised exceptions" option in the breakpoints panel (bottom left in VSCode) if you are having problems launching the debug session.
 {
   "version": "0.2.0",
   "configurations": [
@@ -11,8 +13,8 @@
       "name": "IdrAgra: Python launch (role=idragra, in-process)",
       "type": "debugpy",
       "request": "launch",
+      "program": "${workspaceFolder}/.vscode/launch_idragra_debugger.py", // relies on a small python script to make sure the debugger launches from the correct directory
       "cwd": "${workspaceFolder}",
-      "program": "${workspaceFolder}/src/python/parent.py",
       "console": "integratedTerminal",
       "justMyCode": false,
 
@@ -24,6 +26,7 @@
         "IDRAGRA_INPROCESS": "1",
         "PYTHONFAULTHANDLER": "1",
         "MPLBACKEND": "Agg", // fixes matplotlib issues when adding breakpoints to python code
+        "CHERE_INVOKING": "1", // prevents MSYS2/Bash from sometimes changing the working directory to their home at debug start (--> run fails due to incorrect paths)
 
         // Number of seconds the user has for attaching the gdb debugger to the Fortran subprocess before the idragra dll is called.
         "IDRAGRA_DBG_WAIT": "25",
@@ -31,9 +34,6 @@
         // DLL search + pixi DLLs first (avoids numpy/BLAS + missing runtime issues).
         "Path": "${workspaceFolder};${workspaceFolder}\\release;${workspaceFolder}\\.pixi\\envs\\default;${workspaceFolder}\\.pixi\\envs\\default\\Library\\bin;${workspaceFolder}\\.pixi\\envs\\default\\Scripts;${env:PATH};C:\\msys64\\mingw64\\bin"
       }
-
-      // Consider adding pre-launch tasks:
-      // "preLaunchTask": "Build Fortran DLL (Debug)"
     },
 
     {
@@ -49,10 +49,13 @@
       "processId": "${command:pickProcess}",
 
       "sourceFileMap": {
-        "/home/Soffi": "C:/msys64/home/Soffi",  // probably not needed
-        "/c/": "C:/",
-        "/C/": "C:/"
+        "C:\\msys64\\home\\Soffi\\IdrAgra_v3": "${workspaceFolder}"
       },
+      //"sourceFileMap": {
+      //  "/home/Soffi": "C:/msys64/home/Soffi",  // probably not needed
+      //  "/c/": "C:/",
+      //  "/C/": "C:/"
+      //},
 
       "setupCommands": [
         { "text": "set breakpoint pending on" },
@@ -66,13 +69,12 @@
       //  { "text": "break mod_interop_loop::run_one_day" },
         { "text": "break mod_interop_end::finalize_sim" },
       //  { "text": "break mod_interop_init.f90:37" },
-        { "text": "break mod_solve_balance.f90:107" },
-        { "text": "break mod_settings.f90:209" },
+      //  { "text": "break mod_solve_balance.f90:107" },
+      //  { "text": "break mod_percolation.f90:122" },
+       // { "text": "break mod_percolation::capillary_rise if z_root > 3.5" },
+      //  { "text": "break mod_settings.f90:209" },
         { "text": "break mod_logger::loge" },
      //   { "text": "break mod_irrigation::calc_daily_irrigation" },
-
-
-
 
         { "text": "break abort" }
       ]
