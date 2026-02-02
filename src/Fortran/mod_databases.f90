@@ -5,15 +5,22 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg, pars
-use mod_soil, only: capillary_params_liu
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
-          & soil_properties_database, fill_missing_n_brooks
+          & soil_properties_database, fill_missing_n_brooks, capillary_params_liu
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
+type capillary_params_liu ! See Liu et al. (2006)
+    real(rk) :: a3 = -1.3_rk
+    real(rk) :: a4 = 4.6_rk
+    real(rk) :: b1 = -0.17_rk
+    real(rk) :: b2 = -0.27_rk
+    real(rk) :: b3 = 6.6_rk
+    real(rk) :: b4 = -0.65_rk
+end type
 type soil_properties_database
     integer :: id
     integer :: num_layers                 ! number of layers in the profile.
@@ -27,6 +34,7 @@ type soil_properties_database
     real(rk), allocatable :: n_brooks(:)  ! fitting parameter for the percolation model. Read in input or calculated at runtime if = *
     type(capillary_params_liu) :: liu     ! Percolation parameters used in the Liu's p
 end type
+
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
 
 type irrigation_methods_database

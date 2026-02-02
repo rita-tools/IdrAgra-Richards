@@ -1,8 +1,9 @@
 module mod_soil
     use mod_utility, only: rk
+    use mod_databases, only: soil_db
     implicit none
     private
-    public :: soil_layer_status, soil_status, capillary_params_liu
+    public :: soil_layer_status, soil_status, layer_botm_depth_m
 
 type soil_layer_status
     real(rk) :: h_                       ! current water content in the layer (mm)
@@ -23,13 +24,18 @@ type soil_status
     type(soil_layer_status), allocatable :: lyr (:)
 end type
 
-type capillary_params_liu ! See Liu et al. (2006) - Fluxes through the bottom boundary of the root zone in silty soils: Parametric approaches to estimate groundwater contribution and percolation
-    real(rk) :: a3 = -1.3_rk
-    real(rk) :: a4 = 4.6_rk
-    real(rk) :: b1 = -0.17_rk
-    real(rk) :: b2 = -0.27_rk
-    real(rk) :: b3 = 6.6_rk
-    real(rk) :: b4 = -0.65_rk
-end type
+contains
+
+! Calculates the total depth (m) at the bottom of a soil layer
+function layer_botm_depth_m(soil_id, lyr_number) result(tot_depth)
+    integer, intent(in) :: soil_id, lyr_number
+    real(rk) :: tot_depth
+    integer :: lyr
+
+    tot_depth = 0._rk
+    do lyr = lyr_number, 1, -1
+        tot_depth = tot_depth + soil_db(soil_id)%thickness(lyr) / 1000._rk ! from mm to m
+    end do
+end function layer_botm_depth_m
 
 end module mod_soil

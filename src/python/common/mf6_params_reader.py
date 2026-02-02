@@ -145,8 +145,8 @@ def _validate_modflow_params(p: ModflowParams, path: Path) -> None:
         raise ValueError(f"{path}: delr and delc must be > 0")
     if p.top_elev <= p.botm_elev:
         raise ValueError(f"{path}: top_elev must be > botm_elev (got {p.top_elev} <= {p.botm_elev})")
-    if p.k_horiz <= 0:
-        raise ValueError(f"{path}: k_horiz must be > 0")
+    if p.k_horiz < 0:
+        raise ValueError(f"{path}: k_horiz must be >= 0")
     if not (0.0 <= p.sy <= 1.0):
         raise ValueError(f"{path}: sy must be between 0 and 1 (got {p.sy})")
     if p.ss < 0:

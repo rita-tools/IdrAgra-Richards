@@ -17,3 +17,4 @@ coupling
 src/python/build_info.py
 Input/Decision_table_editor.xlsm
 Utilities/Decision_table.txt
+*.bat

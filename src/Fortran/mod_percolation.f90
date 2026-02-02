@@ -1,20 +1,20 @@
 module mod_percolation
-use mod_databases, only: soil_db
+use mod_databases, only: soil_db, capillary_params_liu
 use mod_utility, only: rk, ftop, itop
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, capillary_params_liu
+use mod_soil, only: soil_layer_status, layer_botm_depth_m
 implicit none
 private
-public :: percolate, capillary_rise, distribute_cap_rise
+public :: percolate, capillary_rise, distribute_cap_rise, darcy_correction
 
 contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-function percolate(h_lyr, id, ly) result(h_perc)
-    real(rk), intent(in) :: h_lyr
+function percolate(h_lyr, id, ly, h_pond, wtable_z) result(h_perc)
+    real(rk), intent(in) :: h_lyr, h_pond, wtable_z
     integer, intent(in) :: id, ly
 
-    real(rk) :: h_perc, t_lyr, thickness, t_sat, t_res, k_sat, n_brooks
+    real(rk) :: h_perc, t_lyr, thickness, t_sat, t_res, k_sat, n_brooks, layer_z
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)
@@ -24,14 +24,48 @@ function percolate(h_lyr, id, ly) result(h_perc)
 
     t_lyr = h_lyr / thickness
 
+    ! Calculates percolation using the original v2 equations
     if (t_lyr <= t_res) then
         h_perc = 0.0
+        return
     else if (t_lyr >= t_sat) then
         h_perc = k_sat
     else
         h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
     end if
+
+    ! Corrects for pond/groundwater influence following Darcy's law
+    layer_z = layer_botm_depth_m(id, ly)
+    if (h_pond > 0 .or. wtable_z < layer_z) then
+        h_perc = h_perc * darcy_correction(h_pond, wtable_z, layer_z, id, ly)
+    end if
+
 end function percolate
+
+! Water flux through a porous layer depends on the difference of water potential between the two surfaces and the thickness of the layer
+! Here, we only consider the potential difference explained by ponding and groundwater. This way, we:
+!   - keep the v2 percolation equation unaltered in most cases
+!   - improve the model's accuracy on particular cases (e.g. flooded rice) in a physically sound way
+function darcy_correction(h_pond, wtable_z, layer_z, id, ly) result(darcy_k)
+    real(rk), intent(in) :: h_pond, wtable_z, layer_z
+    integer, intent(in) :: id, ly
+
+    real(rk) darcy_k, h_pond_eff, h_wtable_eff, thickness
+    logical :: is_pond_connected
+
+    ! checks whether pond is hydraulically connected to the layer
+    ! (i.e. the layer and any layer above it are saturated, or very close to saturation)
+    is_pond_connected = .false.
+    if (ly <= 2) is_pond_connected = .true. ! todo: temporary cheat; is_pond_connected should be calculated outside this function and passed as argument
+    h_pond_eff = merge(h_pond, 0._rk, is_pond_connected)
+
+    ! How much the water table is above the layer's bottom (mm)
+    h_wtable_eff = max((layer_z - wtable_z) * 1000._rk, 0._rk)
+
+    thickness = soil_db(id)%thickness(ly)
+    darcy_k = max(0._rk, 1._rk + (h_pond_eff - h_wtable_eff)/thickness)
+
+end function darcy_correction
 
 ! Capillary rise model reference:
 !   Liu, Pereira, Fernando, 2006

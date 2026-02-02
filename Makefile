@@ -53,7 +53,7 @@ FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings
         mod_output mod_solve_balance mod_sim_loop
 
 LIB_FILES = mod_logger mod_technical mod_utility mod_cell mod_spacetime mod_settings \
-            mod_soil mod_databases mod_weather mod_decision_tables mod_crop \
+            mod_databases mod_soil mod_weather mod_decision_tables mod_crop \
             mod_output mod_runoff mod_et mod_percolation mod_irrigation \
             mod_solve_balance mod_interop_init mod_interop_loop mod_interop_end
 

@@ -265,7 +265,7 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     kc_b   = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%kc_b_prog(:))
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
     root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
-    if (present(wtable_z)) root_z = min(root_z, wtable_z)
+    if (present(wtable_z)) root_z = max(0.05_rk, min(root_z, wtable_z)) ! root dies if it enters the water table, but can't become shorter than 5 cm todo: could be changed, decide
     !root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
     cn_pheno = merge(2, 1, kc_b >= maxval(crop_db(c_id)%kc_b_prog)) ! todo: eventually rework the cn_pheno system
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
@@ -296,7 +296,7 @@ pure function calc_gdd(t_max, t_min, t_base, t_cutoff) result(gdd)
         phi = asin((t_cutoff - t_ave) / amp)
         gdd_low = t_ave - t_base
         gdd_up = ((t_ave - t_cutoff) * (pi / 2 - phi) + amp * cos(phi)) / pi
-    else if (t_min < t_base .and. t_max > t_cutoff) then 
+    else if (t_min < t_base .and. t_max > t_cutoff) then
         theta = asin((t_base - t_ave) / amp)
         phi = asin((t_cutoff - t_ave) / amp)
         gdd_low = ((t_ave - t_base) * (pi / 2 - theta) + amp * cos(theta)) / pi

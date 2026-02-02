@@ -177,11 +177,11 @@ def dispatch_role():
 
 if __name__ == "__main__":
     ensure_cwd()
-    if "--role" not in sys.argv: # makes sure header is only printed once
+
+    # these trigger only once (this main can be called more times)
+    if "--role" not in sys.argv:
         print_header()
-    
-    # cleans the temporary folder (might contain last simulation's files) (todo: putting it here it cleans more than once?)
-    reset_temp_root()
+        reset_temp_root() # cleans the temporary folder (might contain last simulation's files)
 
     rc = dispatch_role()
     os._exit(0 if rc is None else int(rc))

@@ -3,6 +3,7 @@
 import os, sys, time, json, array
 from cffi import FFI
 from pathlib import Path
+import csv
 
 from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, is_frozen
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
@@ -81,7 +82,9 @@ void get_results(int tot_cells,
                  double* h_irr,
                  double* h_perc,
                  double* h_t,
-                 double* h_e);
+                 double* h_e,
+                 double* h_capr);
+
 
 /* Optional libgfortran symbols (toolchain dependent) */
 void _gfortran_set_args(int, char**);
@@ -229,6 +232,33 @@ def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[
     heads = [float(x) for x in arr]
     return heads
 
+# -------------todo: move to dedicated output module ---------------
+
+def print_wt_output(cell: int, doy: int, wtable_z: float, h_perc: float, h_capr: float) -> None:
+    """
+    Append one row to a per-cell CSV:
+      Output/wt_cell_XXXXX.csv
+
+    Args:
+      cell: 0-based cell index (Python)
+      doy:  day-of-year (int)
+      wtable_z: water table depth (or head/depth you pass)
+      h_perc: percolation for this cell (same units as your model output)
+      h_capr: capillary rise for this cell
+    """
+    out_dir = Path("Output")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Write filenames as 1-based for readability
+    p = out_dir / f"wt_cell_{cell+1:05d}.csv"
+    is_new = not p.exists()
+
+    with p.open("a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, delimiter=";")
+        if is_new:
+            w.writerow(["doy", "wtable_z", "h_perc", "h_capr"])
+        w.writerow([int(doy), float(wtable_z), float(h_perc), float(h_capr)])
+
 
 # ---------- main loop ----------
 def main():
@@ -258,6 +288,7 @@ def main():
 
     # Retrieves some static information about the simulation
     # (passed as pointers [_ptr], then converted as plain values)
+    # todo: eventually clean this main up, by having each function being a line only (calling an helper?)
     print("")
     logi("Retrieving simulation info [fortran --> python]...")
     sim_length_ptr        = ffi.new("int*")
@@ -323,18 +354,25 @@ def main():
         h_perc = ffi.new(f"double[{tot_cells}]")
         h_t    = ffi.NULL
         h_e    = ffi.NULL
-        idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
+        h_capr = ffi.new(f"double[{tot_cells}]")
+        idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e, h_capr)
 
         # Sends percolation to MODFLOW and receives groundwater heads back
         if needs_modflow_sim:
             perc_today = [float(h_perc[c]) for c in range(tot_cells)]
+            capr_today = [float(h_capr[c]) for c in range(tot_cells)]
+            net_recharge = [p - cr for p, cr in zip(perc_today, capr_today)]
+
             p = perc_path(day)
             with p.open("wb") as f:
-                arr = array.array("d", perc_today)  # 'd' = C double
+                arr = array.array("d", net_recharge) # 'd' = C double
                 arr.tofile(f)
             perc_ready_path(day).touch()
 
             wtable_z = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
+
+            c = 3
+            print_wt_output(c, doy, wtable_z[c], float(h_perc[c]), float(h_capr[c]))
 
     logi("Reached the end of the simulation period")
     idragra.finalize_sim()

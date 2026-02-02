@@ -7,7 +7,7 @@ use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_percolation, only: percolate, capillary_rise, distribute_cap_rise
+use mod_percolation, only: percolate, capillary_rise, distribute_cap_rise, darcy_correction
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log
 use mod_decision_tables, only: consult_decision_table
@@ -102,11 +102,6 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
         h_perc_out = 0._rk
 
-        ! debug (todo: remove)
-        if (cell == 6 .and. (trim(date) == "2020/05/01" .or. trim(date) == "2020-05-01")) then
-            print *, "handy breakpoint"
-        end if
-
         if (opts%cap_rise_is_enabled) then
             h_cap_rise = capillary_rise(root_z, wtable_z, h_et0_24(hr), h_et0_24(hr)*kc_b, &
                                        & lyr(:), soil_db(s_id)%liu, cell, s_id, date, hr   )
@@ -126,11 +121,11 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
                 h_next_lyr = no_value
             end if
 
-            call solve_layer_balance(date, hr, cell, lyr_n,                      &!<--info (space-time collocation of the layer)
-                                    & s_id, lyr(lyr_n), few, h_next_lyr, h_pond, &!<--soil-water status
-                                    & h_rain_24(hr) + h_irr_24(hr), h_perc_in,   &!<--water in
-                                    & h_et0_24(hr), h_e_24(hr), h_perc_out,      &!<--water out
-                                    & kc_b, kc_max, p_raw, h_inf_24(hr)          )!<--misc
+            call solve_layer_balance(date, hr, cell, lyr_n,                                &!<--info (space-time collocation of the layer)
+                                    & s_id, lyr(lyr_n), few, h_next_lyr, h_pond, wtable_z, &!<--soil-water status
+                                    & h_rain_24(hr) + h_irr_24(hr), h_perc_in,             &!<--water in
+                                    & h_et0_24(hr), h_e_24(hr), h_perc_out,                &!<--water out
+                                    & kc_b, kc_max, p_raw, h_inf_24(hr)                    )!<--misc
 
         end do layer_by_layer
 
@@ -138,11 +133,11 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 end subroutine solve_cell_balance
 
 ! Solves the soil balance for a single layer in a single hour
-subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (space-time collocation of the layer)
-                              & s_id, lyr, few, h_next_lyr, h_pond, &!<--soil-water status
-                              & h_surf_net, h_perc_in,              &!<--water in
-                              & h_et0, h_e, h_perc_out,             &!<--water out
-                              & kc_b, kc_max, p_raw, h_inf          )!<--misc
+subroutine solve_layer_balance(date, hr, cell, lyr_n,                         &!<--info (space-time collocation of the layer)
+                              & s_id, lyr, few, h_next_lyr, h_pond, wtable_z, &!<--soil-water status
+                              & h_surf_net, h_perc_in,                        &!<--water in
+                              & h_et0, h_e, h_perc_out,                       &!<--water out
+                              & kc_b, kc_max, p_raw, h_inf                    )!<--misc
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell, lyr_n, s_id ! Hour of the day, cell ID, number of soil layer, soil ID
@@ -153,6 +148,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     real(rk), intent(in) :: p_raw        ! fraction of total available water that is readily available (RAW)
     real(rk), intent(in) :: few          ! fraction of soil that is exposed and (potentially) wet
     real(rk), intent(in) :: h_next_lyr   ! water (mm) stored in the next layer (yr_n+1)
+    real(rk), intent(in) :: wtable_z     ! groundwater depth from soil surface (m)
     real(rk), intent(in) :: h_perc_in    ! water (mm) percolating into this layer this hour
     real(rk), intent(out) :: h_perc_out  ! water (mm) percolating out of this layer this hour
     real(rk), intent(inout) :: h_pond    ! current height (mm) of the pond above the profile
@@ -171,7 +167,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
     h_pond_temp = h_pond
     call iterate_lyr_balance(hr, h_surf_net, h_et0,                                   &
                             & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
-                            & h_next_lyr, h_perc_in, h_pond_temp,                     &
+                            & h_next_lyr, h_perc_in, h_pond_temp, wtable_z,           &
                             & h_e_temp, h_t, h_perc_out, h_inf_temp, is_stable        )
 
     ! If that didn't work (i.e. stable state was not reached), divides the hour into smaller fractions and tries to solve each
@@ -185,7 +181,7 @@ subroutine solve_layer_balance(date, hr, cell, lyr_n,               &!<--info (s
 
                 call iterate_lyr_balance(hr, h_surf_net/hr_fracs, h_et0/hr_fracs,                              &
                                         & lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b,              &
-                                        & h_next_lyr, h_perc_in/hr_fracs, h_pond_temp,                         &
+                                        & h_next_lyr, h_perc_in/hr_fracs, h_pond_temp, wtable_z,               &
                                         & h_e_f, h_t_f, h_perc_f, h_inf_f, is_stable, hour_fractions = hr_fracs)
 
                 h_t        = h_t        + h_t_f
@@ -224,10 +220,10 @@ end subroutine solve_layer_balance
 ! The core of the soil balance model. Edit carefully.
 subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                                 &
                               lyr_n, s_id, date, cell, kc_max, p_raw, few, lyr, kc_b, &
-                              h_next_lyr, h_perc_in, h_pond,                          &
+                              h_next_lyr, h_perc_in, h_pond, wtable_z,                &
                               h_e, h_t, h_perc_out, h_inf, is_stable, hour_fractions  )
     type(soil_layer_status), intent(inout) :: lyr
-    real(rk), intent(in)    :: h_surf_net, h_et0, kc_max, p_raw, few, h_next_lyr, kc_b
+    real(rk), intent(in)    :: h_surf_net, h_et0, kc_max, p_raw, few, h_next_lyr, kc_b, wtable_z
     integer,  intent(in)    :: lyr_n, s_id, cell, hr
     character(len=10), intent(in) :: date
     real(rk), intent(in)    :: h_perc_in
@@ -289,7 +285,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                           
                 h_e_pond = h_et0 * (kc_max - kc_b) * few ! Uses all of the "evaporation power of the atmosphere" that is not used for transpiration.
                                                          ! (this is equal to using evaporate() with kr = 1) [using fc would be clearer but if pond is present few = fc]
                                                          ! todo: consider using "h_e = h_et0*kc_max - h_t" instead (make sure this is after h_t calculation)
-                h_inf_pond = min(h_pond, k_sat)
+                h_inf_pond = min(h_pond, k_sat * darcy_correction(h_pond,wtable_z,soil_db(s_id)%thickness(1)/1000._rk,s_id,1))
 
                 if (h_pond < h_e_pond + h_inf_pond) then
                     pond_scale = h_pond / max(h_e_pond + h_inf_pond, tiny(1._rk)) ! "tiny()" guards against divide-by-zero if values are really small
@@ -318,7 +314,7 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0,                           
 
         ! Deals with percolation (out of the layer)
         ! in v2, percolation was only calculated if capillary rise was 0. I think we don't need that, because percolation is very low if cap_rise is high and viceversa.
-        h_perc_out = percolate(h_mean, s_id, lyr_n) / fr
+        h_perc_out = percolate(h_mean, s_id, lyr_n, h_pond_new, wtable_z) / fr
         if (h_next_lyr /= no_value) then ! If this isn't the last layer, percolation is capped by the next layer's saturation
             h_free_next_lyr = soil_db(s_id)%t_sat(lyr_n+1) * soil_db(s_id)%thickness(lyr_n+1) - h_next_lyr
             h_perc_out = min(h_perc_out, max(0._rk, h_free_next_lyr))
