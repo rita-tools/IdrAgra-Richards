@@ -1,9 +1,10 @@
 module mod_soil
-    use mod_utility, only: rk
+    use mod_utility, only: rk, lower_case
     use mod_databases, only: soil_db
+    use mod_logger, only: logi, logw, loge
     implicit none
     private
-    public :: soil_layer_status, soil_status, layer_botm_depth_m
+    public :: soil_layer_status, soil_status, lyr_depth
 
 type soil_layer_status
     real(rk) :: h_                       ! current water content in the layer (mm)
@@ -26,16 +27,35 @@ end type
 
 contains
 
+! todo: improve performance?
 ! Calculates the total depth (m) at the bottom of a soil layer
-function layer_botm_depth_m(soil_id, lyr_number) result(tot_depth)
-    integer, intent(in) :: soil_id, lyr_number
-    real(rk) :: tot_depth
-    integer :: lyr
+function lyr_depth(s_id, lyr_n, which) result(z_m)
+    integer, intent(in) :: s_id, lyr_n
+    character(len=*), intent(in) :: which
+    real(rk) :: z_m
 
-    tot_depth = 0._rk
-    do lyr = lyr_number, 1, -1
-        tot_depth = tot_depth + soil_db(soil_id)%thickness(lyr) / 1000._rk ! from mm to m
+    real(rk) :: z_top, z_bot
+    integer :: k
+
+    ! --- bottom depth ---
+    z_bot = 0._rk
+    do k = 1, lyr_n
+        z_bot = z_bot + soil_db(s_id)%thickness(k)
     end do
-end function layer_botm_depth_m
+
+    ! --- top depth ---
+    z_top = z_bot - soil_db(s_id)%thickness(lyr_n)
+
+    select case (trim(lower_case(which)))
+    case ("bottom", "bot", "b")
+        z_m = z_bot
+    case ("top", "t")
+        z_m = z_top
+    case ("center", "centre", "mid", "middle", "c")
+        z_m = 0.5_rk * (z_top + z_bot)
+    case default
+        call loge("layer_depth_m: invalid 'which' = '" // trim(which) // "'")
+    end select
+end function lyr_depth
 
 end module mod_soil

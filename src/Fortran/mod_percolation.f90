@@ -1,20 +1,23 @@
 module mod_percolation
 use mod_databases, only: soil_db, capillary_params_liu
-use mod_utility, only: rk, ftop, itop
+use mod_utility, only: rk, ftop, itop, no_value
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, layer_botm_depth_m
+use mod_soil, only: soil_layer_status, lyr_depth
 implicit none
 private
-public :: percolate, capillary_rise, distribute_cap_rise, darcy_correction
+public :: percolate, capillary_rise, distribute_cap_rise
 
 contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-function percolate(h_lyr, id, ly, h_pond, wtable_z) result(h_perc)
+! v3 addition: applies darcy's law in saturated layers to account for water table and ponding effects
+subroutine percolate(h_lyr, id, ly, h_pond, wtable_z, is_saturated, darcy_q, h_perc)
     real(rk), intent(in) :: h_lyr, h_pond, wtable_z
     integer, intent(in) :: id, ly
+    logical, intent(in) :: is_saturated(:)
+    real(rk), intent(inout) :: darcy_q(:), h_perc
 
-    real(rk) :: h_perc, t_lyr, thickness, t_sat, t_res, k_sat, n_brooks, layer_z
+    real(rk) :: t_lyr, thickness, t_sat, t_res, k_sat, n_brooks
 
     thickness = soil_db(id)%thickness(ly)
     t_sat = soil_db(id)%t_sat(ly)
@@ -24,48 +27,61 @@ function percolate(h_lyr, id, ly, h_pond, wtable_z) result(h_perc)
 
     t_lyr = h_lyr / thickness
 
-    ! Calculates percolation using the original v2 equations
+    ! At residual humidity, there is no percolation
     if (t_lyr <= t_res) then
         h_perc = 0.0
-        return
+
+    ! At saturation, percolation depends on darcy's law
     else if (t_lyr >= t_sat) then
-        h_perc = k_sat
+        darcy_q(:) = darcy_law(h_pond, wtable_z, id, ly, is_saturated)
+        h_perc = darcy_q(ly)
+
+    ! At intermediate moisture, the h_perc = k, where k is a function of k_sat and soil water content
     else
-        h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
+        if (wtable_z*1000._rk <= lyr_depth(id, ly, "bottom")) then ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
+            h_perc = 0._rk                                         ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
+        else
+            h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
+        end if
     end if
 
-    ! Corrects for pond/groundwater influence following Darcy's law
-    layer_z = layer_botm_depth_m(id, ly)
-    if (h_pond > 0 .or. wtable_z < layer_z) then
-        h_perc = h_perc * darcy_correction(h_pond, wtable_z, layer_z, id, ly)
-    end if
+end subroutine percolate
 
-end function percolate
-
-! Water flux through a porous layer depends on the difference of water potential between the two surfaces and the thickness of the layer
-! Here, we only consider the potential difference explained by ponding and groundwater. This way, we:
-!   - keep the v2 percolation equation unaltered in most cases
-!   - improve the model's accuracy on particular cases (e.g. flooded rice) in a physically sound way
-function darcy_correction(h_pond, wtable_z, layer_z, id, ly) result(darcy_k)
-    real(rk), intent(in) :: h_pond, wtable_z, layer_z
+! Calculates the flux (q) through one or more saturated layers
+function darcy_law(h_pond, wtable_z, id, ly, is_saturated) result(darcy_q)
+    real(rk), intent(in) :: h_pond, wtable_z
     integer, intent(in) :: id, ly
+    logical, intent(in) :: is_saturated(:)
 
-    real(rk) darcy_k, h_pond_eff, h_wtable_eff, thickness
-    logical :: is_pond_connected
+    real(rk) :: darcy_q(size(is_saturated))
+    integer :: i
+    integer :: top_ly, bot_ly ! top and bottom layers of the saturated block (are the same if only one layer is saturated)
+    real(rk) :: z_top, z_bot ! heads' elevation terms (mm)
+    real(rk) :: p_top, p_bot ! heads' pressure terms (mm)
 
-    ! checks whether pond is hydraulically connected to the layer
-    ! (i.e. the layer and any layer above it are saturated, or very close to saturation)
-    is_pond_connected = .false.
-    if (ly <= 2) is_pond_connected = .true. ! todo: temporary cheat; is_pond_connected should be calculated outside this function and passed as argument
-    h_pond_eff = merge(h_pond, 0._rk, is_pond_connected)
+    top_ly = ly
+    bot_ly = ly
 
-    ! How much the water table is above the layer's bottom (mm)
-    h_wtable_eff = max((layer_z - wtable_z) * 1000._rk, 0._rk)
+    ! Looks for additional saturated layers below the current one
+    do i = top_ly, soil_db(id)%num_layers
+        if (is_saturated(i)) then
+            bot_ly = i
+        else
+            exit
+        end if
+    end do
 
-    thickness = soil_db(id)%thickness(ly)
-    darcy_k = max(0._rk, 1._rk + (h_pond_eff - h_wtable_eff)/thickness)
+    z_bot = 0 ! reference height set at the bottom of the contiguous "block" of layers
+    z_top = lyr_depth(id, bot_ly, "bottom") ! --> z_top > z_bot
 
-end function darcy_correction
+    p_top = merge(h_pond, 0._rk, top_ly == 1)
+    p_bot = max(z_top - wtable_z*1000._rk, 0._rk)
+
+    darcy_q = no_value ! initialize the whole array as no_value
+    darcy_q(top_ly:bot_ly) = ((z_top + p_top) - (z_bot + p_bot)) /                                       & !<-- numerator
+                           & sum (soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly)) !<-- denominator
+
+end function darcy_law
 
 ! Capillary rise model reference:
 !   Liu, Pereira, Fernando, 2006
