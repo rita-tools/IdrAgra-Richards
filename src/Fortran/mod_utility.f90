@@ -11,7 +11,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
         & split_into_tokens, parse_input_line, count_string_elements, splice_real, ftoa, itoa, btoa, add_to_array,      &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math, &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real, &
-        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -186,6 +186,33 @@ pure function cumsum(a) result (r)
     integer :: i
     r(:) = [(sum(a(1:i)), i=1, size(a))]
 end function cumsum
+
+! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt, wtable.txt...).
+! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
+! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
+function import_time_series(sim_length, tot_cells, path, file_name, is_reckless) result(ts)
+    integer, intent(in) :: sim_length, tot_cells
+    character(len=*), intent(in) :: path, file_name
+    logical, intent(in) :: is_reckless
+    real(rk), allocatable :: ts (:,:)
+    integer :: unit, ios, i
+    character(256) :: full_path
+
+    full_path = trim(path)//trim(file_name)
+    call open_input_file(full_path, is_reckless, unit)
+
+    allocate(ts(sim_length, tot_cells))
+
+    do i = 1, sim_length
+        read(unit, *, iostat=ios) ts(i, :) ! copy the entire row of the file into row "i" of the array
+        if (ios /= 0) then
+            call loge('unexpectedly reached the end of file "'//trim(file_name)//'" at line '//itop(i)//'. &
+                     &Check that it covers the entire simulation period (expected entries: '//itoa(sim_length)//').')
+            call pause_and_stop
+        end if
+    end do
+    close (unit)
+end function import_time_series
 
 ! From cropcoeff_v4
 subroutine resize_1d_array_real(array, new_size)

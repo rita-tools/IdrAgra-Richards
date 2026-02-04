@@ -17,6 +17,7 @@ use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
 use mod_interop_init, only: w_ts, & ! weather time series, containing all weather data for the simulation period
                           & c_ts, & ! crop time series, containing phenological data for the simulation period (updated daily)
+                          & wtab_ts, & ! water table time series, containing water table depth data for the simulation period (if read in input)
                           & soil, & ! current soil status
                           & cell    ! cell information (basic info + ids to look up databases)
 use iso_c_binding
@@ -61,7 +62,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     if (opts%needs_modflow_sim) then
         cell(:)%wtable_z = wtable_modflow(:)
     else
-        cell(:)%wtable_z = 5._rk ! todo: temporary test. Eventually add reading from file
+        cell(:)%wtable_z = wtab_ts(d, :)
     end if
 
     if (warming_up .and. d > opts%warmup_days) then

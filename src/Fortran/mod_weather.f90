@@ -1,6 +1,6 @@
 module mod_weather
-use mod_utility, only: rk, pi, pause_and_stop, open_input_file, no_value, itop, split_into_tokens
-use mod_spacetime, only: date, update_doy
+use mod_utility, only: rk, pi, open_input_file, no_value, itop, split_into_tokens, import_time_series
+use mod_spacetime, only: update_doy
 use mod_settings, only: paths, arg, opts, pars
 use mod_logger, only: loge, logw, logi
 implicit none
@@ -28,41 +28,14 @@ subroutine read_weather_ts(weather_ts)
     sim_length = opts%sim_length
     tot_cells = opts%tot_cells
 
-    weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max)
-    weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min)
-    weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_max)
-    weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_min)
-    weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rad)
-    weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%wind)
-    weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rain)
+    weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max, arg%reckless)
+    weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min, arg%reckless)
+    weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_max, arg%reckless)
+    weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_min, arg%reckless)
+    weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rad, arg%reckless)
+    weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%wind, arg%reckless)
+    weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rain, arg%reckless)
 end subroutine read_weather_ts
-
-! todo: this is generic in structure; consider moving to mod_utility. Could be used to import some crop_ts if flagged as to be read from file.
-! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt).
-! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
-! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
-function import_time_series(sim_length, tot_cells, path, file_name) result(ts)
-    integer, intent(in) :: sim_length, tot_cells
-    character(len=*), intent(in) :: path, file_name
-    real(rk), allocatable :: ts (:,:)
-    integer :: unit, ios, i
-    character(256) :: full_path
-
-    full_path = trim(path)//trim(file_name)
-    call open_input_file(full_path, arg%reckless, unit)
-
-    allocate(ts(sim_length, tot_cells)) !todo? consider allocating more space to allow weather forecasting after end date
-
-    do i = 1, sim_length
-        read(unit, *, iostat=ios) ts(i, :) ! copy the entire row of the file into row "i" of the array
-        if (ios /= 0) then
-            call loge('unexpectedly reached the end of file "'//trim(file_name)//'". &
-                     &Check that it covers the entire simulation period.')
-            call pause_and_stop
-        end if
-    end do
-    close (unit)
-end function import_time_series
 
 subroutine calc_et0(latitude, altitude, weather)
     real(rk), intent(in) :: latitude(:), altitude(:)

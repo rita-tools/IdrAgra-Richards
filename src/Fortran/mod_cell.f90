@@ -1,5 +1,5 @@
 module mod_cell
-use mod_utility, only: rk, no_value_i
+use mod_utility, only: rk
 use mod_logger, only: loge, logw, logi
 implicit none
 private

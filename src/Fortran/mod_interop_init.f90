@@ -1,6 +1,6 @@
 module mod_interop_init
 use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
-use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, &
+use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, import_time_series, &
                      & open_input_file, split_into_tokens, clean_whitespace, array_to_string
 use mod_technical, only: get_os_information, c_to_f_string
 use mod_runoff, only: load_cn_table
@@ -16,12 +16,13 @@ use iso_c_binding
 use mod_output, only: prepare_output_files
 implicit none
 private
-public :: initialize_sim, soil_status, print_initial_condition, print_parameters, w_ts, c_ts, soil, cell
+public :: initialize_sim, soil_status, print_initial_condition, print_parameters, w_ts, c_ts, soil, cell, wtab_ts
 
 type(weather_time_series) :: w_ts
 type(crop_time_series) :: c_ts
 type(soil_status), allocatable :: soil(:)
 type(cell_information), allocatable :: cell(:)
+real(rk), allocatable :: wtab_ts(:,:)
 
 contains
 
@@ -100,6 +101,9 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     ! fills the cn_table variable (local to mod_runoff)
     call load_cn_table() ! todo: eventually read from file, to allow user edits
 
+    ! imports water table measured data
+    wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
+
     ! sets starting conditions for each cell
     print *, ''
     call logi('Setting initial moisture condition...')
@@ -113,7 +117,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call logi('Decision tables successfully imported!')
 
     ! Pads data for warmup period if needed
-    if (opts%needs_warmup) call pad_data_for_warmup(w_ts, c_ts)
+    if (opts%needs_warmup) call pad_data_for_warmup(w_ts, c_ts, wtab_ts)
 
     ! Runs a barebones version of update_crop_status to have a reasonable crop status on the first day of simulation
     call set_starting_crops(cell, w_ts%temp_max, w_ts%temp_min, c_ts)
@@ -288,9 +292,10 @@ subroutine import_cell_info
 
 end subroutine import_cell_info
 
-subroutine pad_data_for_warmup(weather_ts, crop_ts)
+subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts)
     type(weather_time_series), intent(inout) :: weather_ts
     type(crop_time_series), intent(inout) :: crop_ts
+    real(rk), allocatable, intent(inout) :: wtable_ts(:,:)
     integer :: pad
 
     pad = opts%warmup_days
@@ -306,7 +311,7 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(weather_ts%rad,      pad)
     call pad_2d(weather_ts%et0,      pad)
 
-    ! Pads crop time series arrays (not yet initialized - just increase their size)
+    ! Pads crop time series arrays (not yet initialized - this just increases their size)
     call pad_2d(crop_ts%id,         pad)
     call pad_2d(crop_ts%root_z,     pad)
     call pad_2d(crop_ts%lai,        pad)
@@ -316,6 +321,11 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts)
     call pad_2d(crop_ts%gdd,        pad)
     call pad_2d(crop_ts%is_growing, pad)
     call pad_2d(crop_ts%vern_days,  pad)
+
+    ! Pads the water table measured data (if present)
+    if (opts%wtable_is_measured) then
+        call pad_2d(wtable_ts, pad)
+    end if
 
     call logi('Padding complete!')
 end subroutine pad_data_for_warmup

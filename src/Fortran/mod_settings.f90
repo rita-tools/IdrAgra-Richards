@@ -49,6 +49,9 @@ type file_paths
     character(len=32) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
     character(len=32) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
     character(len=32) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
+
+    character(len=128) :: wtab_fold ! Path to the water table input folder (from wd)
+    character(len=32) :: wtable     ! Name of the water table depth file (located in wtab_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -72,6 +75,7 @@ type simulation_options
     logical :: print_warmup = .false.       ! if .true., prints outputs relative to the warmup period.
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
     logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
+    logical :: wtable_is_measured = .false. ! if .true., water table depth is read from input files instead of being provided by MODFLOW.
     logical :: cap_rise_is_enabled = .false.! if .true., will calculate capillary rise from the water table (needs water table depth data, calculated by modflow or given as input)
     character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' ! which cell balance files to print
     logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
@@ -234,8 +238,10 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             ! ########## Options ##########
             case('mode')
                 call assign_value(val, opt%sim_mode)
-            case('needs_modflow_sim')
+            case('needs_modflow_sim', 'use_modflow', 'use_modflow_sim')
                 call assign_value(val, opt%needs_modflow_sim)
+            case('use_measured_wtable')
+                call assign_value(val, opt%wtable_is_measured)
             case('enable_cap_rise', 'capillary_rise', 'cap_rise', 'cap_rise_is_enabled', 'capillaryflag')
                 call assign_value(val, opts%cap_rise_is_enabled)
             case('startdate')
@@ -332,19 +338,20 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%land_db
             case('cellinfo')
                 read(val, *, iostat=ios) pth%cell_info
-            case('maxhumidity')
+                pth%cell_info = replace_str(pth%cell_info, "\\", delimiter)
+            case('maxhumidity', 'max_hum')
                 read(val, *, iostat=ios) pth%hum_max
-            case('minhumidity')
+            case('minhumidity', 'min_hum')
                 read(val, *, iostat=ios) pth%hum_min
-            case('radiation')
+            case('radiation', 'rad')
                 read(val, *, iostat=ios) pth%rad
             case('rain')
                 read(val, *, iostat=ios) pth%rain
-            case('maxtemperature')
+            case('maxtemperature', 'max_temp')
                 read(val, *, iostat=ios) pth%temp_max
-            case('mintemperature')
+            case('mintemperature', 'min_temp')
                 read(val, *, iostat=ios) pth%temp_min
-            case('windspeed')
+            case('windspeed', 'wind', 'wind_speed')
                 read(val, *, iostat=ios) pth%wind
             case('irrmethfilename')
                 read(val, *, iostat=ios) pth%irr_methods_list
@@ -352,10 +359,16 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%no_crop
             case('initconditionfile')
                 read(val, *, iostat=ios) pth%init_condition
-            case('co2concfile')
+            case('co2concfile', 'co2_conc_file', 'co2_conc')
                 read(val, *, iostat=ios) pth%co2_conc
             case('decisiontables')
                 read(val, *, iostat=ios) pth%dtbls
+                pth%dtbls = replace_str(pth%dtbls, "\\", delimiter)
+            case('wtable_path', 'wtablepath')
+                read(val, *, iostat=ios) pth%wtab_fold
+                pth%wtab_fold = replace_str(pth%wtab_fold, "\\", delimiter)
+            case('wtable_file', 'wtablefile')
+                read(val, *, iostat=ios) pth%wtable
             case default
         end select
     end do

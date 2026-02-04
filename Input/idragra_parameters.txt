@@ -24,10 +24,9 @@ EndDate   = 2020-12-31
  	# Mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
 Mode = 2
 
-# needs_modflow_sim: whether to simulate groundwater flow through a dedicated Modflow simulation [T F] (T=true, F= false)
-needs_modflow_sim = T
-
-enable_cap_rise = T # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
+use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated Modflow simulation
+use_measured_wtable = T  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
+enable_cap_rise = T 	 # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01
@@ -54,15 +53,10 @@ NeedsWarmup = T
  	#		     If left blank, all soil layers are set to field capacity.
  	InitConditionFile = initial_condition.txt
 
-FixedCanopyRes: switch, choose how to set the canopy resistance parameter [T F] (T=true, F= false)
- 	# FixedCanopyRes = T --> use a fixed value for canopy resistance (see parameters below)
-	# FixedCanopyRes = F --> calculate yearly based on co2 concentration (needs additional file)
+FixedCanopyRes: switch, choose how to set the canopy resistance parameter [T/F]
+ 	# FixedCanopyRes = T --> use a fixed value for canopy resistance (specify parameter below)
+	# FixedCanopyRes = F --> calculate yearly based on co2 concentration (specify file below)
 FixedCanopyres = F
-
-	# if F, specify:
- 	# CO2ConcFile: Name of the file which stores the co2 concentration for each year.
- 	#		     Located in the weather directory.
- 	CO2ConcFile = CO2_conc.txt
 
 ########## Parameters ##########
 
@@ -90,18 +84,22 @@ IrrigationPath = Input\\Irrigation\\
 UnitsPath      = Input\\Irrigation\\Units\\
 CropsPath      = Input\\Crop\\
 
+wtable_path    = Input\\                # required if use_measured_wtable = T
+Wtable_file    = wtable.txt		# required if use_measured_wtable = T
+
 SoilDB         = soil_db.txt		# Located within SoilPath
 LandDB         = landuse_db.txt		# Located within LandusePath
 CellInfo       = Input\\cell_info.txt
 
 # Weather variables file names
-MaxHumidity    = hum_max.txt
-MinHumidity    = hum_min.txt
-MaxTemperature = temp_max.txt
-MinTemperature = temp_min.txt
-Rain           = rain.txt
-Radiation      = rad.txt
-WindSpeed      = wind.txt
+max_hum        = hum_max.txt
+min_hum        = hum_min.txt
+max_temp       = temp_max.txt
+min_temp       = temp_min.txt
+rain           = rain.txt
+radiation      = rad.txt
+wind_speed     = wind.txt
+CO2_conc       = CO2_conc.txt
 
 DecisionTables = Input\\decision_table.txt
 
