@@ -7,7 +7,7 @@ use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_percolation, only: percolate, capillary_rise, distribute_cap_rise
+use mod_percolation, only: percolate, capillary_rise, distribute_cap_rise, set_darcy_fluxes
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log
 use mod_decision_tables, only: consult_decision_table
@@ -102,8 +102,8 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
         h_perc_out = 0._rk
 
-        darcy_q(:) = no_value ! resets darcy fluxes
         call check_saturation_status(lyr(:), s_id, is_saturated)
+        call set_darcy_fluxes(h_pond, wtable_z, s_id, is_saturated(:), darcy_q(:))
 
         if (opts%cap_rise_is_enabled) then
             h_cap_rise = capillary_rise(root_z, wtable_z, h_et0_24(hr), h_et0_24(hr)*kc_b, &
@@ -318,13 +318,12 @@ subroutine iterate_lyr_balance(hr, h_surf_net, h_et0, surplus,                  
 
         ! Deals with percolation (out of the layer)
         ! contrary to v2, percolation is allowed regardless of cap_rise; they are two distinct fluxes.
-        ! in v3, if one or more layers are saturated, h_perc equals the flux calculated through darcy's law for the saturated block;
-        ! the value is set in percolate() for the first saturated layer and any adjacent saturated layer below it, and is stored in darcy_q(:).
-        if (darcy_q(lyr_n) == no_value) then
-            call percolate(h_mean, s_id, lyr_n, h_pond_new, wtable_z, is_saturated, darcy_q, h_perc)
-            h_perc_out = h_perc / fr
+        ! in v3, if one or more layers are saturated, h_perc equals the flux calculated through darcy's law for the saturated block (set at the beginning of each hour)
+        if (is_saturated(lyr_n)) then
+            h_perc_out = min(darcy_q(lyr_n) / fr, h_mean - h_res)
         else
-            h_perc_out = darcy_q(lyr_n) / fr
+            call percolate(h_mean, s_id, lyr_n, wtable_z, h_perc)
+            h_perc_out = h_perc / fr
         end if
 
         ! Solves the balance equation, updating h_new

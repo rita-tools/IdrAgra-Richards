@@ -5,17 +5,15 @@ use mod_logger, only: logi, logw, loge
 use mod_soil, only: soil_layer_status, lyr_depth
 implicit none
 private
-public :: percolate, capillary_rise, distribute_cap_rise
+public :: percolate, capillary_rise, distribute_cap_rise, set_darcy_fluxes
 
 contains
 
 ! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-! v3 addition: applies darcy's law in saturated layers to account for water table and ponding effects
-subroutine percolate(h_lyr, id, ly, h_pond, wtable_z, is_saturated, darcy_q, h_perc)
-    real(rk), intent(in) :: h_lyr, h_pond, wtable_z
+subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
+    real(rk), intent(in) :: h_lyr, wtable_z
     integer, intent(in) :: id, ly
-    logical, intent(in) :: is_saturated(:)
-    real(rk), intent(inout) :: darcy_q(:), h_perc
+    real(rk), intent(out) :: h_perc
 
     real(rk) :: t_lyr, thickness, t_sat, t_res, k_sat, n_brooks
 
@@ -31,10 +29,10 @@ subroutine percolate(h_lyr, id, ly, h_pond, wtable_z, is_saturated, darcy_q, h_p
     if (t_lyr <= t_res) then
         h_perc = 0.0
 
-    ! At saturation, percolation depends on darcy's law
+    ! At saturation, percolation equals k_sat* 
+    ! (*or: depends on darcy's law, if the layer was saturated at the beginning of the hour)
     else if (t_lyr >= t_sat) then
-        darcy_q(:) = darcy_law(h_pond, wtable_z, id, ly, is_saturated)
-        h_perc = darcy_q(ly)
+        h_perc = k_sat
 
     ! At intermediate moisture, the h_perc = k, where k is a function of k_sat and soil water content
     else
@@ -47,29 +45,46 @@ subroutine percolate(h_lyr, id, ly, h_pond, wtable_z, is_saturated, darcy_q, h_p
 
 end subroutine percolate
 
-! Calculates the flux (q) through one or more saturated layers
-function darcy_law(h_pond, wtable_z, id, ly, is_saturated) result(darcy_q)
+subroutine set_darcy_fluxes(h_pond, wtable_z, s_id, is_saturated, darcy_q)
     real(rk), intent(in) :: h_pond, wtable_z
-    integer, intent(in) :: id, ly
+    integer, intent(in) :: s_id
     logical, intent(in) :: is_saturated(:)
+    real(rk), intent(out) :: darcy_q(:)
 
-    real(rk) :: darcy_q(size(is_saturated))
-    integer :: i
-    integer :: top_ly, bot_ly ! top and bottom layers of the saturated block (are the same if only one layer is saturated)
+    integer :: ly, bot, n_lyrs
+
+    darcy_q(:) = no_value
+    n_lyrs = size(is_saturated)
+    ly = 1
+    do while (ly <= n_lyrs)
+        if (.not. is_saturated(ly)) then
+            ly = ly + 1
+            cycle
+        end if
+
+        ! ly is top of a saturated block; find bottom
+        bot = ly
+        do
+            if (bot >= n_lyrs) exit
+            if (.not. is_saturated(bot+1)) exit
+            bot = bot + 1
+        end do
+
+        ! compute flux for this block
+        darcy_q(ly:bot) = darcy_law(h_pond, wtable_z, s_id, ly, bot)
+
+        ly = bot + 1
+    end do
+end subroutine
+
+! Calculates the flux (q) through one or more saturated layers
+function darcy_law(h_pond, wtable_z, id, top_ly, bot_ly) result(darcy_q)
+    real(rk), intent(in) :: h_pond, wtable_z
+    integer, intent(in) :: id, top_ly, bot_ly
+    real(rk) :: darcy_q
+
     real(rk) :: z_top, z_bot ! heads' elevation terms (mm)
     real(rk) :: p_top, p_bot ! heads' pressure terms (mm)
-
-    top_ly = ly
-    bot_ly = ly
-
-    ! Looks for additional saturated layers below the current one
-    do i = top_ly, soil_db(id)%num_layers
-        if (is_saturated(i)) then
-            bot_ly = i
-        else
-            exit
-        end if
-    end do
 
     z_bot = 0 ! reference height set at the bottom of the contiguous "block" of layers
     z_top = lyr_depth(id, bot_ly, "bottom") ! --> z_top > z_bot
@@ -77,10 +92,8 @@ function darcy_law(h_pond, wtable_z, id, ly, is_saturated) result(darcy_q)
     p_top = merge(h_pond, 0._rk, top_ly == 1)
     p_bot = max(z_top - wtable_z*1000._rk, 0._rk)
 
-    darcy_q = no_value ! initialize the whole array as no_value
-    darcy_q(top_ly:bot_ly) = ((z_top + p_top) - (z_bot + p_bot)) /                                       & !<-- numerator
-                           & sum (soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly)) !<-- denominator
-
+    darcy_q = ((z_top + p_top) - (z_bot + p_bot)) /                                       & !<-- numerator
+            & sum (soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly)) !<-- denominator
 end function darcy_law
 
 ! Capillary rise model reference:
