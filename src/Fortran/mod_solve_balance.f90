@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_soil, only: soil_layer_status
-use mod_settings, only: pars, arg, opts
+use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
@@ -123,7 +123,7 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
                                     & h_et0_24(hr), h_e_24(hr), h_perc_out,                     &!<--water out
                                     & kc_b, kc_max, p_raw, h_inf_24(hr), surplus                )!<--misc
 
-            if (surplus > 0._rk) call push_up_excess_water(surplus, h_pond, lyr_n, s_id, lyr(:), date, cell, hr)
+            ! if (surplus > 0._rk) call push_up_excess_water(surplus, h_pond, lyr_n, s_id, lyr(:), date, cell, hr)
 
             ! call drain_pond(...) future: implement hourly drainage
 
@@ -511,7 +511,7 @@ subroutine push_up_excess_water(surplus, h_pond, lyr_n, s_id, lyr, date, cell, h
 
         if (surplus == 0._rk) exit
 
-        if (surplus >= 0.05_rk) then
+        if (surplus >= 0.05_rk .and. is_control_cell(cell)) then
             call logw("excess water from layer"//itop(lyr_n)//"couldn't fit into layer"//itop(dest_lyr)//"."// &
                     &" Pushing"//ftop(surplus)//"mm upwards.", date, cell, hour=hr)
         end if

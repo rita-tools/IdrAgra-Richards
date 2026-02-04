@@ -288,7 +288,7 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             case('warmupyears')
                 if (.not. opt%needs_warmup) cycle ! keeps warmup_years = 0
                 call assign_value(val, opt%warmup_years)
-            case('printwarmup')
+            case('printwarmup', 'print_warmup')
                 call assign_value(val, opt%print_warmup)
             case('fixedcanopyres')
                 call assign_value(val, opt%is_canopy_res_fixed)

@@ -190,11 +190,12 @@ end function cumsum
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt, wtable.txt...).
 ! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
 ! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
+! todo: eventually turn this into a subroutine that fills an existing (passed) array instead of returning a new one. Good for performance + safety.
 function import_time_series(sim_length, tot_cells, path, file_name, is_reckless) result(ts)
     integer, intent(in) :: sim_length, tot_cells
     character(len=*), intent(in) :: path, file_name
     logical, intent(in) :: is_reckless
-    real(rk), allocatable :: ts (:,:)
+    real(rk), allocatable :: ts(:,:)
     integer :: unit, ios, i
     character(256) :: full_path
 
@@ -211,7 +212,8 @@ function import_time_series(sim_length, tot_cells, path, file_name, is_reckless)
             call pause_and_stop
         end if
     end do
-    close (unit)
+
+    close(unit)
 end function import_time_series
 
 ! From cropcoeff_v4
@@ -862,13 +864,13 @@ subroutine open_input_file(path, reckless, unit)
 
     inquire(file=path, exist=exists)
     if (.not. exists) then
-        call loge('Input file not found at '//trim(path)//'. Is this path correct?')
+        call loge('Input file not found at '//trim(path)//'. Is this path correct? Check your main settings file')
         call pause_and_stop()
     end if
 
     open(newunit=unit, file=path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
-        call loge("Input file: "//trim(path)//" exists but can't be opened.")
+        call loge("Input  file: "//trim(path)//" exists but can't be opened.")
         call pause_and_stop()
     end if
 

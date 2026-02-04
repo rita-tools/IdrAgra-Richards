@@ -102,7 +102,13 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call load_cn_table() ! todo: eventually read from file, to allow user edits
 
     ! imports water table measured data
-    wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
+    if (opts%wtable_is_measured) then
+        print *, ''
+        call logi('Importing water table time series...')
+        allocate(wtab_ts(opts%sim_length, opts%tot_cells))
+        wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
+        call logi('Water table time series successfully imported!')
+    end if
 
     ! sets starting conditions for each cell
     print *, ''

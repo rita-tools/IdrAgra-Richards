@@ -25,8 +25,8 @@ EndDate   = 2020-12-31
 Mode = 2
 
 use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated Modflow simulation
-use_measured_wtable = T  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
-enable_cap_rise = T 	 # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
+use_measured_wtable = F  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
+enable_cap_rise = F 	 # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01
@@ -35,7 +35,7 @@ EndIrrSeason   = 2020-12-31
 
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
-ControlCells = 6
+ControlCells = 6 4
 
 # NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
  	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
@@ -92,14 +92,14 @@ LandDB         = landuse_db.txt		# Located within LandusePath
 CellInfo       = Input\\cell_info.txt
 
 # Weather variables file names
-max_hum        = hum_max.txt
-min_hum        = hum_min.txt
-max_temp       = temp_max.txt
-min_temp       = temp_min.txt
-rain           = rain.txt
-radiation      = rad.txt
-wind_speed     = wind.txt
-CO2_conc       = CO2_conc.txt
+max_hum        = hum_max.txt		# Located within WeatherPath
+min_hum        = hum_min.txt		# Located within WeatherPath
+max_temp       = temp_max.txt		# Located within WeatherPath
+min_temp       = temp_min.txt		# Located within WeatherPath
+rain           = rain.txt		# Located within WeatherPath
+radiation      = rad.txt		# Located within WeatherPath
+wind_speed     = wind.txt		# Located within WeatherPath
+CO2_conc       = CO2_conc.txt		# Located within WeatherPath, required if FixedCanopyres = F
 
 DecisionTables = Input\\decision_table.txt
 
@@ -124,4 +124,6 @@ csvSeparator = ;
 print_cell_balance_files = control
 
 # print_full_balance_file: whether to print an output file containing the daily balance for every cell [T/F]
-print_full_balance_file = T
+print_full_balance_file = F
+
+print_warmup = F	# wheter to produce output files during the warmup period [T/F]

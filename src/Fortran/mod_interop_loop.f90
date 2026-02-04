@@ -61,8 +61,10 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
     if (opts%needs_modflow_sim) then
         cell(:)%wtable_z = wtable_modflow(:)
-    else
+    else if (opts%wtable_is_measured) then
         cell(:)%wtable_z = wtab_ts(d, :)
+    else
+        cell(:)%wtable_z = huge(0._rk) ! super deep water table
     end if
 
     if (warming_up .and. d > opts%warmup_days) then

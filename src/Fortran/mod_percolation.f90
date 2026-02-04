@@ -172,7 +172,7 @@ subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
 
     do i = 1, size(lyr)
         tot_depth = tot_depth + soil_db(s_id)%thickness(i)
-        if (root_z <= tot_depth) then
+        if (root_z*1000._rk <= tot_depth) then
             bottom_lyr = max(i - 1, 1)
             exit
         end if
