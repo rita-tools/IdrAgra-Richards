@@ -15,6 +15,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/.vscode/launch_idragra_debugger.py", // relies on a small python script to make sure the debugger launches from the correct directory
       "cwd": "${workspaceFolder}",
+
       "console": "integratedTerminal",
       "justMyCode": false,
 
@@ -23,6 +24,9 @@
       "args": ["--role", "idragra", "-r"], // can add args like "-reckless", "-verbose", etc. (as well as the short versions; -r, -v...)
 
       "env": {
+      // change this to where you want IdrAgra to run from (i.e. where your input files are):
+      "IDRAGRA_DATA_ROOT": "C:/Users/Soffi/Desktop/risaia_v3", // "${workspaceFolder}", "C:/Users/Soffi/Desktop/risaia_v3",
+
         "IDRAGRA_INPROCESS": "1",
         "PYTHONFAULTHANDLER": "1",
         "MPLBACKEND": "Agg", // fixes matplotlib issues when adding breakpoints to python code
