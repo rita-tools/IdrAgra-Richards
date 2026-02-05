@@ -28,6 +28,7 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
     ! At residual humidity, there is no percolation
     if (t_lyr <= t_res) then
         h_perc = 0.0
+        return
 
     ! At saturation, percolation equals k_sat* 
     ! (*or: depends on darcy's law, if the layer was saturated at the beginning of the hour)
@@ -36,12 +37,13 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
 
     ! At intermediate moisture, the h_perc = k, where k is a function of k_sat and soil water content
     else
-        if (wtable_z*1000._rk <= lyr_depth(id, ly, "bottom")) then ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
-            h_perc = 0._rk                                         ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
-        else
-            h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
-        end if
+        h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
+
     end if
+
+    ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
+    ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
+    if (wtable_z*1000._rk <= lyr_depth(id, ly, "bottom")) h_perc = 0._rk 
 
 end subroutine percolate
 
@@ -62,7 +64,7 @@ subroutine set_darcy_fluxes(h_pond, wtable_z, s_id, is_saturated, darcy_q)
             cycle
         end if
 
-        ! ly is top of a saturated block; find bottom
+        ! ly is the top of a saturated block; find bottom (equals top if only one layer is saturated)
         bot = ly
         do
             if (bot >= n_lyrs) exit
