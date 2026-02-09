@@ -21,7 +21,7 @@
 
       // Debugger launches only the idragra role: needs editing if modflow or the general python structure are to be debugged
       "subProcess": false,
-      "args": ["--role", "idragra", "-r"], // can add args like "-reckless", "-verbose", etc. (as well as the short versions; -r, -v...)
+      "args": ["--role", "idragra", "-r", "-v"], // can add args like "-reckless", "-verbose", etc. (as well as the short versions; -r, -v...)
 
       "env": {
       // change this to where you want IdrAgra to run from (i.e. where your input files are):

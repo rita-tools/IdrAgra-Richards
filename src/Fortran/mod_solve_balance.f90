@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db
-use mod_soil, only: soil_layer_status, lyr_depth
+use mod_soil, only: soil_layer_status, lyr_depth_mm
 use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
@@ -35,8 +35,8 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: lyr_n, hr
-    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain, h_cap_rise, surplus, h_perc_max_next, perc_cap_hour
-    real(rk) :: h_rain_ground, h_irr_above, h_irr_ground, h_perc_in, h_perc_out, darcy_q(size(lyr)), h_free_next
+    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain, h_cap_rise, surplus, perc_cap_hour
+    real(rk) :: h_rain_ground, h_irr_above, h_irr_ground, h_perc_in, h_perc_out, darcy_q(size(lyr))
     logical :: is_a_dry_but_closed_paddy, is_saturated(size(lyr))
 
     ! ########## Daily part ##########
@@ -102,7 +102,7 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
 
         h_perc_out = 0._rk
 
-        call check_saturation_status(lyr(:), s_id, is_saturated)
+        call check_saturation_status(lyr(:), s_id, wtable_z, is_saturated)
         call set_darcy_fluxes(h_pond, wtable_z, s_id, is_saturated(:), darcy_q(:))
 
         if (opts%cap_rise_is_enabled) then
@@ -508,18 +508,22 @@ subroutine drain_pond(slope, cell_area, h_pond, h_drain,                        
     h_pond = h_pond - h_drain
 end subroutine drain_pond
 
-subroutine check_saturation_status(lyr, s_id, is_saturated)
+subroutine check_saturation_status(lyr, s_id, wtable_z, is_saturated)
     type(soil_layer_status), intent(in) :: lyr(:)
     integer, intent(in) :: s_id
+    real(rk), intent(in) :: wtable_z
     logical, intent(out) :: is_saturated(size(lyr))
 
     integer :: i
     real(rk) :: h_sat, h_fc
+    logical :: is_submerged
 
     do i = 1, size(lyr)
         h_sat = soil_db(s_id)%t_sat(i) * soil_db(s_id)%thickness(i)
         h_fc = soil_db(s_id)%t_fc(i) * soil_db(s_id)%thickness(i)
-        if (lyr(i)%h_ >= h_sat * 0.99_rk .and. lyr(i)%h_ >= h_fc) then ! todo: define an editable tolerance threshold
+        is_submerged = .false.
+        if (wtable_z * 1000._rk <= lyr_depth_mm(s_id, i, "top")) is_submerged = .true.
+        if (lyr(i)%h_ >= h_sat * 0.99_rk .and. lyr(i)%h_ >= h_fc .or. is_submerged) then ! todo: define an editable tolerance threshold
             is_saturated(i) = .true.
         else
             is_saturated(i) = .false.
@@ -539,7 +543,7 @@ subroutine calc_percolation_cap(s_id, lyr_n, lyr, wtable_z, darcy_q, perc_cap_ho
     integer :: n_lyrs, next
     real(rk) :: h_sat_next, h_next, free_next
     real(rk) :: perc_max_next
-    real(rk) :: next_bottom_mm
+    real(rk) :: next_bottom_mm, next_top_mm
 
     n_lyrs = size(lyr)
     perc_cap_hour = huge(1._rk)    ! no cap by default
@@ -560,8 +564,9 @@ subroutine calc_percolation_cap(s_id, lyr_n, lyr, wtable_z, darcy_q, perc_cap_ho
         perc_max_next = soil_db(s_id)%k_sat(next)
 
         ! if the water table is above the bottom of the next layer, percolation is 0
-        next_bottom_mm = lyr_depth(s_id, next, "bottom")
-        if (wtable_z * 1000._rk <= next_bottom_mm) then
+        next_bottom_mm = lyr_depth_mm(s_id, next, "bottom")
+        next_top_mm = lyr_depth_mm(s_id, next, "top")
+        if (wtable_z * 1000._rk <= next_bottom_mm .and. wtable_z * 1000._rk > next_top_mm) then
             perc_max_next = 0._rk
         end if
     end if

@@ -4,7 +4,7 @@ module mod_soil
     use mod_logger, only: logi, logw, loge
     implicit none
     private
-    public :: soil_layer_status, soil_status, lyr_depth
+    public :: soil_layer_status, soil_status, lyr_depth_mm
 
 type soil_layer_status
     real(rk) :: h_                       ! current water content in the layer (mm)
@@ -28,8 +28,8 @@ end type
 contains
 
 ! todo: improve performance?
-! Calculates the total depth (m) at the bottom of a soil layer
-function lyr_depth(s_id, lyr_n, which) result(z_m)
+! Calculates the total depth (m) of a soil layer at its top/bottom/center
+function lyr_depth_mm(s_id, lyr_n, which) result(z_m)
     integer, intent(in) :: s_id, lyr_n
     character(len=*), intent(in) :: which
     real(rk) :: z_m
@@ -56,6 +56,6 @@ function lyr_depth(s_id, lyr_n, which) result(z_m)
     case default
         call loge("layer_depth_m: invalid 'which' = '" // trim(which) // "'")
     end select
-end function lyr_depth
+end function lyr_depth_mm
 
 end module mod_soil

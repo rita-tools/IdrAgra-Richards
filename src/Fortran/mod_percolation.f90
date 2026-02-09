@@ -2,7 +2,7 @@ module mod_percolation
 use mod_databases, only: soil_db, capillary_params_liu
 use mod_utility, only: rk, ftop, itop, no_value
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, lyr_depth
+use mod_soil, only: soil_layer_status, lyr_depth_mm
 implicit none
 private
 public :: percolate, capillary_rise, distribute_cap_rise, set_darcy_fluxes
@@ -43,7 +43,7 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
 
     ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
     ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
-    if (wtable_z*1000._rk <= lyr_depth(id, ly, "bottom")) h_perc = 0._rk 
+    if (wtable_z*1000._rk <= lyr_depth_mm(id, ly, "bottom")) h_perc = 0._rk 
 
 end subroutine percolate
 
@@ -82,20 +82,34 @@ end subroutine
 ! Calculates the flux (q) through one or more saturated layers
 function darcy_law(h_pond, wtable_z, id, top_ly, bot_ly) result(darcy_q)
     real(rk), intent(in) :: h_pond, wtable_z
-    integer, intent(in) :: id, top_ly, bot_ly
+    integer, intent(in)  :: id, top_ly, bot_ly
     real(rk) :: darcy_q
 
-    real(rk) :: z_top, z_bot ! heads' elevation terms (mm)
-    real(rk) :: p_top, p_bot ! heads' pressure terms (mm)
+    real(rk) :: z_top, z_bot       ! Elevation of the block boundaries (mm) (with z=0 at bottom boundary)
+    real(rk) :: p_top, p_bot       ! Pressure heads at the block boundaries (mm)
+    real(rk) :: d_top, d_bot, d_wt ! Depth from surface (mm)
 
-    z_bot = 0 ! reference height set at the bottom of the contiguous "block" of layers
-    z_top = lyr_depth(id, bot_ly, "bottom") ! --> z_top > z_bot
+    ! debug stop
+    if (top_ly == 1 .and. bot_ly == 5) then
+        call logi("Calculating darcy's flux for the entire profile")
+    end if
 
-    p_top = merge(h_pond, 0._rk, top_ly == 1)
-    p_bot = max(z_top - wtable_z*1000._rk, 0._rk)
+    d_wt  = wtable_z * 1000._rk                 ! depth from surface to WT (mm)
+    d_top = lyr_depth_mm(id, top_ly, "top")     ! depth from surface (mm)
+    d_bot = lyr_depth_mm(id, bot_ly, "bottom")  ! depth from surface (mm)
 
-    darcy_q = ((z_top + p_top) - (z_bot + p_bot)) /                                       & !<-- numerator
-            & sum (soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly)) !<-- denominator
+    z_bot = 0._rk ! Reference elevation
+    z_top = d_bot - d_top ! elevation == block thickness (mm)
+
+    if (top_ly == 1) then
+        p_top = h_pond                          ! pond pressure at surface (mm)
+    else
+        p_top = max(d_top - d_wt, 0._rk)        ! WT-derived pressure (mm)
+    end if
+    p_bot = max(d_bot - d_wt, 0._rk)            ! WT-derived pressure at bottom (mm)
+
+    darcy_q = ((z_top + p_top) - (z_bot + p_bot)) / &
+              sum( soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly) )
 end function darcy_law
 
 ! Capillary rise model reference:
