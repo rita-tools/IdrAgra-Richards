@@ -77,7 +77,7 @@ type simulation_options
     logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
     logical :: wtable_is_measured = .false. ! if .true., water table depth is read from input files instead of being provided by MODFLOW.
     logical :: cap_rise_is_enabled = .false.! if .true., will calculate capillary rise from the water table (needs water table depth data, calculated by modflow or given as input)
-    character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' ! which cell balance files to print
+    character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' - which cell balance files to print
     logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
 
     ! filled at runtime

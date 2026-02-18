@@ -30,8 +30,8 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
         h_perc = 0.0
         return
 
-    ! At saturation, percolation equals k_sat* 
-    ! (*or: depends on darcy's law, if the layer was saturated at the beginning of the hour)
+    ! At saturation, percolation equals k_sat*
+    ! (*or: depends on darcy's law, if the layer was already saturated at the beginning of the hour)
     else if (t_lyr >= t_sat) then
         h_perc = k_sat
 
@@ -89,6 +89,13 @@ function darcy_law(h_pond, wtable_z, id, top_ly, bot_ly) result(darcy_q)
     real(rk) :: p_top, p_bot       ! Pressure heads at the block boundaries (mm)
     real(rk) :: d_top, d_bot, d_wt ! Depth from surface (mm)
 
+    real(rk) :: d_bot_eff          ! Effective bottom depth for Darcy (mm): WT if within block, else d_bot
+    real(rk) :: resistance         ! Sum(thickness/k) from top_ly down to effective bottom (d_bot_eff)
+
+    integer  :: ly
+    real(rk) :: ly_top, ly_bot
+    real(rk) :: thick_part
+
     ! debug stop
     if (top_ly == 1 .and. bot_ly == 5) then
         call logi("Calculating darcy's flux for the entire profile")
@@ -98,18 +105,49 @@ function darcy_law(h_pond, wtable_z, id, top_ly, bot_ly) result(darcy_q)
     d_top = lyr_depth_mm(id, top_ly, "top")     ! depth from surface (mm)
     d_bot = lyr_depth_mm(id, bot_ly, "bottom")  ! depth from surface (mm)
 
-    z_bot = 0._rk ! Reference elevation
-    z_top = d_bot - d_top ! elevation == block thickness (mm)
+    ! If WT is within the saturated block, use it as bottom boundary (p=0 at WT)
+    if (d_wt > d_top .and. d_wt < d_bot) then
+        d_bot_eff = d_wt
+    else
+        d_bot_eff = d_bot
+    end if
+
+    z_bot = 0._rk                 ! Reference elevation (now at d_bot_eff)
+    z_top = d_bot_eff - d_top     ! elevation == effective block thickness (mm)
 
     if (top_ly == 1) then
         p_top = h_pond                          ! pond pressure at surface (mm)
     else
         p_top = max(d_top - d_wt, 0._rk)        ! WT-derived pressure (mm)
     end if
-    p_bot = max(d_bot - d_wt, 0._rk)            ! WT-derived pressure at bottom (mm)
 
-    darcy_q = ((z_top + p_top) - (z_bot + p_bot)) / &
-              sum( soil_db(id)%thickness(top_ly:bot_ly) / soil_db(id)%k_sat(top_ly:bot_ly) )
+    if (d_bot_eff == d_wt) then
+        p_bot = 0._rk                           ! at WT: pressure head is 0 by definition
+    else
+        p_bot = max(d_bot - d_wt, 0._rk)        ! WT-derived pressure at bottom (mm)
+    end if
+
+    ! Compute hydraulic resistance only down to the effective bottom boundary
+    resistance = 0._rk
+    do ly = top_ly, bot_ly
+        ly_top = lyr_depth_mm(id, ly, "top")
+        ly_bot = lyr_depth_mm(id, ly, "bottom")
+
+        if (d_bot_eff >= ly_bot) then
+            ! Whole layer contributes
+            resistance = resistance + soil_db(id)%thickness(ly) / soil_db(id)%k_sat(ly)
+        else if (d_bot_eff > ly_top) then
+            ! WT (or effective bottom) is inside this layer: only partial thickness contributes
+            thick_part = d_bot_eff - ly_top
+            resistance = resistance + thick_part / soil_db(id)%k_sat(ly)
+            exit
+        else
+            ! Effective bottom is above this layer top => no contribution and we're done
+            exit
+        end if
+    end do
+
+    darcy_q = ((z_top + p_top) - (z_bot + p_bot)) / resistance
 end function darcy_law
 
 ! Capillary rise model reference:
