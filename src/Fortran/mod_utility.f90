@@ -157,10 +157,10 @@ pure function get_moving_mean(values, width) result(mov_mean)
     real(rk) ::  mov_mean(size(values))
     real(rk), allocatable :: aTemp(:), tailCount(:), diff(:), aMeanTemp(:)
     integer :: newLen, origLen, i
-    
+
     ! add tails
     origLen = size(values, dim=1)
-    
+
     newLen = width + origLen + width
 
     allocate(aTemp(newLen), tailCount(newLen), diff(newLen),aMeanTemp(newLen))
@@ -176,7 +176,7 @@ pure function get_moving_mean(values, width) result(mov_mean)
     do i= 1+width, newLen-width
         aMeanTemp(i) = sum(aTemp(i-width:i+width))/sum(tailCount(i-width:i+width))
     end do
-    
+
     mov_mean = aMeanTemp(1+width:newLen-width)
 end function
 
@@ -361,7 +361,7 @@ pure function replace_str(str, find_text, repl_text) result(out_str)
     integer :: i, nt, nr
     character(len=len(str)+100) :: temp_str  ! buffer with extra space
 
-    if (find_text == repl_text) then 
+    if (find_text == repl_text) then
         out_str = str
         return
     end if
@@ -407,7 +407,7 @@ end function
 pure function mean(a) result (r)
     real(rk), intent(in) :: a(:)
     real(rk) :: r
-    
+
     r = sum(a)/(max(1,size(a)))
 end function mean
 
@@ -641,7 +641,7 @@ pure function add_padding_int(og_array, window, left_only) result (new_array)
     integer :: og_size, new_size, win
 
     ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
-    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present 
+    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present
     logical :: only_left
     only_left = .false.
     if (present(left_only)) then
@@ -675,7 +675,7 @@ pure function add_padding_real(og_array, window, left_only) result (new_array)
     integer :: og_size, new_size, win
 
     ! Verbose workaround, needed because fortran does not perform short-circuit evaluation
-    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present 
+    ! i.e. "if (present(left_only) .and. left_only)" returns a segmentation fault if left_only is not present
     logical :: only_left
     only_left = .false.
     if (present(left_only)) then

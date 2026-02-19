@@ -98,7 +98,7 @@ type crop_properties_database
     real(rk) :: wat_prod           ! water productivity (kg/m3)
     real(rk) :: k_sink             ! crop sink strength coefficient
     real(rk) :: temp_crit          ! critical temperature threshold for heat stress [°C]
-    real(rk) :: temp_lim           ! limit temperature threshold for heat stress[°C] 
+    real(rk) :: temp_lim           ! limit temperature threshold for heat stress[°C]
     real(rk) :: hi                 ! harvest index
     real(rk) :: kyt                ! water stress coefficient overall
     real(rk) :: ky1, ky2, ky3, ky4 ! water stress coefficients at ini, dev, mid, end stages
@@ -915,4 +915,5 @@ pure function min_ksat_within_depth(lyr_data, max_depth) result(min_k_sat)
         end if
     end do
 end function
+
 end module mod_databases

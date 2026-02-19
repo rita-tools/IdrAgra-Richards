@@ -43,7 +43,7 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
 
     ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
     ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
-    if (wtable_z*1000._rk <= lyr_depth_mm(id, ly, "bottom")) h_perc = 0._rk 
+    if (wtable_z*1000._rk <= lyr_depth_mm(id, ly, "bottom")) h_perc = 0._rk
 
 end subroutine percolate
 

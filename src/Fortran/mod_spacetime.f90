@@ -63,7 +63,7 @@ pure subroutine fill_date(dt)
     dt%weekday = mod(i + 5, 7) + 1  ! 1=Monday, ..., 7=Sunday
 end subroutine fill_date
 
-! for each year of simulation, sums 365 (366 if leap year) to sim_length. 
+! for each year of simulation, sums 365 (366 if leap year) to sim_length.
 ! treats all years as full-years (365/366 days), and corrects for mid-year start/end dates at the end.
 pure function get_sim_length(start_date, end_date) result(sim_length)
     type(date), intent(in) :: start_date, end_date

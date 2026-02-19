@@ -88,7 +88,7 @@ pure function get_runoff(cn, h_rain) result(runoff)
     end if
 end function get_runoff
 
-! consults cn_table to get the CN value for the cell/day combination, 
+! consults cn_table to get the CN value for the cell/day combination,
 ! , and then adjusts it by slope, (phenology) and first layer's moisture.
  pure function get_cn(s_id, c_id, slope, h_, cn_pheno) result(cn)
     integer, intent(in) :: s_id, c_id
@@ -138,7 +138,7 @@ end function adjust_by_pheno
 
 ! Mirrors the IdrAgrav2 function. todo: find original source
 ! Note: moisture adjustment is now based on first layer's only (v2 computed average moisture for all layers)
-pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj) 
+pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj)
     real(rk), intent(in) :: cn, h_
     integer, intent(in) :: s_id
     real(rk) :: cn1, cn3, t_, t_fc, t_wp, t_sat, cn_adj, t_midway
@@ -164,7 +164,7 @@ pure function adjust_by_moisture(cn, s_id, h_) result(cn_adj)
         cn_adj = ((95._rk- cn3)/(t_sat - t_fc))*(t_ - t_fc) + cn3 ! when t_ = t_fc, cn_adj = cn3
     else !if (t_ >= t_sat) then
         cn_adj = 95._rk! todo: change to 100? Note that for cn=90 and slope = 0.05, cn3 is already ~96, > 95
-    end if 
+    end if
 end function adjust_by_moisture
 
 end module mod_runoff
