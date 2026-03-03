@@ -70,12 +70,12 @@ end subroutine
 
 ! from idragra_v2 (small changes)
 ! calculates reference evapotranspiration according to FAO56; also considers elevation
-pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws, canopy_res, doy) result(et0)
+pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws, canopy_res, doy) result(h_et0)
     integer, intent(in) :: doy
     real(rk), intent(in) :: T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, lat_ws, alt_ws
     real(rk), intent(in) :: canopy_res
 
-    real(rk) :: et0, T_ave, press_atm, gamma, delta_T, delta, alat, DR, DL, omegaS
+    real(rk) :: h_et0, T_ave, press_atm, gamma, delta_T, delta, alat, DR, DL, omegaS
     real(rk) :: RA_T, RA, RSO, RNS, RNL_T1, RNL_T2, RNL, RN, W1, W2, W3
     real(rk) :: SVP_max, SVP_min, SVP_ave ! saturation vapour pressure at T_max, T_min and average
     real(rk) :: VP_act ! actual vapour pressure
@@ -114,10 +114,10 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     W1=0.408_rk*delta*RN ! G is small at daily scale
     W2=gamma*900._rk/(T_ave+273._rk)*Wind_vel*(SVP_ave-VP_act)
     W3=(delta+gamma*(1._rk+canopy_res*Wind_vel/208._rk))
-    et0=(W1+W2)/W3
+    h_et0=(W1+W2)/W3
 
-    ! corrects negative ET0 values
-    if (et0 < 0) et0 = 0.0
+    ! Ensures h_et0 is positive
+    h_et0 = max(h_et0, tiny(h_et0))
 
 end function ET_reference
 

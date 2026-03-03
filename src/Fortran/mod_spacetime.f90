@@ -7,7 +7,7 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
-        & get_daylight_hrs_OLD, get_daylight_hrs, parse_date
+        & get_daylight_hrs, parse_date
 
 type date
     integer::day
@@ -124,38 +124,41 @@ pure function get_date_string(year, in_doy) result(date_str)
     write(date_str, '(I4, "-", I2.2, "-", I2.2)') year, month, day ! yyyy-mm-dd, as defined by ISO8601
 end function get_date_string
 
-pure function to_hourly_et0(h_et0) result(h_et0_24)
-    real(rk), intent(in) :: h_et0
-    real(rk), dimension(24) :: h_et0_24
-    integer :: i
-    real(rk),dimension(24),parameter :: cost_fet0 =  &  ! todo: Reference for these values? Why night-time local peak (3-4 am)?
-    &   (/0.001784677,&
-    &     0.001640849,&
-    &     0.002308392,&
-    &     0.002801005,&
-    &     0.002505317,&
-    &     0.001244509,&
-    &     0.00546749, &
-    &     0.018271901,&
-    &     0.04046744, &
-    &     0.074224044,&
-    &     0.108566773,&
-    &     0.140097667,&
-    &     0.166536044,&
-    &     0.166524601,&
-    &     0.122840875,&
-    &     0.072098911,&
-    &     0.038270891,&
-    &     0.015545331,&
-    &     0.006179273,&
-    &     0.004320957,&
-    &     0.002402308,&
-    &     0.002143947,&
-    &     0.001850866,&
-    &     0.001905931/)
+pure function get_daylight_hrs(doy, latitude) result(dhl)
+    integer, intent(in) :: doy
+    real(rk), intent(in) :: latitude
+    real(rk) :: phi, delta, omega_s, dhl
+
+    phi = pi / 180 * latitude                      ! latitude [rad],          FAO56: eq. 22 pag 46
+    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39) ! solar declination,       FAO56: eq. 24 pag 46 ! note: FAO56 confirms that 365 is indipendent of leap years
+    omega_s = acos(-tan(phi) * tan(delta))         ! sunset hour angle [rad], FAO56: eq. 25 pag 46
+    dhl = 24 / pi * omega_s                        ! daylight hours,          FAO56: eq. 34 pag 48
+end function get_daylight_hrs
+
+! Distribute a daily ET0 total (d_et0) into 24 hourly values using
+! a normal-PDF shape over all 24 hours, then normalize to conserve d_et0.
+pure function to_hourly_et0(h_et0, dlh) result(h_et0_24)
+    real(rk), intent(in) :: h_et0 ! daily total ET0
+    real(rk), intent(in) :: dlh ! daylight hours today
+    real(rk), dimension(24) :: h_et0_24, weight
+    real(rk) :: mu, sigma, t, tot_w
+    integer  :: i
+
+    mu = 12._rk ! peak hour (12.5 in v2; here we use 12 since we use the midpoint of each hour when calculating the weights)
+    sigma = dlh / 5.0_rk ! arbitrary value to control spread of the distribution. v2's default is 5;
+                         ! a higher value would make the distribution more uniform, a lower value would make it more peaked around the middle of the day.
+                         ! todo: consider exposing this as a parameter.
+
     do i = 1, 24
-        h_et0_24(i) = h_et0 * cost_fet0(i)
+        t = real(i, rk) - 0.5_rk ! midpoint of hour (0.5, 1.5, ..., 23.5)
+        weight(i) = (1.0_rk / sqrt(2._rk*pi*sigma**2._rk)) * exp( -((t-mu)**2._rk) / (2._rk*sigma**2._rk) )
     end do
+
+    tot_w = sum(weight)
+    if (tot_w > 0.0_rk) then
+        weight = weight / tot_w
+        h_et0_24 = h_et0 * weight
+    end if
 end function to_hourly_et0
 
 pure function to_hourly_rain(h_rain) result(h_rain_24)
@@ -204,29 +207,5 @@ pure function add_days(dt, n_days) result(new_date)
 
     call fill_date(new_date) ! updates doy and weekday aswell
 end function add_days
-
-pure function get_daylight_hrs_OLD(doy, latitude) result(dhl)
-    integer, intent(in) :: doy(:)
-    real(rk), intent(in) :: latitude
-    real(rk) :: phi
-    real(rk), allocatable :: delta(:), omega_s(:), dhl(:)
-    allocate(dhl(size(doy)))
-
-    phi = pi / 180 * latitude  ! latitude [rad], FAO56: eq. 22 pag 46
-    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39)  ! solar declination, FAO56: eq. 24 pag 46
-    omega_s = acos(-tan(phi) * tan(delta))  ! sunset hour angle [rad], FAO56: eq. 25 pag 46
-    dhl = 24 / pi * omega_s  ! daylight hours,  FAO56: eq. 34 pag 48
-end function get_daylight_hrs_OLD
-
-pure function get_daylight_hrs(doy, latitude) result(dhl)
-    integer, intent(in) :: doy
-    real(rk), intent(in) :: latitude
-    real(rk) :: phi, delta, omega_s, dhl
-
-    phi = pi / 180 * latitude  ! latitude [rad], FAO56: eq. 22 pag 46
-    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39)  ! solar declination, FAO56: eq. 24 pag 46
-    omega_s = acos(-tan(phi) * tan(delta))  ! sunset hour angle [rad], FAO56: eq. 25 pag 46
-    dhl = 24 / pi * omega_s  ! daylight hours,  FAO56: eq. 34 pag 48
-end function get_daylight_hrs
 
 end module mod_spacetime

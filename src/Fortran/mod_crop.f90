@@ -80,7 +80,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     real(rk), intent(in) :: temp_max(:,:), temp_min(:,:)
     type(crop_time_series), intent(inout) :: c_ts
 
-    real(rk) :: gdd, vern_days
+    real(rk) :: gdd, vern_days, dlh
     integer :: last_day, c, s_id, l_id, next_c_id, c_id, day, doy, year
     logical :: is_growing
 
@@ -119,7 +119,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
                 end if
 
             else
-                call update_gdd(c_id, temp_max(day,c), temp_min(day,c), doy, cell_i(c)%latitude, vern_days, gdd)
+                dlh = get_daylight_hrs(doy, cell_i(c)%latitude)
+                call update_gdd(c_id, temp_max(day,c), temp_min(day,c), dlh, vern_days, gdd)
 
                 ! Harvests if doy reaches harv_date_max or if gdd reaches the max for the crop
                 if (doy == crop_db(c_id)%harv_date_max .or. gdd == maxval(crop_db(c_id)%gdd_prog(:))) then
@@ -146,8 +147,8 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     call logi("Initial crop condition set!")
 end subroutine set_starting_crops
 
-subroutine update_crop_status(temp_max, temp_min, latitude, dtbl_args, date, c, d, s_id, l_id, doy, c_ts, wtable_z)
-    real(rk), intent(in) :: temp_max, temp_min, latitude, wtable_z
+subroutine update_crop_status(temp_max, temp_min, dlh, dtbl_args, date, c, d, s_id, l_id, doy, c_ts, wtable_z)
+    real(rk), intent(in) :: temp_max, temp_min, dlh, wtable_z
     real(rk), intent(in) :: dtbl_args(:)
     integer, intent(in) :: s_id, l_id, doy, c, d
     character(len=10), intent(in) :: date
@@ -175,7 +176,7 @@ subroutine update_crop_status(temp_max, temp_min, latitude, dtbl_args, date, c, 
 
     ! Calculates the GDD gained today and updates the accumulated GDD accordingly
     ! (includes vernalization and photoperiod effect for certain crops)
-    call update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd)
+    call update_gdd(c_id, temp_max, temp_min, dlh, vern_days, gdd)
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
     call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kc_b(d,c), c_ts%height(d,c), &
@@ -224,9 +225,9 @@ subroutine sow_and_harvest(is_growing, dtbl_args, d, c, date, l_id, doy, s_id, c
     end if
 end subroutine sow_and_harvest
 
-subroutine update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd_cum)
-    real(rk), intent(in) :: temp_max, temp_min, latitude
-    integer, intent(in) :: c_id, doy
+subroutine update_gdd(c_id, temp_max, temp_min, dlh, vern_days, gdd_cum)
+    real(rk), intent(in) :: temp_max, temp_min
+    integer, intent(in) :: c_id
     real(rk), intent(inout) :: vern_days, gdd_cum
     real(rk) :: vern_k, photo_k, gdd_day, dlh, temp_ave
 
@@ -242,9 +243,8 @@ subroutine update_gdd(c_id, temp_max, temp_min, doy, latitude, vern_days, gdd_cu
 
     ! For certain crops, checks and updates photoperiod status
     if (crop_db(c_id)%photo_class /= 0) then
-        dlh = get_daylight_hrs(doy, latitude)
         call check_photoperiod(dlh, crop_db(c_id)%photo_class, crop_db(c_id)%photo_min_hrs, &
-                              & crop_db(c_id)%photo_max_hrs, photo_k                         )
+                              & crop_db(c_id)%photo_max_hrs, photo_k                        )
     else
         photo_k = 1._rk
     end if

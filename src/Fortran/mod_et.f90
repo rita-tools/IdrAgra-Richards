@@ -28,6 +28,7 @@ pure function adjust_p(h_et0, kc_max, kc_b, c_id, few) result(p)
 end function adjust_p
 
 ! if a precipitation/irrigation event is due, updates the wetted soil fraction for said event.
+! todo: allen et al. (2005) suggests a new approach for calculating fw
 pure function get_wet_fraction(fw_old, h_pond, h_rain, h_irr, irr_method) result (fw_new)
     real(rk), intent(in) :: fw_old, h_pond, h_rain, h_irr
     integer, intent(in) :: irr_method
@@ -74,12 +75,12 @@ pure function get_exposed_fraction(kc_max, kc_b, h) result(f_exposed)
 
     ! FAO 56 eq. 76. Sometimes results are unrealistic (too low) future: verify goodness + alternatives.
     f_covered = max(0._rk, min(1._rk, ((kc_b - kc_min)/(kc_max - kc_min))**(1._rk + 0.5_rk*h)))
-    f_exposed = 1._rk - f_covered
+    f_exposed = 1._rk - f_covered ! todo: in Allen et al. (2005) it is stated that f_exposed should, "for numerical stability, have limits of [0.01–1]". Implement? Same for wet fraction.
 end function get_exposed_fraction
 
 ! todo: review everything
-pure function evaporate(kc_b, h_, few, id, kc_max, h_et0) result(h_e)
-    real(rk), intent(in) :: kc_b, h_, kc_max, h_et0, few
+pure function evaporate(kc_b, h_lyr, few, id, kc_max, h_et0) result(h_e)
+    real(rk), intent(in) :: kc_b, h_lyr, kc_max, h_et0, few
     integer, intent(in) :: id
     real(rk) :: h_e, kr, t_fc, t_res, thickness, ke, tew, rew, h_de, h_fc
     ! REW and TEW follow FAO 56 definition. Unlike in v2, they DO NOT represent the total water content at a certain humidity.
@@ -93,10 +94,10 @@ pure function evaporate(kc_b, h_, few, id, kc_max, h_et0) result(h_e)
 !    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! IdrAgraTools approach. Source? Consider implementing.
     h_fc = t_fc * thickness
 
-    if (h_ >= h_fc - rew) then
+    if (h_lyr >= h_fc - rew) then
         kr = 1.0
-    else if (h_ > h_fc - tew) then
-        h_de = h_fc - h_ ! depletion from field capacity
+    else if (h_lyr > h_fc - tew) then
+        h_de = h_fc - h_lyr ! depletion from field capacity
         kr = (tew - h_de)/(tew - rew) ! FAO 56 eq. 74
     else ! tew completely depleted
         kr = 0.0

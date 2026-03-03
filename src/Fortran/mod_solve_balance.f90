@@ -18,7 +18,7 @@ public :: solve_cell_balance
 contains
 
 ! solves soil balance for a single cell in a single day
-subroutine solve_cell_balance(h_rain, h_et0,                             &!<--weather
+subroutine solve_cell_balance(h_rain, h_et0, dlh,                        &!<--weather
                             & c_id, kc_b, lai, cn_pheno, root_z,         &!<--crop
                             & s_id, h_pond, fw, fe, lyr,                 &!<--soil
                             & h_e_24, h_inf_24, h_runoff,                &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
@@ -26,7 +26,7 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
                             & h_irr, date, cell, kc_max, p_raw, dtbl_args)!<--other
 
     character(len=10), intent(in) :: date
-    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, root_z, wtable_z
+    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, root_z, wtable_z, dlh
     integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr
     type(soil_layer_status), intent(inout) :: lyr(:)
@@ -90,7 +90,7 @@ subroutine solve_cell_balance(h_rain, h_et0,                             &!<--we
     ! Spreads daily values into hourly ones
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
     h_rain_24 = to_hourly_rain(h_rain_net)
-    h_et0_24 = to_hourly_et0(h_et0)
+    h_et0_24 = to_hourly_et0(h_et0, dlh)
 
     ! ########## Hourly part ##########
 
