@@ -1,4 +1,4 @@
-﻿module mod_output
+module mod_output
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
@@ -22,7 +22,7 @@ type output_file
     logical :: is_essential = .false.              ! if .true., the file is generated even in succint mode
     logical :: is_enabled                          ! Whether or not the file will be generated. Depends on the flags above.
     character(len=32), allocatable :: col_names(:) ! names of the columns in the file (used to print headers)
-end type
+end type output_file
 type(output_file), allocatable :: files(:) ! accessible throughout the module
 
 contains
@@ -96,7 +96,7 @@ subroutine gather_output_info(cell_i, files_list)
     type(output_file), allocatable, intent(out) :: files_list(:)
 
     integer :: c, j
-    character(len=:), allocatable :: cols(:)
+    character(len=32), allocatable :: cols(:)
     character(len=64) :: name
 
     allocate(files_list(0))
@@ -182,7 +182,7 @@ subroutine append_output_file_info(files_list, name, columns, is_essential, is_d
     tmp(n+1)%path         = trim(paths%out_fold)//trim(name)
 
     call move_alloc(tmp, files_list)
-end subroutine
+end subroutine append_output_file_info
 
 subroutine apply_output_policy(f, verbose, succinct)
   type(output_file), intent(inout) :: f(:)
@@ -223,7 +223,7 @@ subroutine open_output_file(i)
         columns_string = trim(columns_string)//opts%separator//files(i)%col_names(j)
     end do
     write(unit, *) trim(columns_string)
-end subroutine
+end subroutine open_output_file
 
 subroutine print_final_condition(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
@@ -263,16 +263,16 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (from first layer)
 
         do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
+            val = add_to_array(val, &
+                & soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_capil_24))! capillary rise into layer
         end do
-        if (opts%print_full_balance_file) call write_row('full_balance.csv', val) ! general file containing outputs from all cells
-        if ((any(opts%control_cells(:) == cell) .or. trim(opts%print_cell_balance_files) == 'all') &
-           & .and. trim(opts%print_cell_balance_files) /= 'none') then
-            call write_row('balance_'//itoa(cell)//'.csv', val)                   ! cell-specific file ! todo: move to a system with a single source of truth, e.g. based on files()%is_enabled.
+        if (is_output_enabled('full_balance.csv', files)) call write_row('full_balance.csv', val)
+        if (is_output_enabled('balance_'//itoa(cell)//'.csv', files)) then
+            call write_row('balance_'//itoa(cell)//'.csv', val) ! cell-specific file
         end if
     end do
 end subroutine write_balance
@@ -297,7 +297,9 @@ subroutine write_control_cell_pheno(dos, date, crop_ts)
         val = add_to_array(val, crop_ts%root_z(dos, cell))     ! root depth
         val = add_to_array(val, crop_ts%cn_pheno(dos, cell))   ! cn pheno
 
-        call write_row('pheno_'//itoa(cell)//'.csv', val)
+        if (is_output_enabled('pheno_'//itoa(cell)//'.csv', files)) then
+            call write_row('pheno_'//itoa(cell)//'.csv', val)
+        end if
     end do
 end subroutine write_control_cell_pheno
 
@@ -317,7 +319,9 @@ subroutine write_control_cell_moisture(dos, date, soil)
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_) ! water content in layer
         end do
 
-        call write_row('moisture_'//itoa(cell)//'.csv', val)
+        if (is_output_enabled('moisture_'//itoa(cell)//'.csv', files)) then
+            call write_row('moisture_'//itoa(cell)//'.csv', val)
+        end if
     end do
 end subroutine write_control_cell_moisture
 
@@ -325,6 +329,9 @@ subroutine write_row(file_name, row_parts)
     character(len=*), intent(in) :: file_name
     character(len=*), intent(in) :: row_parts(:)
     integer :: unit, i, ios
+
+    if (.not. is_output_enabled(file_name, files)) return
+
     unit = get_unit_by_filename(file_name, files)
     do i = 1, size(row_parts)
         if (i == 1) then
@@ -336,6 +343,16 @@ subroutine write_row(file_name, row_parts)
     if (ios /= 0) call loge('Could not write row in out file "'//files(findloc(files%unit, unit, dim=1))%name//'" (ios /= 0).')
     write(unit, *) ! Newline at the end (needed because other write statements have advance='no')
 end subroutine write_row
+
+logical function is_output_enabled(file_name, files_list) result(enabled)
+    character(len=*), intent(in) :: file_name
+    type(output_file), intent(in) :: files_list(:)
+    integer :: idx
+
+    idx = findloc(files_list%name, trim(file_name), dim=1)
+    enabled = idx > 0
+    if (enabled) enabled = files_list(idx)%is_enabled
+end function is_output_enabled
 
 function get_unit_by_filename(file_name, files_list) result(unit)
     character(len=*), intent(in) :: file_name

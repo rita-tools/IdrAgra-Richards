@@ -48,27 +48,26 @@ subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
 
 end subroutine percolate
 
-subroutine build_percolation_fluxes(s_id, h_mean, h_sat, thickness, k_sat, z_eff, mm_to_face, &
-                                  & is_submerged, z_wt, h_pond_mean, h_perc)
+subroutine build_percolation_fluxes(s_id, h_mean, thickness, k_sat, z_eff, mm_to_face, &
+                                  & is_submerged, is_sat, z_wt, h_pond_mean, h_inf_pond, q_out)
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: z_wt, h_pond_mean
-    real(rk), intent(in) :: h_mean(:), h_sat(:), thickness(:), k_sat(:), z_eff(:), mm_to_face(:)
-    logical, intent(in) :: is_submerged(:)
-    real(rk), intent(out) :: h_perc(:)
+    real(rk), intent(in) :: h_mean(:), thickness(:), k_sat(:), z_eff(:), mm_to_face(:)
+    logical, intent(in) :: is_submerged(:), is_sat(:)
+    real(rk), intent(out) :: h_inf_pond, q_out(:)
 
     integer :: i, nly, n_blocks
     integer :: first_blk(size(h_mean)), last_blk(size(h_mean))
-    logical :: is_sat(size(h_mean))
-    real(rk) :: delta_z, delta_head, k_face, eff_sat
-    real(rk) ::head(size(h_mean)), k_act(size(h_mean)), eff_sat_arr(size(h_mean))
+    real(rk) :: delta_z, delta_head, k_face, eff_sat, q_blk
+    real(rk) :: head(size(h_mean)), k_act(size(h_mean)), eff_sat_arr(size(h_mean))
 
     nly = size(h_mean)
-    h_perc(:) = 0._rk
+    h_inf_pond = 0._rk
+    q_out(:) = 0._rk
     eff_sat_arr(:) = 0._rk
 
-    call find_saturated_blocks(h_mean, h_sat, is_submerged, pars%h_sat_tol, h_pond_mean, &
-                             & first_blk, last_blk, n_blocks, is_sat)
+    call saturated_blocks_from_mask(is_sat, first_blk, last_blk, n_blocks)
 
     do i = 1, nly
 
@@ -90,113 +89,93 @@ subroutine build_percolation_fluxes(s_id, h_mean, h_sat, thickness, k_sat, z_eff
         k_act(i) = k_sat(i) * eff_sat**(3._rk + 2._rk/soil_db(s_id)%lambda(i))
 
         ! Total hydraulic head (unsaturated layers)
+        ! Note: pond head is handled through h_inf_pond, so it is not added to head(1) here.
         head(i) = get_unsat_hydraulic_head(eff_sat, z_eff(i), soil_db(s_id)%vg(i))
-        if (i == 1 .and. h_pond_mean > 0._rk) head(i) = head(i) + h_pond_mean
 
     end do
 
     ! Total hydraulic head (saturated layers)
     do i = 1, n_blocks
         call solve_saturated_block(first_blk(i), last_blk(i), nly, head(:), k_act(:), eff_sat_arr(:), &
-                                 & k_sat(:), z_eff(:), mm_to_face(:), is_submerged(:), z_wt, h_pond_mean)
+                                 & k_sat(:), z_eff(:), mm_to_face(:), is_submerged(:), z_wt, h_pond_mean, q_blk)
+
+        ! If the top saturated block is connected to ponding, its common Darcy flux
+        ! is the infiltration flux through the surface boundary.
+        if (first_blk(i) == 1 .and. h_pond_mean > 0._rk) h_inf_pond = q_blk
     end do
+
+    ! If pond exists and the first layer is not part of a saturated block, compute
+    ! pond infiltration as Darcy flux between the surface boundary and layer 1 midpoint.
+    if (h_pond_mean > 0._rk .and. .not. is_sat(1) .and. .not. is_submerged(1)) then
+        h_inf_pond = max(0._rk, (h_pond_mean - head(1)) / (mm_to_face(1) / positive(k_act(1))))
+    end if
 
     do i = 1, nly-1
 
         if (is_submerged(i+1)) then
             ! Applies darcy's law between layer i's midpoint and the water table
-            h_perc(i) = k_act(i) * (head(i) - z_wt) / mm_to_face(i)
+            q_out(i) = k_act(i) * (head(i) - z_wt) / mm_to_face(i)
 
             ! We set deeper layers fluxes equal to this boundary flux
             ! Note: this is not to be intended as a true representation of groundwater flow; rather, it's a simple way to:
             !   1. keep submerged layers saturated using the same balance equation (assuming no et or cap rise)
             !   2. allow groundwater recharge to always be equal to the amount of water percolating out of the last layer
-            h_perc(i+1:nly) = h_perc(i)
+            q_out(i+1:nly) = q_out(i)
             exit
         end if
 
         ! Darcy flux rate (mm/hr) between the midpoints of layer i and i+1
         delta_z = mm_to_face(i) + mm_to_face(i+1)
         delta_head = head(i) - head(i+1)
-        k_face = delta_z / (mm_to_face(i)/k_act(i) + mm_to_face(i+1)/k_act(i+1))
-        h_perc(i) = k_face * delta_head / delta_z
+        k_face = delta_z / (mm_to_face(i)/positive(k_act(i)) + mm_to_face(i+1)/positive(k_act(i+1)))
+        q_out(i) = k_face * delta_head / delta_z
 
     end do
 
     ! Last layer: free-drainage rate unless submerged bookkeeping applies
-    h_perc(nly) = merge(h_perc(nly-1), k_act(nly), is_submerged(nly))
+    q_out(nly) = merge(q_out(nly-1), k_act(nly), is_submerged(nly))
 
 end subroutine build_percolation_fluxes
 
-pure subroutine find_saturated_blocks(h_mean, h_sat, is_submerged, h_sat_tolerance, h_pond_mean, &
-                                    & first_blk, last_blk, n_blocks, is_sat)
-    real(rk), intent(in) :: h_mean(:), h_sat(:), h_sat_tolerance, h_pond_mean
-    logical, intent(in) :: is_submerged(:)
+pure subroutine saturated_blocks_from_mask(is_sat, first_blk, last_blk, n_blocks)
+    logical, intent(in) :: is_sat(:)
     integer, intent(out) :: first_blk(:), last_blk(:), n_blocks
-    logical, intent(out) :: is_sat(:)
 
-    integer :: i, b, nly, n_candidates, blk_len
-    integer :: first_cand(size(h_mean)), last_cand(size(h_mean))
-    logical :: in_block, use_sat_block, touches_submerged_top, touches_submerged_bot
+    integer :: i, nly
+    logical :: in_block
 
-    nly = size(h_mean)
-    n_candidates = 0
+    nly = size(is_sat)
+    n_blocks = 0
     in_block = .false.
 
     do i = 1, nly
-        if (.not. is_submerged(i) .and. h_mean(i) >= h_sat(i) - h_sat_tolerance) then
+        if (is_sat(i)) then
             if (.not. in_block) then
-                n_candidates = n_candidates + 1
-                first_cand(n_candidates) = i
+                n_blocks = n_blocks + 1
+                first_blk(n_blocks) = i
                 in_block = .true.
             end if
-            last_cand(n_candidates) = i
+            last_blk(n_blocks) = i
         else
             in_block = .false.
         end if
     end do
 
-    n_blocks = 0
-    is_sat(:) = .false.
-
-    do b = 1, n_candidates
-
-        blk_len = last_cand(b) - first_cand(b) + 1
-
-        touches_submerged_top = .false.
-        if (first_cand(b) > 1) touches_submerged_top = is_submerged(first_cand(b)-1)
-
-        touches_submerged_bot = .false.
-        if (last_cand(b) < nly) touches_submerged_bot = is_submerged(last_cand(b)+1)
-
-        use_sat_block = (blk_len > 1) .or. &
-                        (first_cand(b) == 1 .and. h_pond_mean > 0._rk) .or. &
-                        touches_submerged_top .or. &
-                        touches_submerged_bot
-
-        if (use_sat_block) then
-            n_blocks = n_blocks + 1
-            first_blk(n_blocks) = first_cand(b)
-            last_blk(n_blocks) = last_cand(b)
-            is_sat(first_blk(n_blocks):last_blk(n_blocks)) = .true.
-        end if
-
-    end do
-
-end subroutine find_saturated_blocks
+end subroutine saturated_blocks_from_mask
 
 pure subroutine solve_saturated_block(first_sat, last_sat, nly,                &
-                                    & head, k_act, eff_sat,             &
+                                    & head, k_act, eff_sat,                    &
                                     & k_sat, z_eff, mm_to_face,                &
-                                    & is_submerged, z_wt, h_pond_mean)
+                                    & is_submerged, z_wt, h_pond_mean, q_sat)
 
     integer, intent(in) :: first_sat, last_sat, nly
     real(rk), intent(inout) :: head(:), k_act(:), eff_sat(:)
     real(rk), intent(in) :: k_sat(:), z_eff(:), mm_to_face(:), z_wt, h_pond_mean
     logical, intent(in) :: is_submerged(:)
+    real(rk), intent(out) :: q_sat
 
     integer :: j
-    real(rk) :: q_sat, r_top, r_bot, r_int, head_top, head_bot, z_bot_face
+    real(rk) :: r_top, r_bot, r_int, head_top, head_bot, z_bot_face
 
     ! --- top boundary ---
     if (first_sat > 1) then
@@ -277,7 +256,7 @@ subroutine cap_percolation_fluxes(q_out, h_mean, h_res, h_sat, h0, h_t, h_capil)
     integer :: i, nly
     real(rk) :: in_cap
 
-    nly = size(q_out)
+    nly = size(h_mean)
 
     ! downward-only + donor availability
     do i = 1, nly

@@ -200,19 +200,20 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
     integer :: i, iteration, nly
     real(rk) :: wtable_mm, z_wt
-    real(rk) :: h_inf_rain, h_inf_pond, h_e_pond, h_e_soil, k_stress
-    logical :: is_submerged(size(lyr))
+    real(rk) :: h_inf_rain, h_inf_pond, h_inf_pond_old, h_e_pond, h_e_soil, k_stress
+    logical :: is_submerged(size(lyr)), is_sat(size(lyr))
 
     real(rk) :: thickness(size(lyr)), h_sat(size(lyr)), h_res(size(lyr)), k_sat(size(lyr))
     real(rk) :: top_mm(size(lyr)), bot_mm(size(lyr)), z_eff(size(lyr)), mm_to_face(size(lyr))
 
     real(rk) :: h0(size(lyr)), h_old(size(lyr)), h_new(size(lyr)), h_mean(size(lyr))
-    real(rk) :: h_pond0,       h_pond_old,       h_pond_new,       h_pond_mean, pond_time_frac
+    real(rk) :: h_pond0,       h_pond_old,       h_pond_new,       h_pond_mean, pond_time_frac, h_pond_after_evap
 
-    real(rk) :: h_t(size(lyr)), q_out_new(size(lyr)), h_e, h_inf
+    real(rk) :: h_t(size(lyr)), h_e, h_inf
+    real(rk) :: q_out_new(size(lyr)), q_out_old(size(lyr))
     real(rk) :: over, reduc
-    real(rk) :: q_out_old(size(lyr))
     real(rk) :: diff_h, diff_p, diff_q
+    real(rk) :: last_diff_h(size(lyr)), last_diff_q(size(lyr)), last_diff_p
 
     nly = size(lyr)
     wtable_mm = wtable_z * 1000._rk
@@ -262,20 +263,24 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     h_pond_old  = h_pond
     h_pond_mean = h_pond
 
+    h_inf_pond_old = 0._rk
     q_out_old(:) = 0._rk
 
+    call build_saturated_mask(h_mean, h_sat, is_submerged, pars%h_sat_tol, h_pond_mean, is_sat)
+
     is_stable = .false.
+    last_diff_h(:) = 0._rk
+    last_diff_q(:) = 0._rk
+    last_diff_p = 0._rk
     do iteration = 1, pars%n_iterations
 
         ! ---------------- Infiltration, evaporation (first layer only) ----------------
 
-        call update_pond(h_pond0, h_pond_mean, dt_hr, h_et0, kc_b, kc_max, few, k_sat(1), thickness(1), &
-                        h_sat(1), h_mean(1), h_e_pond, h_inf_pond, h_pond_new, pond_time_frac           )
+        call update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
+                            & h_e_pond, h_pond_after_evap, pond_time_frac)
 
         h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_mean(1), few, s_id, kc_max, h_et0)
-
-        h_inf = h_inf_rain + h_inf_pond
-        h_e   = h_e_pond + h_e_soil
+        h_e = h_e_pond + h_e_soil
 
         ! ---------------- Transpiration ----------------
 
@@ -290,19 +295,26 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
         ! ---------------- Percolation ----------------
 
-        call build_percolation_fluxes(s_id, h_mean, h_sat, thickness, k_sat, z_eff, mm_to_face, &
-                            & is_submerged, z_wt, h_pond_mean, q_out_new)
+        call build_percolation_fluxes(s_id, h_mean, thickness, k_sat, z_eff, mm_to_face, &
+                            & is_submerged, is_sat, z_wt, h_pond_mean, h_inf_pond, q_out_new)
 
+        h_inf_pond  = h_inf_pond  * dt_hr
         q_out_new(:) = q_out_new(:) * dt_hr
 
+        h_inf_pond = min(h_inf_pond, h_pond_after_evap)
         call cap_percolation_fluxes(q_out_new, h_mean, h_res, h_sat, h0, h_t, lyr(:)%h_capil_24(hr)*dt_hr)
 
-        q_out_new(:) = (1._rk - pars%q_relax) * q_out_old(:) + pars%q_relax * q_out_new(:)
+        h_inf_pond  = (1._rk - pars%q_relax) * h_inf_pond_old + pars%q_relax * h_inf_pond
+        q_out_new(:) = (1._rk - pars%q_relax) * q_out_old(:)   + pars%q_relax * q_out_new(:)
 
+        h_inf_pond = min(h_inf_pond, h_pond_after_evap)
         call cap_percolation_fluxes(q_out_new, h_mean, h_res, h_sat, h0, h_t, lyr(:)%h_capil_24(hr)*dt_hr)
 
         ! ---------------- update all layers (Jacobi) ----------------
-        h_new(1) =     h0(1)     + h_inf - h_e_soil   - h_t(1)     - q_out_new(1)     + lyr(1)%h_capil_24(hr)*dt_hr
+        h_inf = h_inf_rain + h_inf_pond
+        h_pond_new = max(0._rk, h_pond_after_evap - h_inf_pond)
+
+        h_new(1)     = h0(1)     + h_inf - h_e_soil   - h_t(1)     - q_out_new(1)     + lyr(1)%h_capil_24(hr)*dt_hr
         h_new(2:nly) = h0(2:nly) + q_out_new(1:nly-1) - h_t(2:nly) - q_out_new(2:nly) + lyr(2:nly)%h_capil_24(hr)*dt_hr
 
         ! If the first layer is above saturation (can happen due to SCS CN method), fixes this by reducing infiltration (eccess goes to pond)
@@ -324,9 +336,12 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
             call print_iterations_log(iteration, cell, h_new, h_old, h0, q_out_new, h_t, h_e, h_inf_pond, h_inf_rain, date)
         end if
 
-        diff_h = maxval(abs(h_new(:) - h_old(:)))
-        diff_p =        abs(h_pond_new - h_pond_old)
-        diff_q = maxval(abs(q_out_new(:) - q_out_old(:)))
+        last_diff_h(:) = abs(h_new(:) - h_old(:))
+        last_diff_p    = abs(h_pond_new - h_pond_old)
+        last_diff_q(:) = abs(q_out_new(:) - q_out_old(:))
+        diff_h = maxval(last_diff_h(:))
+        diff_p = last_diff_p
+        diff_q = max(maxval(last_diff_q(:)), abs(h_inf_pond - h_inf_pond_old))
         ! Accepts the solution if:
         ! 1. converged (no layer humidity, pond height or percolation flux changes more than h_converg since last iteration)
         ! 2. all layers are within bounds (between residual and saturation humidity)
@@ -343,13 +358,14 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
         h_old(:) = h_new(:)
         h_pond_old = h_pond_new
+        h_inf_pond_old = h_inf_pond
         q_out_old(:) = q_out_new(:)
 
     end do
 
-    if (.not. is_stable .and. is_control_cell(cell)) then
-        call print_failure_tracker(hr, pars%n_iterations, cell, abs(h_new(:) - h_old(:)), &
-                                 & abs(h_pond_new - h_pond_old), abs(q_out_new(:) - q_out_old(:)), &
+    if (.not. is_stable .and. is_control_cell(cell) .and. dt_hr == 1._rk / real(pars%max_hr_frac)) then
+        call print_failure_tracker(hr, pars%n_iterations, cell, last_diff_h(:), &
+                                 & last_diff_p, last_diff_q(:), &
                                  & pars%h_converg, date)
     end if
 
@@ -376,36 +392,78 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
 end subroutine iterate_profile_balance
 
-subroutine update_pond(h_pond0, h_pond_mean, dt_hr, h_et0, kc_b, kc_max, few, k_sat1, thickness1, &
-                      & h_sat1, h_mean1, h_e_pond, h_inf_pond, h_pond_new, pond_time_frac         )
-    real(rk), intent(in) :: h_pond0, h_pond_mean, dt_hr, h_et0, kc_b, kc_max, few, h_sat1, h_mean1, k_sat1, thickness1
-    real(rk), intent(out) :: h_e_pond, h_inf_pond, h_pond_new, pond_time_frac
-    real(rk) :: h_e_pot, h_inf_pot, h_demand
+pure subroutine build_saturated_mask(h_mean, h_sat, is_submerged, h_sat_tolerance, h_pond_mean, is_sat)
+    real(rk), intent(in) :: h_mean(:), h_sat(:), h_sat_tolerance, h_pond_mean
+    logical, intent(in) :: is_submerged(:)
+    logical, intent(out) :: is_sat(:)
+
+    integer :: i, b, nly, n_candidates, blk_len
+    integer :: first_cand(size(h_mean)), last_cand(size(h_mean))
+    logical :: in_block, use_sat_block, touches_submerged_top, touches_submerged_bot
+
+    nly = size(h_mean)
+    n_candidates = 0
+    in_block = .false.
+    is_sat(:) = .false.
+
+    do i = 1, nly
+        if (.not. is_submerged(i) .and. h_mean(i) >= h_sat(i) - h_sat_tolerance) then
+            if (.not. in_block) then
+                n_candidates = n_candidates + 1
+                first_cand(n_candidates) = i
+                in_block = .true.
+            end if
+            last_cand(n_candidates) = i
+        else
+            in_block = .false.
+        end if
+    end do
+
+    do b = 1, n_candidates
+
+        blk_len = last_cand(b) - first_cand(b) + 1
+
+        touches_submerged_top = .false.
+        if (first_cand(b) > 1) touches_submerged_top = is_submerged(first_cand(b)-1)
+
+        touches_submerged_bot = .false.
+        if (last_cand(b) < nly) touches_submerged_bot = is_submerged(last_cand(b)+1)
+
+        use_sat_block = (blk_len > 1) .or. &
+                        (first_cand(b) == 1 .and. h_pond_mean > 0._rk) .or. &
+                        touches_submerged_top .or. &
+                        touches_submerged_bot
+
+        if (use_sat_block) then
+            is_sat(first_cand(b):last_cand(b)) = .true.
+        end if
+
+    end do
+
+end subroutine build_saturated_mask
+
+subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
+                          & h_e_pond, h_pond_after_evap, pond_time_frac)
+
+    real(rk), intent(in) :: h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few
+    real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
+    real(rk) :: h_e_pot
 
     if (h_pond_mean <= 0._rk) then
-        h_e_pond = 0._rk; h_inf_pond = 0._rk
-        h_pond_new = h_pond0
+        h_e_pond = 0._rk
+        h_pond_after_evap = h_pond0
         pond_time_frac = 0._rk
         return
     end if
 
-    h_e_pot = h_et0 * (kc_max - kc_b) * few ! i.e. all of the evapotranspirative potential of the atmosphere minus the transpirative part (kc_b*h_et0)
+    h_e_pot = h_et0 * (kc_max - kc_b) * few
 
-    h_inf_pot = min(k_sat1 * dt_hr * (1._rk + h_pond_mean/thickness1), & ! Infiltration depends on k_sat of the top layer + pond height
-                   & h_pond_mean,                                      & ! Can't infiltrate more than what's in the pond
-                   & h_sat1 - h_mean1                                  ) ! Can't infiltrate more than what would saturate the top layer
+    pond_time_frac = min(1._rk, h_pond_mean / positive(h_e_pot))
 
-    h_demand = h_e_pot + h_inf_pot
+    h_e_pond = pond_time_frac * h_e_pot
+    h_pond_after_evap = max(0._rk, h_pond0 - h_e_pond)
 
-    ! Fraction of the substep during which the pond exists
-    pond_time_frac = min(1._rk, h_pond_mean / positive(h_demand))
-
-    h_e_pond   = pond_time_frac * h_e_pot
-    h_inf_pond = pond_time_frac * h_inf_pot
-
-    h_pond_new = max(0._rk, h_pond0 - (h_e_pond + h_inf_pond))
-
-end subroutine update_pond
+end subroutine update_pond_evap
 
 ! triggers once at the beginning of the day if there is ponding. Decides how much to drain based on decision table and/or slope and max pond height
 ! todo: consider splitting this into two subroutines: one for farmer decision-based drainage, and one for drainage based on slope and max pond height
