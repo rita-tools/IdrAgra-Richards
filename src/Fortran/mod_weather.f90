@@ -1,5 +1,5 @@
 module mod_weather
-use mod_utility, only: rk, pi, open_input_file, no_value, itop, split_into_tokens, import_time_series
+use mod_utility, only: rk, pi, open_input_file, no_value, itop, split_into_tokens, import_time_series, positive
 use mod_spacetime, only: update_doy
 use mod_settings, only: paths, arg, opts, pars
 use mod_logger, only: loge, logw, logi
@@ -117,7 +117,7 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     h_et0=(W1+W2)/W3
 
     ! Ensures h_et0 is positive
-    h_et0 = max(h_et0, tiny(h_et0))
+    h_et0 = positive(h_et0)
 
 end function ET_reference
 

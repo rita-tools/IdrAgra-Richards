@@ -1,4 +1,4 @@
-module mod_output
+﻿module mod_output
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
@@ -10,7 +10,7 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_iterations_log, prepare_output_files, write_balance, &
-        & write_control_cell_pheno, write_control_cell_moisture, close_output_files
+        & write_control_cell_pheno, write_control_cell_moisture, print_failure_tracker, close_output_files
 
 character(len=*), parameter :: VERSION = IDRAGRA_VERSION
 
@@ -27,14 +27,48 @@ type(output_file), allocatable :: files(:) ! accessible throughout the module
 
 contains
 
-subroutine print_iterations_log(i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
-    character(len=10) :: date
-    integer :: i, unit
-    real(rk) :: h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+subroutine print_iterations_log(i, cell, h_new, h_old, h0, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: i, cell
+    real(rk), intent(in) :: h_new(:), h_old(:), h0(:), h_perc(:), h_t(:)
+    real(rk), intent(in) :: h_e, h_inf_pond, h_rain
+    integer :: unit, lyr_n
+
+    if (.not. any(files%name == 'iterations_log.txt' .and. files%is_enabled)) return
+
     unit = get_unit_by_filename('iterations_log.txt', files)
-    write(unit, '(A,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
-         & date, i, h_new, h_old, h_og, h_perc, h_t, h_e, h_inf_pond, h_rain
+    do lyr_n = 1, size(h_new)
+        write(unit, '(A,",",I0,",",I0,",",I0,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
+             & date, i, cell, lyr_n, h_new(lyr_n), h_old(lyr_n), h0(lyr_n), h_perc(lyr_n), h_t(lyr_n), h_e, h_inf_pond, h_rain
+    end do
 end subroutine print_iterations_log
+
+subroutine print_failure_tracker(hr, i, cell, diff_h, diff_p, diff_q, h_converg, date)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, i, cell
+    real(rk), intent(in) :: diff_h(:), diff_p, diff_q(:), h_converg
+    integer :: unit, lyr_n
+
+    if (.not. any(files%name == 'failure_tracker.txt' .and. files%is_enabled)) return
+
+    unit = get_unit_by_filename('failure_tracker.txt', files)
+
+    if (diff_p > h_converg) then
+        write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, i, cell, 0, 'diff_p', diff_p, diff_p - h_converg
+    end if
+
+    do lyr_n = 1, size(diff_h)
+        if (diff_h(lyr_n) > h_converg) then
+            write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, i, cell, lyr_n, 'diff_h', diff_h(lyr_n), diff_h(lyr_n) - h_converg
+        end if
+        if (diff_q(lyr_n) > h_converg) then
+            write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, i, cell, lyr_n, 'diff_q', diff_q(lyr_n), diff_q(lyr_n) - h_converg
+        end if
+    end do
+end subroutine print_failure_tracker
 
 subroutine prepare_output_files(cell_i)
     type(cell_information), intent(in) :: cell_i(:)
@@ -81,7 +115,12 @@ subroutine gather_output_info(cell_i, files_list)
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
     name = 'iterations_log.txt'
-    cols = [character(len=32) :: 'Date', 'Iteration', 'h_new', 'h_old', 'h_og', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain']
+    cols = [character(len=32) :: 'Date', 'Iteration', 'Cell', 'Layer', 'h_new', 'h_old', &
+           &                     'h0', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain'    ]
+    call append_output_file_info(files_list, name, cols, is_debug=.true.)
+
+    name = 'failure_tracker.txt'
+    cols = [character(len=32) :: 'Date', 'Hour', 'Iteration', 'Cell', 'Layer', 'Reason', 'diff', 'exceedance']
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     ! control-cells files

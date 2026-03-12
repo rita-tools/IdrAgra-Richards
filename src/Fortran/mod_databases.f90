@@ -8,12 +8,12 @@ use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
-          & soil_properties_database, fill_missing_n_brooks, capillary_params_liu
+          & soil_properties_database, fill_missing_soil_params, liu_capillary_params, van_genuchten_params
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
-type capillary_params_liu ! See Liu et al. (2006)
+type liu_capillary_params ! See Liu et al. (2006)
     real(rk) :: a3 = -1.3_rk
     real(rk) :: a4 = 4.6_rk
     real(rk) :: b1 = -0.17_rk
@@ -21,18 +21,24 @@ type capillary_params_liu ! See Liu et al. (2006)
     real(rk) :: b3 = 6.6_rk
     real(rk) :: b4 = -0.65_rk
 end type
+type van_genuchten_params
+    real(rk) :: n
+    real(rk) :: m
+    real(rk) :: a ! alpha
+end type
 type soil_properties_database
     integer :: id
-    integer :: num_layers                 ! number of layers in the profile.
-    integer :: cn_group                   ! used in CN table. A=1, B=2, C=3, D=4.
-    real(rk), allocatable :: thickness(:) ! thickness of the layer (mm). Size is equal to the number of layers.
-    real(rk), allocatable :: k_sat(:)     ! saturated hydraulic conductivity (mm/h). Size is equal to the number of layers.
-    real(rk), allocatable :: t_sat(:)     ! volumetric water content (-) at saturation. Size is equal to the number of layers.
-    real(rk), allocatable :: t_fc(:)      ! volumetric water content (-) at field capacity. Size is equal to the number of layers.
-    real(rk), allocatable :: t_wp(:)      ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
-    real(rk), allocatable :: t_res(:)     ! residual volumetric water content (-). Size is equal to the number of layers.
-    real(rk), allocatable :: n_brooks(:)  ! fitting parameter for the percolation model. Read in input or calculated at runtime if = *
-    type(capillary_params_liu) :: liu     ! Percolation parameters used in the Liu's p
+    integer :: num_layers                            ! number of layers in the profile.
+    integer :: cn_group                              ! used in CN table. A=1, B=2, C=3, D=4.
+    real(rk), allocatable :: thickness(:)            ! thickness of the layer (mm). Size is equal to the number of layers.
+    real(rk), allocatable :: k_sat(:)                ! saturated hydraulic conductivity (mm/h). Size is equal to the number of layers.
+    real(rk), allocatable :: t_sat(:)                ! volumetric water content (-) at saturation. Size is equal to the number of layers.
+    real(rk), allocatable :: t_fc(:)                 ! volumetric water content (-) at field capacity. Size is equal to the number of layers.
+    real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
+    real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-). Size is equal to the number of layers.
+    real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations. Size is equal to the number of layers.
+    type(liu_capillary_params) :: liu                ! parameters used in the Liu's capillary rise equations
+    type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters. Size is equal to the number of layers.
 end type
 
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
@@ -134,7 +140,7 @@ subroutine import_databases()
     db_entries = count(soil_db(:)%id > 0)
     call logi("Imported parameters for"//itop(db_entries)//"soil profiles")
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
-    call fill_missing_n_brooks(soil_db)
+    call fill_missing_soil_params(soil_db)
     call calc_hydr_soil_group(soil_db)
     ! todo: add a function that warns the user if the max storage of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
 
@@ -194,7 +200,7 @@ subroutine import_soil_db(db)
     integer, allocatable :: id_list(:), n_layers(:)
     integer :: soil_id, layer, n_tokens
     character(len=512) :: full_path, line
-    character(len=32) :: tokens(15)
+    character(len=32) :: tokens(17)
 
     full_path = trim(paths%soil_fold)//trim(paths%soil_db)
     call open_input_file(full_path, arg%reckless, unit)
@@ -233,7 +239,8 @@ subroutine import_soil_db(db)
             allocate(db(i)%t_fc(n_layers(i)))
             allocate(db(i)%t_wp(n_layers(i)))
             allocate(db(i)%t_res(n_layers(i)))
-            allocate(db(i)%n_brooks(n_layers(i)))
+            allocate(db(i)%vg(n_layers(i)))
+            allocate(db(i)%lambda(n_layers(i)))
         end if
     end do
 
@@ -253,7 +260,10 @@ subroutine import_soil_db(db)
         call assign_value(tokens(6), db(soil_id)%t_fc(layer))
         call assign_value(tokens(7), db(soil_id)%t_wp(layer))
         call assign_value(tokens(8), db(soil_id)%t_res(layer))
-        call assign_value(tokens(9), db(soil_id)%n_brooks(layer))
+        call assign_value(tokens(9), db(soil_id)%vg(layer)%n)
+        call assign_value(tokens(10), db(soil_id)%vg(layer)%m)
+        call assign_value(tokens(11), db(soil_id)%vg(layer)%a)
+        db(soil_id)%lambda(layer) = no_value ! currently not read in input, it is calculated at runtime according to Lenhard et al. (1989)
     end do
     close(unit)
 end subroutine import_soil_db
@@ -799,29 +809,66 @@ subroutine read_crop_file(parFilePath, crop)
 
 end subroutine read_crop_file
 
-subroutine fill_missing_n_brooks(db)
+! Fills missing (i.e. not provided in input) van Genuchten n, m and alpha parameters.
+subroutine fill_missing_soil_params(db)
     type(soil_properties_database), intent(inout) :: db(:)
     real(rk) :: k_sat, t_sat, t_fc, t_res
-    integer :: p, l, done = 0
+    real(rk) :: se_fc, psi_fc_mm
+    integer  :: p, ly, n_done, m_done, a_done, l_done
+    real(rk), parameter :: g_mps2 = 9.80665_rk
+
+    n_done = 0; m_done = 0; a_done = 0
+
+    ! 33 kPa expressed as water head in mm: 1 kPa = (1000/g) mm
+    psi_fc_mm = 33._rk * (1000._rk / g_mps2)
 
     do p = 1, size(db)
         if (db(p)%id == 0) cycle ! Empty entry (remember that size(db) can be higher than the actual number of profiles)
-        do l = 1, db(p)%num_layers
-            if (db(p)%n_brooks(l) /= no_value) cycle
-            k_sat = db(p)%k_sat(l)
-            t_sat = db(p)%t_sat(l)
-            t_fc =  db(p)%t_fc(l)
-            t_res = db(p)%t_res(l)
-            db(p)%n_brooks(l) = log(0.2_rk / (10._rk * 24._rk * k_sat)) / log( (t_fc - t_res) / (t_sat - t_res))
-            done = done + 1
+
+        do ly = 1, db(p)%num_layers
+            k_sat = db(p)%k_sat(ly)
+            t_sat = db(p)%t_sat(ly)
+            t_fc  = db(p)%t_fc(ly)
+            t_res = db(p)%t_res(ly)
+
+            ! n is basically needed; here we just assign a reference value which is better than nothing but not recommended
+            if (db(p)%vg(ly)%n == no_value) then
+                db(p)%vg(ly)%n = 1.56 ! reference value for loam soil
+                n_done = n_done + 1
+            end if
+
+            ! m = 1 - 1/n
+            if (db(p)%vg(ly)%m == no_value) then
+                db(p)%vg(ly)%m = 1._rk - 1._rk / db(p)%vg(ly)%n
+                m_done = m_done + 1
+            end if
+
+            ! alpha from FC point (33 kPa)
+            if (db(p)%vg(ly)%a == no_value) then
+                se_fc = (t_fc - t_res) / (t_sat - t_res)
+                db(p)%vg(ly)%a = ((se_fc**(-1._rk / db(p)%vg(ly)%m) - 1._rk) ** ( 1._rk / db(p)%vg(ly)%n)) / psi_fc_mm
+                a_done = a_done + 1
+            end if
+
+            ! lambda from vg parameters according to Lenhard et al. (1989)
+            if (db(p)%lambda(ly) == no_value) then
+                db(p)%lambda(ly) = (db(p)%vg(ly)%m/(1._rk - db(p)%vg(ly)%m)) * (1._rk - 0.5_rk**(1._rk/db(p)%vg(ly)%m)) ! todo: this is valid only if m is actually obtained as 1-1/n, which is not the case if m is provided in input.
+                l_done = l_done + 1
+            end if
         end do
     end do
 
     if (arg%verbose) then
-        call logi('Calculated the Brooks "N" percolation parameter for'//itop(done)//&
-                 &'soil layers (no input data was found for these layers in '//paths%soil_db//').')
+        if (n_done > 0) call logw('Assigned a generic van Genuchten "n" parameter for '//itop(n_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
+        if (m_done > 0) call logi('Calculated van Genuchten "m" for '//itop(m_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
+        if (a_done > 0) call logi('Calculated van Genuchten "alpha" for '//itop(a_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
+        if (l_done > 0) call logi('Calculated "lambda" for '//itop(l_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
     end if
-end subroutine fill_missing_n_brooks
+end subroutine fill_missing_soil_params
 
 subroutine calc_hydr_soil_group(db)
     type(soil_properties_database), intent(inout) :: db(:)

@@ -33,7 +33,10 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
     ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
-    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0) return
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0) then
+        h_irr = 0._rk
+        return
+    end if
 
     call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
                                & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                        )

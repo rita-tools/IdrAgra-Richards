@@ -11,7 +11,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
         & split_into_tokens, parse_input_line, count_string_elements, splice_real, ftoa, itoa, btoa, add_to_array,      &
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math, &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real, &
-        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series, tiny_rk, positive
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -21,6 +21,12 @@ integer, parameter :: rk = c_double ! former 'kind(1.0D0)'
 real(rk), parameter :: no_value = -9999._rk ! useful in merge() statements when arguments "must be the same type and kind"
 integer, parameter :: no_value_i = -9999
 real(rk), parameter :: pi = acos(-1._rk)
+real(rk), parameter :: tiny_rk = tiny(1._rk) ! smallest positive number of the rk kind, used to avoid division by zero
+
+! Ensures the value is a positive number. Replaces it with tiny if it's zero or negative. Useful to avoid division by zero.
+interface positive
+    module procedure positive_real_scalar, positive_real_array
+end interface
 
 interface add_padding
     module procedure add_padding_int, add_padding_real
@@ -51,6 +57,21 @@ interface add_to_array
 end interface
 
 contains
+
+pure function positive_real_scalar(x) result(r)
+    real(rk), intent(in) :: x
+    real(rk) :: r
+    r = max(x, tiny_rk)
+end function positive_real_scalar
+
+pure function positive_real_array(x) result(r)
+    real(rk), intent(in) :: x(:)
+    real(rk) :: r(size(x))
+    integer :: i
+    do i = 1, size(x)
+        r(i) = max(x(i), tiny_rk)
+    end do
+end function positive_real_array
 
 ! integer (I) to string (A) conversion
 pure function itoa(value) result(string)
@@ -956,6 +977,7 @@ subroutine classify_input_line(line, line_type)
     do i = 1, nfields
         read(tokens(i), *, iostat=ios) a_real_number
         if (ios == 0) numeric_tokens = numeric_tokens + 1
+        if (tokens(i) == '*') numeric_tokens = numeric_tokens + 1 ! "*" is considered numeric (signals a missing value e.g. for percolation parameters)
     end do
 
     ! Classifies the line depending on the number of numeric tokens
