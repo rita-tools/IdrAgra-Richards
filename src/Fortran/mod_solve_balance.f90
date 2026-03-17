@@ -267,6 +267,9 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     q_out_old(:) = 0._rk
 
     call build_saturated_mask(h_mean, h_sat, is_submerged, pars%h_sat_tol, h_pond_mean, is_sat)
+    if (all(is_sat(:))) then
+        call logi("All layers are saturated!", date, cell, hour=hr)
+    end if
 
     is_stable = .false.
     last_diff_h(:) = 0._rk
