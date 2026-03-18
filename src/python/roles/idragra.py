@@ -5,7 +5,7 @@ from cffi import FFI
 from pathlib import Path
 import csv
 
-from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, is_frozen
+from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, is_frozen, bundle_dir
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
 from common.mf6_builder import build_simple_mf6_model
@@ -27,6 +27,10 @@ def _dll_candidates() -> list[Path]:
     cands: list[Path] = []
     if env:
         cands.append(Path(env))
+
+    bundled = bundle_dir()
+    if bundled is not None:
+        cands.append(bundled / "idragra.dll")
 
     # Where the "app" lives (exe folder when frozen, launch cwd when dev)
     app_root = desired_cwd()
@@ -54,6 +58,10 @@ def dll_path() -> Path:
 def try_add_search_dirs():
     # Only relevant on Windows where dependent DLL search paths can bite.
     if hasattr(os, "add_dll_directory"):
+        bundled = bundle_dir()
+        if bundled is not None and bundled.exists():
+            os.add_dll_directory(str(bundled))
+
         # Always add exe_dir (frozen: exe folder; dev: env python folder)
         os.add_dll_directory(str(exe_dir()))
 

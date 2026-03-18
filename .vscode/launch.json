@@ -26,6 +26,7 @@
       "env": {
       // change this to where you want IdrAgra to run from (i.e. where your input files are):
       "IDRAGRA_DATA_ROOT": "C:/Users/Soffi/Desktop/risaia_v3", // "${workspaceFolder}", "C:/Users/Soffi/Desktop/risaia_v3", "C:/msys64/home/Soffi/IdrAgra_v3"
+      "IDRAGRA_DLL": "${workspaceFolder}/idragra.dll",
 
         "IDRAGRA_INPROCESS": "1",
         "PYTHONFAULTHANDLER": "1",
@@ -78,6 +79,7 @@
        // { "text": "break mod_percolation::capillary_rise if z_root > 3.5" },
       //  { "text": "break mod_settings.f90:209" },
         { "text": "break mod_logger::loge" },
+        { "text": "break mod_solve_balance::iterate_profile_balance if date == '2020-01-01'" },
      //   { "text": "break mod_irrigation::calc_daily_irrigation" },
 
         { "text": "break abort" }

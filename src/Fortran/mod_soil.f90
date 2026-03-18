@@ -1,5 +1,5 @@
 module mod_soil
-    use mod_utility, only: rk, lower_case
+    use mod_utility, only: rk, lower_case, no_value
     use mod_databases, only: soil_db
     use mod_logger, only: logi, logw, loge
     implicit none
@@ -55,6 +55,7 @@ function lyr_depth_mm(s_id, lyr_n, which) result(z_m)
         z_m = 0.5_rk * (z_top + z_bot)
     case default
         call loge("layer_depth_m: invalid 'which' = '" // trim(which) // "'")
+        z_m = no_value
     end select
 end function lyr_depth_mm
 

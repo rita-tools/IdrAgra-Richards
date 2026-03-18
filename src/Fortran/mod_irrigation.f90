@@ -66,7 +66,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     if (h_pond_target /= no_value) then
         if (h_irr /= no_value) call logw("both irrigation amount and target pond height found in table. &
                                         &Target pond height will be used.", date                        )
-        h_irr = soil_db(s_id)%thickness(1) * soil_db(s_id)%t_sat(1) - h_lyr(1) + h_pond_target - h_pond
+        h_irr = soil_db(s_id)%thickness(1) * soil_db(s_id)%t_sat(1) - h_lyr(1) + max(h_pond_target - h_pond, 0._rk)
     end if
 
     ! corrects for irrigation efficiency

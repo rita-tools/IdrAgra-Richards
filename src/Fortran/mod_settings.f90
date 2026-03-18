@@ -21,7 +21,7 @@ type parameters
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: q_relax = 0.75 ! [-] Relative weight given to new vs old percolation fluxes when applying Picard damping (currently not exposed)
-    real(rk) :: h_sat_tol = 0.0 ! [mm] soil is considered saturated if the difference between soil moisture and saturation moisture is less than this value.
+    real(rk) :: h_sat_tol = 0.5 ! [mm] soil is considered saturated if the difference between soil moisture and saturation moisture is less than this value.
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
 

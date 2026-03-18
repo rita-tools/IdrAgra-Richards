@@ -33,10 +33,10 @@ PY_BUILDINFO := src/python/build_info.py
 ifdef debug
   # Debug build
   FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation \
-           -Waliasing -Wimplicit-interface -Wunused-parameter -fwhole-file \
+           -Waliasing -Wimplicit-interface -Wunused-parameter \
            -fcheck=all,no-array-temps -std=f2018 -pedantic -fbacktrace -ffree-form \
            -Wsurprising -finit-real=snan -ffpe-trap=invalid,zero,overflow \
-           -finit-integer=-999999 -fno-aggressive-loop-optimizations -fprotect-parens \
+           -finit-integer=-999999 -fno-aggressive-loop-optimizations -fprotect-parens -fno-inline \
            -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
 else
   # Release build
@@ -148,6 +148,8 @@ PYI_WORK   := build/pyi
 PYI_SPEC   := build/pyi
 PYI_PATHS  := $(CURDIR)/src/python
 PYI_DLLABS := $(CURDIR)/idragra.dll
+MINGW_BIN  := C:/msys64/mingw64/bin
+PYI_WINPTHREADABS := $(MINGW_BIN)/libwinpthread-1.dll
 
 # One-file EXE next to your DLL, bundling the DLL and worker.py as data.
 bundle: buildinfo $(DLL)
@@ -157,6 +159,7 @@ bundle: buildinfo $(DLL)
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
 		--paths "$(PYI_PATHS)" \
 		--add-binary="$(PYI_DLLABS):." \
+		--add-binary="$(PYI_WINPTHREADABS):." \
 		--add-data="$(PYM6_RES):pymf6/resources" \
 		--hidden-import=roles.idragra \
 		--hidden-import=roles.modflow \
@@ -166,7 +169,9 @@ bundle-dir: buildinfo $(DLL)
 	$(PYI) -y --onedir --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
 		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
-		--paths "$(PYI_PATHS)"
+		--paths "$(PYI_PATHS)" \
+		--add-binary="$(PYI_DLLABS):." \
+		--add-binary="$(PYI_WINPTHREADABS):."
 
 # Clean PyInstaller artifacts + generated onefile exe
 cleanbundle:

@@ -13,6 +13,13 @@ _ORIG_CWD = Path.cwd()
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
+# PyInstaller one-file/one-dir apps expose bundled assets under sys._MEIPASS.
+def bundle_dir() -> Path | None:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not meipass:
+        return None
+    return Path(meipass).resolve()
+
 # Directory of the running executable (frozen) or python interpreter.
 # NOTE: In dev/venv/pixi, sys.executable points to the env python.
 def exe_dir() -> Path:

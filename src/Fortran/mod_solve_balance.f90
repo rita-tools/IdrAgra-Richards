@@ -267,7 +267,8 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     q_out_old(:) = 0._rk
 
     call build_saturated_mask(h_mean, h_sat, is_submerged, pars%h_sat_tol, h_pond_mean, is_sat)
-    if (all(is_sat(:))) then
+
+    if (all(is_sat(1:min(nly, findloc(is_submerged, .true., dim=1)-1)))) then
         call logi("All layers are saturated!", date, cell, hour=hr)
     end if
 
@@ -275,7 +276,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     last_diff_h(:) = 0._rk
     last_diff_q(:) = 0._rk
     last_diff_p = 0._rk
-    do iteration = 1, pars%n_iterations
+    do iteration = 1, max(pars%n_iterations, 1) ! max(...,1) prevents "may be used uninitialized" warnings during compilation
 
         ! ---------------- Infiltration, evaporation (first layer only) ----------------
 
@@ -349,8 +350,8 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! 1. converged (no layer humidity, pond height or percolation flux changes more than h_converg since last iteration)
         ! 2. all layers are within bounds (between residual and saturation humidity)
         if (max(diff_h, diff_p, diff_q) <= pars%h_converg .and. &
-            all(h_new(:) >= h_res(:)) .and. &
-            all(h_new(:) <= h_sat(:)) ) then
+            all(h_new(:) >= h_res(:) - pars%h_converg)    .and. &
+            all(h_new(:) <= h_sat(:) + pars%h_converg)    ) then
             is_stable = .true.
             exit
         end if
@@ -378,16 +379,18 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
     ! Makes sure all layer humidities are within bounds
     if (any((h_new(:) < h_res(:)) .or. (h_new(:) > h_sat(:)))) then
-        i = findloc((h_new(:) < h_res(:)) .or. (h_new(:) > h_sat(:)), .true., dim=1)
-        call logw("Layer moisture out of bounds after balance solution: h="// &
-                 &ftop(h_new(i))//" res="//ftop(h_res(i))//" sat="//ftop(h_sat(i)), &
-                 &date, cell, i, hr)
+        i = findloc((h_new(:) < h_res(:)-pars%h_converg) .or. (h_new(:) > h_sat(:)+pars%h_converg), .true., dim=1)
+        if (i /= 0) then
+            call logw("Layer moisture out of bounds after balance solution: h="// &
+                     &ftop(h_new(i))//" res="//ftop(h_res(i))//" sat="//ftop(h_sat(i)), &
+                     &date, cell, i, hr)
+        end if
         lyr(:)%h_ = max(min(h_new(:), h_sat(:)), h_res(:))
     else
         lyr(:)%h_ = h_new(:)
     end if
 
-    ! Sums timeptep outputs into hourly outputs
+    ! Sums timestep outputs into hourly outputs
     h_inf_hour           = h_inf_hour           + h_inf
     h_e_hour             = h_e_hour             + h_e
     lyr(:)%h_t_24(hr)    = lyr(:)%h_t_24(hr)    + h_t(:)

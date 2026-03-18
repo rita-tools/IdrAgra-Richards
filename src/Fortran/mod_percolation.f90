@@ -107,7 +107,7 @@ subroutine build_percolation_fluxes(s_id, h_mean, thickness, k_sat, z_eff, mm_to
     ! If pond exists and the first layer is not part of a saturated block, compute
     ! pond infiltration as Darcy flux between the surface boundary and layer 1 midpoint.
     if (h_pond_mean > 0._rk .and. .not. is_sat(1) .and. .not. is_submerged(1)) then
-        h_inf_pond = max(0._rk, (h_pond_mean - head(1)) / (mm_to_face(1) / positive(k_act(1))))
+        h_inf_pond = max(0._rk, (h_pond_mean - head(1)) / (mm_to_face(1) / positive(k_sat(1))))
     end if
 
     do i = 1, nly-1
@@ -258,9 +258,9 @@ subroutine cap_percolation_fluxes(q_out, h_mean, h_res, h_sat, h0, h_t, h_capil)
 
     nly = size(h_mean)
 
-    ! downward-only + donor availability
+    ! A layer can only pass as much water as the amount of water above residual.
     do i = 1, nly
-        q_out(i) = max(0._rk, q_out(i))
+        !q_out(i) = max(0._rk, q_out(i))
         q_out(i) = min(q_out(i), max(0._rk, h_mean(i) - h_res(i)))
     end do
 
@@ -359,6 +359,7 @@ subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
     tot_depth = 0._rk
     h_remaining = h_cap_rise
 
+    bottom_lyr = size(lyr)
     do i = 1, size(lyr)
         tot_depth = tot_depth + soil_db(s_id)%thickness(i)
         if (root_z*1000._rk <= tot_depth) then

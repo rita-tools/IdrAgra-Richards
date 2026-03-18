@@ -3,7 +3,7 @@
 
 import os, sys, subprocess, threading
 from pathlib import Path
-from common.runtime_paths import ensure_cwd, desired_cwd, is_frozen, reset_temp_root
+from common.runtime_paths import ensure_cwd, desired_cwd, is_frozen, reset_temp_root, bundle_dir
 from common.logger import log_path, tee_line_stream
 
 # Deals with Windows DLL search path issues #todo: is this actually needed?
@@ -16,8 +16,10 @@ def _bootstrap_windows_dll_dirs():
     exe = Path(sys.executable).resolve()
     env_root = exe.parent                      # ...\.pixi\envs\default
     repo_root = Path(__file__).resolve().parents[2]  # repo root
+    bundled_root = bundle_dir()
 
     dll_dirs = [
+        bundled_root,                         # PyInstaller extraction dir in frozen mode
         env_root,
         env_root / "Library" / "bin",          # IMPORTANT for numpy/openblas on conda-style envs
         env_root / "Scripts",

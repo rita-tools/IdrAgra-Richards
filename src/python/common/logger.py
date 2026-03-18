@@ -8,8 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 import os, sys
 from cffi import FFI
-from pathlib import Path
 from typing import BinaryIO
+from common.runtime_paths import bundle_dir, desired_cwd, exe_dir
 
 # Prints the log file at the current working directory
 def log_path() -> Path:
@@ -60,15 +60,22 @@ def tee_line_stream(src: BinaryIO, console: BinaryIO, log_fh: BinaryIO, prefix: 
 
 # -------- paths / dll discovery --------
 
-def _exe_dir() -> Path:
-    return Path(sys.executable).resolve().parent
-
 def _dll_path() -> Path:
-    candidates = [
+    candidates = []
+
+    env = os.environ.get("IDRAGRA_DLL")
+    if env:
+        candidates.append(Path(env))
+
+    bundled = bundle_dir()
+    if bundled is not None:
+        candidates.append(bundled / "idragra.dll")
+
+    candidates += [
         Path(r"C:/msys64/home/Soffi/IdrAgra_v3/idragra.dll"),   # dev path
-        _exe_dir() / "idragra.dll",                             # next to EXE
+        exe_dir() / "idragra.dll",                              # next to EXE / interpreter
+        desired_cwd() / "idragra.dll",                          # current app root
         Path.cwd() / "IdrAgra_v3" / "idragra.dll",              # CWD project
-        Path(sys.executable).parent / "idragra.dll",            # when frozen
     ]
     for p in candidates:
         if p.exists():
@@ -77,7 +84,11 @@ def _dll_path() -> Path:
 
 def _try_add_search_dirs():
     if hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(str(_exe_dir()))
+        bundled = bundle_dir()
+        if bundled is not None and bundled.exists():
+            os.add_dll_directory(str(bundled))
+
+        os.add_dll_directory(str(exe_dir()))
         msys_bin = Path(r"C:\msys64\mingw64\bin")
         if msys_bin.exists():
             os.add_dll_directory(str(msys_bin))
