@@ -100,7 +100,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, opts%sim_length, h_forecast)
 
         ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbl_args
-        call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h_, h_forecast, &
+        call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
                                   & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbl_args   )
 
         ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
@@ -115,7 +115,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
         call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                       &!<-- weather
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &!<-- crop
-                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h_,            &!<-- soil
+                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,            &!<-- soil
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &!<-- soil
                                   & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &!<-- misc.
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs

@@ -3,274 +3,283 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db, liu_capillary_params, van_genuchten_params
 use mod_utility, only: rk, ftop, itop, no_value, positive
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, lyr_depth_mm
+use mod_soil, only: soil_layer_status, lyr_depth_mm, soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi
 implicit none
 private
-public :: percolate, capillary_rise, distribute_cap_rise, cap_percolation_fluxes, build_percolation_fluxes
+public :: build_hydraulic_state_from_psi, build_percolation_fluxes_from_state, solve_richards_picard_step, &
+          & capillary_rise, distribute_cap_rise
 
 contains
 
-! Brooks & Corey, 1966 - Properties of porous media affecting fluid flow
-subroutine percolate(h_lyr, id, ly, wtable_z, h_perc)
-    real(rk), intent(in) :: h_lyr, wtable_z
-    integer, intent(in) :: id, ly
-    real(rk), intent(out) :: h_perc
-
-    real(rk) :: t_lyr, thickness, t_sat, t_res, k_sat, n_brooks
-
-    thickness = soil_db(id)%thickness(ly)
-    t_sat = soil_db(id)%t_sat(ly)
-    t_res = soil_db(id)%t_res(ly)
-    k_sat = soil_db(id)%k_sat(ly)
-    n_brooks = soil_db(id)%vg(ly)%n
-
-    t_lyr = h_lyr / thickness
-
-    ! At residual humidity, there is no percolation
-    if (t_lyr <= t_res) then
-        h_perc = 0.0
-        return
-
-    ! At saturation, percolation equals k_sat*
-    ! (*or: depends on darcy's law, if the layer was already saturated at the beginning of the hour)
-    else if (t_lyr >= t_sat) then
-        h_perc = k_sat
-
-    ! At intermediate moisture, the h_perc = k, where k is a function of k_sat and soil water content
-    else
-        h_perc = k_sat * ((t_lyr - t_res) / (t_sat - t_res))**n_brooks ! Note that using all h_ instead of all t_ would be mathematically equivalent
-
-    end if
-
-    ! a non-saturated layer partially covered by the water table can be thought of as 2 sublayers, with the bottom one being entirely under the water table;
-    ! if we applied darcy's law to that sublayer we would get z_top=p_bot --> q=0 --> no percolation
-    if (wtable_z*1000._rk <= lyr_depth_mm(id, ly, "bottom")) h_perc = 0._rk
-
-end subroutine percolate
-
-subroutine build_percolation_fluxes(s_id, h_mean, thickness, k_sat, z_eff, mm_to_face, &
-                                  & is_submerged, is_sat, z_wt, h_pond_mean, h_inf_pond, q_out)
+subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   &
+                                        & h_store, head, k_node, cap_h)
 
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: z_wt, h_pond_mean
-    real(rk), intent(in) :: h_mean(:), thickness(:), k_sat(:), z_eff(:), mm_to_face(:)
-    logical, intent(in) :: is_submerged(:), is_sat(:)
-    real(rk), intent(out) :: h_inf_pond, q_out(:)
+    real(rk), intent(in) :: psi(:), thickness(:), k_sat(:), z_mid(:)
+    real(rk), intent(out) :: h_store(:), head(:), k_node(:), cap_h(:)
 
-    integer :: i, nly, n_blocks
-    integer :: first_blk(size(h_mean)), last_blk(size(h_mean))
-    real(rk) :: delta_z, delta_head, k_face, eff_sat, q_blk
-    real(rk) :: head(size(h_mean)), k_act(size(h_mean)), eff_sat_arr(size(h_mean))
+    integer :: i, nly
+    real(rk) :: theta, c_theta
 
-    nly = size(h_mean)
-    h_inf_pond = 0._rk
-    q_out(:) = 0._rk
-    eff_sat_arr(:) = 0._rk
-
-    call saturated_blocks_from_mask(is_sat, first_blk, last_blk, n_blocks)
+    nly = size(psi)
 
     do i = 1, nly
 
-        ! Special cases
-        if (is_sat(i)) cycle
-        if (is_submerged(i)) then
-            k_act(i) = k_sat(i)
-            eff_sat_arr(i) = 1._rk
-            head(i) = z_eff(i)
-            cycle
-        end if
+        ! Retention curve:
+        !   psi < 0  -> theta from van Genuchten
+        !   psi >= 0 -> saturated water content
+        theta = soil_theta_from_psi(s_id, i, psi(i))
 
-        ! Effective saturation
-        eff_sat = (h_mean(i)/thickness(i) - soil_db(s_id)%t_res(i)) / &
-                  (soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
-        eff_sat_arr(i) = eff_sat
+        ! Hydraulic capacity dtheta/dpsi [1/mm]
+        ! For psi >= 0 this is zero in rigid-medium Richards;
+        ! a small floor is applied below when building cap_h for numerical robustness.
+        c_theta = soil_capacity_from_psi(s_id, i, psi(i))
 
-        ! Unsaturated hydraulic conductivity (mm/hr)
-        k_act(i) = k_sat(i) * eff_sat**(3._rk + 2._rk/soil_db(s_id)%lambda(i))
+        ! Convert volumetric water content to layer water storage [mm]
+        h_store(i) = theta * thickness(i)
 
-        ! Total hydraulic head (unsaturated layers)
-        ! Note: pond head is handled through h_inf_pond, so it is not added to head(1) here.
-        head(i) = get_unsat_hydraulic_head(eff_sat, z_eff(i), soil_db(s_id)%vg(i))
+        ! Total hydraulic head at layer midpoint [mm]
+        head(i) = z_mid(i) + psi(i)
+
+        ! Unsaturated/saturated hydraulic conductivity [mm/hr]
+        k_node(i) = soil_k_from_psi(s_id, i, psi(i), k_sat(i))
+
+        ! Convert dtheta/dpsi [1/mm] to dh/dpsi [mm/mm]
+        cap_h(i) = thickness(i) * max(c_theta, pars%c_psi_min)
 
     end do
 
-    ! Total hydraulic head (saturated layers)
-    do i = 1, n_blocks
-        call solve_saturated_block(first_blk(i), last_blk(i), nly, head(:), k_act(:), eff_sat_arr(:), &
-                                 & k_sat(:), z_eff(:), mm_to_face(:), is_submerged(:), z_wt, h_pond_mean, q_blk)
+end subroutine build_hydraulic_state_from_psi
 
-        ! If the top saturated block is connected to ponding, its common Darcy flux
-        ! is the infiltration flux through the surface boundary.
-        if (first_blk(i) == 1 .and. h_pond_mean > 0._rk) h_inf_pond = q_blk
-    end do
+subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,   &
+                                             & h_pond_mean, use_head_bottom, z_wt, &
+                                             & q_top, q_out)
 
-    ! If pond exists and the first layer is not part of a saturated block, compute
-    ! pond infiltration as Darcy flux between the surface boundary and layer 1 midpoint.
-    if (h_pond_mean > 0._rk .and. .not. is_sat(1) .and. .not. is_submerged(1)) then
-        h_inf_pond = max(0._rk, (h_pond_mean - head(1)) / (mm_to_face(1) / positive(k_sat(1))))
+    real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:)
+    real(rk), intent(in) :: h_pond_mean, z_wt
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: q_top, q_out(:)
+
+    integer :: i, nly
+    real(rk) :: delta_z, dist_top, dist_bot, z_bot_face, k_face
+
+    nly = size(head)
+
+    ! Top boundary: surface reservoir head if pond exists, else zero-flux.
+    if (h_pond_mean > 0._rk) then
+        dist_top = 0.5_rk * thickness(1)
+        q_top = k_node(1) * (h_pond_mean - head(1)) / positive(dist_top)
+    else
+        q_top = 0._rk
     end if
 
     do i = 1, nly-1
-
-        if (is_submerged(i+1)) then
-            ! Applies darcy's law between layer i's midpoint and the water table
-            q_out(i) = k_act(i) * (head(i) - z_wt) / mm_to_face(i)
-
-            ! We set deeper layers fluxes equal to this boundary flux
-            ! Note: this is not to be intended as a true representation of groundwater flow; rather, it's a simple way to:
-            !   1. keep submerged layers saturated using the same balance equation (assuming no et or cap rise)
-            !   2. allow groundwater recharge to always be equal to the amount of water percolating out of the last layer
-            q_out(i+1:nly) = q_out(i)
-            exit
-        end if
-
-        ! Darcy flux rate (mm/hr) between the midpoints of layer i and i+1
-        delta_z = mm_to_face(i) + mm_to_face(i+1)
-        delta_head = head(i) - head(i+1)
-        k_face = delta_z / (mm_to_face(i)/positive(k_act(i)) + mm_to_face(i+1)/positive(k_act(i+1)))
-        q_out(i) = k_face * delta_head / delta_z
-
+        delta_z = abs(z_mid(i) - z_mid(i+1))
+        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1), &
+                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1))
+        q_out(i) = k_face * (head(i) - head(i+1)) / positive(delta_z)
     end do
 
-    ! Last layer: free-drainage rate unless submerged bookkeeping applies
-    q_out(nly) = merge(q_out(nly-1), k_act(nly), is_submerged(nly))
+    if (use_head_bottom) then
+        dist_bot = abs(z_mid(nly) - z_wt)
+        q_out(nly) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
+    else
+        if (head(nly) > z_mid(nly)) then
+            dist_bot = 0.5_rk * thickness(nly)
+            z_bot_face = z_mid(nly) - dist_bot
+            q_out(nly) = k_node(nly) * (head(nly) - z_bot_face) / positive(dist_bot)
+        else
+            q_out(nly) = k_node(nly)   ! free drainage
+        end if
+    end if
 
-end subroutine build_percolation_fluxes
+end subroutine build_percolation_fluxes_from_state
 
-pure subroutine saturated_blocks_from_mask(is_sat, first_blk, last_blk, n_blocks)
-    logical, intent(in) :: is_sat(:)
-    integer, intent(out) :: first_blk(:), last_blk(:), n_blocks
+subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
+                                    & k_node, cap_h, h_pond_mean, use_head_bottom,   &
+                                    & z_wt, h_e_soil, h_t, h_source, psi_new)
+
+    real(rk), intent(in) :: dt_hr
+    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k_node(:), cap_h(:), h_pond_mean, z_wt, h_e_soil
+    real(rk), intent(in) :: h_t(:), h_source(:)
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: psi_new(:)
 
     integer :: i, nly
-    logical :: in_block
+    real(rk) :: sink_i, delta_z_up, delta_z_dn, dist_top, dist_bot, z_bot_face
+    real(rk) :: k_up, k_dn
+    real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
 
-    nly = size(is_sat)
-    n_blocks = 0
-    in_block = .false.
+    nly = size(h0)
 
-    do i = 1, nly
-        if (is_sat(i)) then
-            if (.not. in_block) then
-                n_blocks = n_blocks + 1
-                first_blk(n_blocks) = i
-                in_block = .true.
+    a(:)   = 0._rk
+    b(:)   = 0._rk
+    c(:)   = 0._rk
+    rhs(:) = 0._rk
+
+    if (nly == 1) then
+        sink_i = h_t(1) + h_e_soil - h_source(1)
+
+        if (h_pond_mean > 0._rk) then
+            dist_top = 0.5_rk * thickness(1)
+            k_up = k_node(1)
+
+            if (use_head_bottom) then
+                dist_bot = abs(z_mid(1) - z_wt)
+                k_dn = k_node(1)
+
+                b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top) + k_dn/positive(dist_bot))
+                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
+                         dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - &
+                                   (k_dn/positive(dist_bot)) * (z_mid(1) - z_wt) )
+            else
+                b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top))
+                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
+                         dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - k_node(1) )
             end if
-            last_blk(n_blocks) = i
         else
-            in_block = .false.
-        end if
-    end do
+            if (use_head_bottom) then
+                dist_bot = abs(z_mid(1) - z_wt)
+                k_dn = k_node(1)
 
-end subroutine saturated_blocks_from_mask
-
-pure subroutine solve_saturated_block(first_sat, last_sat, nly,                &
-                                    & head, k_act, eff_sat,                    &
-                                    & k_sat, z_eff, mm_to_face,                &
-                                    & is_submerged, z_wt, h_pond_mean, q_sat)
-
-    integer, intent(in) :: first_sat, last_sat, nly
-    real(rk), intent(inout) :: head(:), k_act(:), eff_sat(:)
-    real(rk), intent(in) :: k_sat(:), z_eff(:), mm_to_face(:), z_wt, h_pond_mean
-    logical, intent(in) :: is_submerged(:)
-    real(rk), intent(out) :: q_sat
-
-    integer :: j
-    real(rk) :: r_top, r_bot, r_int, head_top, head_bot, z_bot_face
-
-    ! --- top boundary ---
-    if (first_sat > 1) then
-        head_top = head(first_sat-1)
-        r_top = mm_to_face(first_sat-1) / positive(k_act(first_sat-1)) + &
-                mm_to_face(first_sat  ) / positive(k_sat(first_sat))
-    else
-        ! surface head = pond depth (0 if no pond)
-        head_top = h_pond_mean
-        r_top = mm_to_face(1) / positive(k_sat(1))
-    end if
-
-    ! --- internal saturated resistances ---
-    r_int = 0._rk
-    do j = first_sat, last_sat-1
-        r_int = r_int + mm_to_face(j  ) / positive(k_sat(j  )) + &
-                        mm_to_face(j+1) / positive(k_sat(j+1))
-    end do
-
-    ! --- bottom boundary + flux ---
-    if (last_sat < nly) then
-
-        if (is_submerged(last_sat+1)) then
-            ! WT boundary
-            head_bot = z_wt
-            r_bot = mm_to_face(last_sat) / positive(k_sat(last_sat))
-            q_sat = max(0._rk, (head_top - head_bot) / positive(r_top + r_int + r_bot))
-        else
-            ! lower unsaturated neighbour
-            head_bot = head(last_sat+1)
-            r_bot = mm_to_face(last_sat  ) / positive(k_sat(last_sat  )) + &
-                    mm_to_face(last_sat+1) / positive(k_act(last_sat+1))
-            q_sat = max(0._rk, (head_top - head_bot) / positive(r_top + r_int + r_bot))
+                b(1) = cap_h(1) + dt_hr * (k_dn/positive(dist_bot))
+                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - &
+                         dt_hr * (k_dn/positive(dist_bot)) * (z_mid(1) - z_wt)
+            else
+                b(1) = cap_h(1)
+                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - dt_hr * k_node(1)
+            end if
         end if
 
-        ! reconstruct heads downward from the top boundary
-        head(first_sat) = head_top - q_sat * r_top
-
-        do j = first_sat+1, last_sat
-            head(j) = head(j-1) - q_sat * ( mm_to_face(j-1) / positive(k_sat(j-1)) + &
-                                            mm_to_face(j  ) / positive(k_sat(j  )) )
-        end do
-
-    else
-        ! block reaches profile bottom: free drainage
-        q_sat = k_sat(nly)
-
-        z_bot_face = z_eff(nly) - mm_to_face(nly)
-        head(nly) = z_bot_face + q_sat * mm_to_face(nly) / positive(k_sat(nly))
-
-        do j = nly-1, first_sat, -1
-            head(j) = head(j+1) + q_sat * ( mm_to_face(j  ) / positive(k_sat(j  )) + &
-                                            mm_to_face(j+1) / positive(k_sat(j+1)) )
-        end do
+        call solve_tridiagonal(a, b, c, rhs, psi_new)
+        return
     end if
 
-    eff_sat(first_sat:last_sat) = 1._rk
-    k_act(first_sat:last_sat) = k_sat(first_sat:last_sat)
+    ! top row
+    sink_i = h_t(1) + h_e_soil - h_source(1)
+    delta_z_dn = abs(z_mid(1) - z_mid(2))
+    k_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
+                     & psi_iter(1), psi_iter(2))
 
-end subroutine solve_saturated_block
+    if (h_pond_mean > 0._rk) then
+        dist_top = 0.5_rk * thickness(1)
+        k_up = k_node(1)
 
-function get_unsat_hydraulic_head(eff_sat, z_eff, vg) result(hydr_head)
-    real(rk), intent(in) :: eff_sat, z_eff
-    type(van_genuchten_params), intent(in) :: vg
-    real(rk) :: hydr_head, psi_mm
+        b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top) + k_dn/positive(delta_z_dn))
+        c(1) = -dt_hr * (k_dn/positive(delta_z_dn))
+        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
+                 dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - &
+                           (k_dn/positive(delta_z_dn)) * (z_mid(1) - z_mid(2)) )
+    else
+        b(1) = cap_h(1) + dt_hr * (k_dn/positive(delta_z_dn))
+        c(1) = -dt_hr * (k_dn/positive(delta_z_dn))
+        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - &
+                 dt_hr * (k_dn/positive(delta_z_dn)) * (z_mid(1) - z_mid(2))
+    end if
 
-    ! Pressure head: 0 for saturation, negative for unsaturated conditions.
-    psi_mm = ((eff_sat**(-1._rk/vg%m) - 1._rk)**(1._rk/vg%n)) / vg%a
+    ! interior rows
+    do i = 2, nly-1
+        sink_i = h_t(i) - h_source(i)
 
-    ! Hydraulic head
-    hydr_head = -psi_mm + z_eff
-end function get_unsat_hydraulic_head
+        delta_z_up = abs(z_mid(i-1) - z_mid(i))
+        delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
 
-subroutine cap_percolation_fluxes(q_out, h_mean, h_res, h_sat, h0, h_t, h_capil)
-    real(rk), intent(inout) :: q_out(:)
-    real(rk), intent(in) :: h_mean(:), h_res(:), h_sat(:), h0(:), h_t(:), h_capil(:)
+        k_up = interface_k(k_node(i-1), k_node(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
+                         & psi_iter(i-1), psi_iter(i))
+        k_dn = interface_k(k_node(i),   k_node(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
+                         & psi_iter(i), psi_iter(i+1))
 
-    integer :: i, nly
-    real(rk) :: in_cap
+        a(i) = -dt_hr * (k_up/positive(delta_z_up))
+        b(i) =  cap_h(i) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(delta_z_dn))
+        c(i) = -dt_hr * (k_dn/positive(delta_z_dn))
 
-    nly = size(h_mean)
-
-    ! A layer can only pass as much water as the amount of water above residual.
-    do i = 1, nly
-        !q_out(i) = max(0._rk, q_out(i))
-        q_out(i) = min(q_out(i), max(0._rk, h_mean(i) - h_res(i)))
+        rhs(i) = h0(i) - h_iter(i) + cap_h(i) * psi_iter(i) - sink_i + &
+                 dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(i-1) - z_mid(i)) - &
+                           (k_dn/positive(delta_z_dn)) * (z_mid(i)   - z_mid(i+1)) )
     end do
 
-    ! receiver / inflow cap
-    do i = nly, 2, -1
-        in_cap = h_sat(i) - h0(i) + q_out(i) + h_t(i) - h_capil(i)
-        q_out(i-1) = min(q_out(i-1), max(0._rk, in_cap))
+    ! bottom row
+    sink_i = h_t(nly) - h_source(nly)
+    delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
+    k_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
+                     & psi_iter(nly-1), psi_iter(nly))
+
+    a(nly) = -dt_hr * (k_up/positive(delta_z_up))
+
+    if (use_head_bottom) then
+        dist_bot = abs(z_mid(nly) - z_wt)
+        k_dn = k_node(nly)
+
+        b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(dist_bot))
+        rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
+                   dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - &
+                             (k_dn/positive(dist_bot))   * (z_mid(nly)   - z_wt) )
+    else
+        if (psi_iter(nly) > 0._rk) then
+            dist_bot = 0.5_rk * thickness(nly)
+            z_bot_face = z_mid(nly) - dist_bot
+            k_dn = k_node(nly)
+
+            b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(dist_bot))
+            rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
+                       dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - &
+                                 (k_dn/positive(dist_bot))   * (z_mid(nly)   - z_bot_face) )
+        else
+            b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up))
+            rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
+                       dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - k_node(nly) )
+        end if
+    end if
+
+    call solve_tridiagonal(a, b, c, rhs, psi_new)
+
+end subroutine solve_richards_picard_step
+
+pure real(rk) function harmonic_k(k1, k2, d1, d2)
+    real(rk), intent(in) :: k1, k2, d1, d2
+    harmonic_k = (d1 + d2) / ( d1 / positive(k1) + d2 / positive(k2) )
+end function harmonic_k
+
+pure real(rk) function geometric_k(k1, k2)
+    real(rk), intent(in) :: k1, k2
+    geometric_k = sqrt(max(0._rk, k1) * max(0._rk, k2))
+end function geometric_k
+
+pure real(rk) function interface_k(k1, k2, d1, d2, psi1, psi2)
+    real(rk), intent(in) :: k1, k2, d1, d2, psi1, psi2
+
+    if (psi1 >= 0._rk .and. psi2 >= 0._rk) then
+        interface_k = harmonic_k(k1, k2, d1, d2)
+    else
+        interface_k = geometric_k(k1, k2)
+    end if
+end function interface_k
+
+subroutine solve_tridiagonal(a, b, c, rhs, x)
+    real(rk), intent(in)  :: a(:), b(:), c(:), rhs(:)
+    real(rk), intent(out) :: x(:)
+
+    integer :: i, n
+    real(rk) :: cp(size(rhs)), dp(size(rhs)), denom
+
+    n = size(rhs)
+
+    cp(1) = c(1) / positive(b(1))
+    dp(1) = rhs(1) / positive(b(1))
+
+    do i = 2, n
+        denom = b(i) - a(i) * cp(i-1)
+        cp(i) = merge(c(i) / positive(denom), 0._rk, i < n)
+        dp(i) = (rhs(i) - a(i) * dp(i-1)) / positive(denom)
     end do
 
-end subroutine cap_percolation_fluxes
+    x(n) = dp(n)
+    do i = n-1, 1, -1
+        x(i) = dp(i) - cp(i) * x(i+1)
+    end do
+end subroutine solve_tridiagonal
+
 
 ! Capillary rise model reference:
 !   Liu, Pereira, Fernando, 2006
@@ -332,7 +341,7 @@ function capillary_rise(root_z, wtable_z, h_et0, h_t_pot, lyr, liu, cell, s_id, 
     end if
 
     ! Liu et al. Eq. 9
-    w_root = sum(lyr(:)%k_expl * lyr(:)%h_)
+    w_root = sum(lyr(:)%k_expl * lyr(:)%h)
 
     if (w_root >= w_crit) then
         h_cap_rise = 0._rk ! soil too wet to trigger rise
@@ -372,7 +381,7 @@ subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
     ! Todo: consider implementing a distribution equation based on thickness and depth of each layer
     do i = bottom_lyr, 1, -1 ! goes from bottom layer to layer 1 going backwards (-1)
         h_sat = soil_db(s_id)%t_sat(i) * soil_db(s_id)%thickness(i)
-        h_lyr = lyr(i)%h_
+        h_lyr = lyr(i)%h
         h_free = h_sat - h_lyr
         if (h_remaining <= h_free) then
             lyr(i)%h_capil_24(hr) = h_remaining
@@ -396,73 +405,14 @@ subroutine ensure_fringe_wetting(s_id, bottom, hr, lyr)
     real(rk) :: t_target, t_lyr, h_capil_target
     integer :: i
 
-    t_target = (lyr(bottom)%h_ + lyr(bottom)%h_capil_24(hr)) / soil_db(s_id)%thickness(bottom)
+    t_target = (lyr(bottom)%h + lyr(bottom)%h_capil_24(hr)) / soil_db(s_id)%thickness(bottom)
 
     do i = bottom + 1, size(lyr)
-        t_lyr = lyr(i)%h_ / soil_db(s_id)%thickness(i)
+        t_lyr = lyr(i)%h / soil_db(s_id)%thickness(i)
         if (t_lyr >= t_target) cycle
         h_capil_target = (t_target - t_lyr) * soil_db(s_id)%thickness(i) ! Tries to reach the same theta as the rootzone's bottom layer...
         lyr(i)%h_capil_24(hr) = min(h_capil_target, (soil_db(s_id)%t_sat(i) - t_lyr) * soil_db(s_id)%thickness(i)) ! But is capped by saturation
     end do
 end subroutine ensure_fringe_wetting
-
-! OLD FUNCTION from IdrAgra v2, reported for reference
-function cap_rise(sr, depth_under_rz, theta_act, theta_fc, theta_wp, &
-                 & transp_pot, eva_pot, a3, a4, b1, b2, b3, b4)
-
-    real(rk),intent(in)::sr                 ! root zone depth (Sr) [m]
-    real(rk),intent(in)::depth_under_rz      ! water table under root zone depth [m]
-    !
-    ! Theta values in this function are dimensionless
-    real(rk),intent(in)::theta_act           ! actual water content [-]
-    real(rk),intent(in)::theta_fc            ! water content at field capacity [-]
-    real(rk),intent(in)::theta_wp            ! water content at wilting point [-]
-    !
-    real(rk),intent(in)::transp_pot          ! potential transpiration [mm/h]
-    real(rk),intent(in)::eva_pot            ! potential evaporation [mm/h]
-    !
-    real(rk),intent(in)::a3                 ! a3 value (Tables 5 & 7) [-]
-    real(rk),intent(in)::a4                 ! a4 value (Tables 5 & 7) [-]
-    real(rk),intent(in)::b1                 ! b1 value (Tables 5 & 7) [-]
-    real(rk),intent(in)::b2                 ! b2 value (Tables 5 & 7) [-]
-    real(rk),intent(in)::b3                 ! b3 value (Tables 5 & 7) [-]
-    real(rk),intent(in)::b4                 ! b4 value (Tables 5 & 7) [-]
-    !
-    real(rk)::cap_rise                      ! capillary rise (output) [mm/h]
-    !
-    real(rk)::theta_wc                       ! critical soil water storage [-]
-    real(rk)::theta_ss                       ! steady soil water storage [-]
-    !
-    real(rk)::dwc                           ! critical groundwater depth [m]
-    real(rk)::h_cap_pot                     ! potential capillary flux [mm/h]
-
-    ! Soil water storage
-    theta_wc = theta_fc*(1.+depth_under_rz)**b1                         ! Eq. 4
-    theta_ss = 1.1*(theta_fc+theta_wp)/2. * (1+depth_under_rz)**b2      ! Eq. 5
-
-    ! Critical groundwater depth (Eq. 6)
-    if(transp_pot+eva_pot<=4./24.)then                               ! (if ET <= 4 mm d-1)
-        dwc = a3*(transp_pot+eva_pot)*24.+b3+(-1.+sr) !EAC: adjust dwc if sr < 1
-    else
-        dwc =(a3*4.+b3) +(-1.+sr) ! EAC: in original paper is 1.4 but it is a general form
-    end if
-
-    ! Potential capillary flux (Eq. 7)
-    h_cap_pot = (a4*(1+depth_under_rz)**b4)/24.
-    h_cap_pot = min(transp_pot, h_cap_pot) ! TODO: check
-    ! if(1+depth_under_rz <= dwc)  gmax = max(transp_pot,gmax)
-    if (1 + depth_under_rz <= dwc)  h_cap_pot = transp_pot
-
-    cap_rise = h_cap_pot
-
-    ! Capillary rise (Eq. 9)
-    if(theta_act < theta_ss)then
-        cap_rise = h_cap_pot
-    else if(theta_act < theta_wc) then
-        cap_rise = h_cap_pot*(theta_wc-theta_act)/(theta_wc-theta_ss)
-    else
-        cap_rise = 0.
-    end if
-end function cap_rise
 
 end module mod_percolation

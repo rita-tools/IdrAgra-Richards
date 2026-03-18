@@ -20,8 +20,8 @@ type parameters
     integer :: max_hr_frac  ! [-] Maximum number of fractions of hour the timestep can be reduced to if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
-    real(rk) :: q_relax = 0.75 ! [-] Relative weight given to new vs old percolation fluxes when applying Picard damping (currently not exposed)
-    real(rk) :: h_sat_tol = 0.5 ! [mm] soil is considered saturated if the difference between soil moisture and saturation moisture is less than this value.
+    real(rk) :: c_psi_min = 1.0e-7_rk ! [1/mm] minimum numerical dtheta/dpsi used to stabilize near-saturated iterations
+    real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
 
@@ -314,6 +314,10 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%max_hr_frac)
             case('max_pond_height', 'h_pond_max', 'h_max_pond')
                 call assign_value(val, par%h_pond_max)
+            case('c_psi_min', 'cpsimin', 'min_dtheta_dpsi')
+                call assign_value(val, par%c_psi_min)
+            case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
+                call assign_value(val, par%mualem_l)
 
             ! ########## Paths ##########
             case('outputpath')

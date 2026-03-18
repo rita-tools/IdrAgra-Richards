@@ -235,7 +235,7 @@ subroutine print_final_condition(soil_stat)
             print *, "Cell", itop(i)
             print *, "Pond height:", ftop(soil_stat(i)%h_pond)
             do j = 1, size(soil_stat(i)%lyr)
-                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h_)
+                print *, "Moisture in layer ", itoa(j), ":", ftop(soil_stat(i)%lyr(j)%h)
             end do
         end if
     end do
@@ -264,8 +264,8 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
 
         do lyr_n = 1, size(soil(cell)%lyr)
             val = add_to_array(val, &
-                & soil(cell)%lyr(lyr_n)%h_ / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_)             ! water content in layer
+                & soil(cell)%lyr(lyr_n)%h / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h)             ! water content in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_capil_24))! capillary rise into layer
@@ -316,7 +316,7 @@ subroutine write_control_cell_moisture(dos, date, soil)
         val = add_to_array(val, date)                         ! date
 
         do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h_) ! water content in layer
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h) ! water content in layer
         end do
 
         if (is_output_enabled('moisture_'//itoa(cell)//'.csv', files)) then

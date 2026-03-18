@@ -154,7 +154,7 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_average)
     t_average = 0._rk
     do i = 1, size(lyr)
         lyr(i)%et_frac = w(i) / sum_w
-        t_average = t_average + lyr(i)%et_frac * lyr(i)%h_ / soil_db(s_id)%thickness(i)
+        t_average = t_average + lyr(i)%et_frac * lyr(i)%h / soil_db(s_id)%thickness(i)
     end do
     deallocate (w)
 end subroutine distribute_et
