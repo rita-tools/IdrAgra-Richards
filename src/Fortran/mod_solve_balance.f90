@@ -16,6 +16,8 @@ implicit none
 private
 public :: solve_cell_balance
 
+real(rk), parameter :: theta_iter_tol = 2.0e-5_rk ! [m3/m3] minimum per-iteration storage tolerance, used to avoid chasing micron-scale h changes
+
 contains
 
 ! solves soil balance for a single cell in a single day
@@ -166,7 +168,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
                                                & h_surf_net*dt_hr, h_et0*dt_hr,  &
                                                & s_id, date, cell, kc_b, kc_max, &
                                                & p_raw, few, wtable_z, h_pond,   &
-                                               & lyr(:), h_e, h_inf, is_stable)
+                                               & lyr(:), h_e, h_inf, is_stable,  &
+                                               & hr_fracs == pars%max_hr_frac)
 
             if (.not. is_stable) then
                 if (hr_fracs < pars%max_hr_frac) then
@@ -191,7 +194,7 @@ end subroutine solve_profile_balance
 subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
                                         & s_id, date, cell, kc_b, kc_max, p_raw, few, &
                                         & wtable_z, h_pond, lyr,                      &
-                                        & h_e_hour, h_inf_hour, is_stable)
+                                        & h_e_hour, h_inf_hour, is_stable, track_failure)
 
     integer, intent(in) :: hr, s_id, cell
     real(rk), intent(in) :: dt_hr, h_surf_net, h_et0, kc_b, kc_max, p_raw, few, wtable_z
@@ -200,11 +203,12 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_e_hour, h_inf_hour
     logical, intent(out) :: is_stable
+    logical, intent(in) :: track_failure
 
-    integer :: i, iteration, nly
+    integer :: i, iteration, iter_last, nly
     real(rk) :: wtable_mm, z_wt, z_bot_face
-    real(rk) :: h_e_pond, h_e_soil, h_inf_rain, h_inf_rain0, h_inf_pond, k_stress
-    real(rk) :: diff_h, diff_p, diff_q, diff_psi
+    real(rk) :: h_e_pond, h_e_soil, h_inf_rain, h_inf_rain0, h_inf_rain_iter, h_inf_pond, k_stress
+    real(rk) :: diff_h, diff_p, diff_q
     real(rk) :: q_top_new, q_top_old, h_inf
     logical :: use_head_bottom
 
@@ -216,13 +220,14 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     real(rk) :: head_old(size(lyr)), head_new(size(lyr))
     real(rk) :: k_old(size(lyr)), k_new(size(lyr))
     real(rk) :: cap_old(size(lyr))
-    real(rk) :: h_iter(size(lyr)), h_t(size(lyr)), h_source(size(lyr))
+    real(rk) :: h_iter(size(lyr)), h_t(size(lyr)), h_source(size(lyr)), h_source_iter(size(lyr))
     real(rk) :: q_out_new(size(lyr)), q_out_old(size(lyr)), q_out_step(size(lyr))
+    real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr)), diff_h_tol_lyr(size(lyr))
 
-    real(rk) :: h_pond0, h_pond_old, h_pond_new, h_pond_mean
+    real(rk) :: h_pond0, h_pond_old, h_pond_new, h_pond_mean, h_pond_bc
     real(rk) :: over, reduc
     real(rk) :: pond_time_frac, h_pond_after_evap
-    logical :: is_below_res(size(lyr))
+    logical :: is_below_res(size(lyr)), layer1_corrected
 
     nly = size(lyr)
     wtable_mm = wtable_z * 1000._rk
@@ -264,16 +269,20 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     h_pond_old = h_pond
     h_pond_mean = h_pond
 
-    q_top_old   = 0._rk
+    q_top_old    = 0._rk
     q_out_old(:) = 0._rk
     h_source(:)  = lyr(:)%h_capil_24(hr) * dt_hr
-    h_source(1)  = h_source(1) + h_inf_rain0
+    h_inf_rain_iter = h_inf_rain0
 
     is_stable = .false.
+    iter_last = 0
 
     do iteration = 1, max(pars%n_iterations, 1)
+        iter_last = iteration
 
-        h_inf_rain = h_inf_rain0
+        h_inf_rain = h_inf_rain_iter
+        h_source_iter(:) = h_source(:)
+        h_source_iter(1) = h_source_iter(1) + h_inf_rain
         ! ---------------- Current hydraulic state from psi ----------------
 
         call build_hydraulic_state_from_psi(s_id, psi_old, thickness, k_sat, z_mid, &
@@ -284,13 +293,14 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         call update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                             & h_e_pond, h_pond_after_evap, pond_time_frac)
 
-        h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_iter(1), few, s_id, kc_max, h_et0)
+        h_pond_bc = h_pond_after_evap
+        h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
 
         ! ---------------- Transpiration ----------------
 
         do i = 1, nly
             if (lyr(i)%k_expl > 0._rk) then
-                k_stress = calculate_stress(h_iter(i), lyr(i)%k_expl, s_id, i, p_raw)
+                k_stress = calculate_stress(h0(i), lyr(i)%k_expl, s_id, i, p_raw)
                 h_t(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
             else
                 h_t(i) = 0._rk
@@ -300,15 +310,16 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! ---------------- One implicit Picard step in psi ----------------
 
         call solve_richards_picard_step(dt_hr, h0, h_iter, psi_old, thickness, z_mid, &
-                                      & k_old, cap_old, h_pond_mean, use_head_bottom,  &
-                                      & z_wt, h_e_soil, h_t, h_source, psi_new)
+                                      & h_res,                                         &
+                                      & k_old, cap_old, h_pond_bc, use_head_bottom,    &
+                                      & z_wt, h_e_soil, h_t, h_source_iter, psi_new)
 
         ! Rebuild state at the new iterate
         call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
                                           & h_new, head_new, k_new, cap_old)
 
         call build_percolation_fluxes_from_state(thickness, z_mid, head_new, k_new, &
-                                               & h_pond_mean, use_head_bottom, z_wt, &
+                                               & h_pond_bc, use_head_bottom, z_wt,   &
                                                & q_top_new, q_out_new)
 
         ! Surface reservoir bookkeeping.
@@ -325,6 +336,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! If the first layer rises above saturation, roll the excess back to the pond.
         ! Prefer undoing pond infiltration first, which keeps the Richards top boundary
         ! from artificially driving very large surface-to-soil fluxes.
+        layer1_corrected = .false.
         over = h_new(1) - h_sat(1)
         if (over > 0._rk) then
             reduc = min(over, h_inf_pond)
@@ -333,6 +345,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
                 h_pond_new = h_pond_new + reduc
                 h_new(1) = h_new(1) - reduc
                 q_top_new = h_inf_pond / dt_hr
+                layer1_corrected = .true.
             end if
 
             over = h_new(1) - h_sat(1)
@@ -342,6 +355,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
                     h_inf_rain = h_inf_rain - reduc
                     h_pond_new = h_pond_new + reduc
                     h_new(1) = h_new(1) - reduc
+                    layer1_corrected = .true.
                 end if
             end if
 
@@ -349,7 +363,31 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
             if (over > 0._rk) then
                 h_pond_new = h_pond_new + over
                 h_new(1) = h_sat(1)
+                layer1_corrected = .true.
             end if
+        end if
+
+        if (layer1_corrected) then
+            ! The manual storage rollback above changes layer-1 mass outside the
+            ! Richards solve. Rebuild psi/head/fluxes from the corrected storage so
+            ! the next Picard iteration starts from a self-consistent state.
+            call initialize_pressure_head_from_storage(s_id, h_new(1:1), thickness(1:1), psi_fix(1:1))
+            psi_new(1) = psi_fix(1)
+
+            call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
+                                              & h_new, head_new, k_new, cap_old)
+
+            call build_percolation_fluxes_from_state(thickness, z_mid, head_new, k_new, &
+                                                   & h_pond_bc, use_head_bottom, z_wt,   &
+                                                   & q_top_new, q_out_new)
+
+            if (q_top_new > 0._rk .and. q_top_new * dt_hr > h_pond_after_evap) then
+                q_top_new = h_pond_after_evap / dt_hr
+            end if
+
+            h_inf_pond = max(0._rk, q_top_new) * dt_hr
+            h_inf      = h_inf_rain + h_inf_pond
+            h_pond_new = max(0._rk, h_pond_after_evap - q_top_new * dt_hr)
         end if
 
         h_inf = h_inf_rain + h_inf_pond
@@ -362,12 +400,21 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
                                     & h_e_pond + h_e_soil, h_inf_pond, h_inf_rain, date)
         end if
 
-        diff_h   = maxval(abs(h_new(:)   - h_old(:)))
-        diff_psi = maxval(abs(psi_new(:) - psi_old(:)))
-        diff_p   = abs(h_pond_new - h_pond_old)
-        diff_q   = max(abs(q_top_new - q_top_old), maxval(abs(q_out_new(:) - q_out_old(:))))
+        diff_h_lyr(:) = abs(h_new(:) - h_old(:))
+        diff_h_tol_lyr(:) = max(pars%h_converg, thickness(:) * theta_iter_tol)
+        diff_q_lyr(:) = dt_hr * abs(q_out_new(:) - q_out_old(:))
+        diff_q_lyr(1) = max(diff_q_lyr(1), dt_hr * abs(q_top_new - q_top_old))
 
-        if (max(max(diff_h, diff_psi), max(diff_p, diff_q)) <= pars%h_converg .and. &
+        diff_h   = maxval(diff_h_lyr(:))
+        diff_p   = abs(h_pond_new - h_pond_old)
+        diff_q   = maxval(diff_q_lyr(:))
+
+        ! Raw pressure-head changes are not a robust convergence metric here:
+        ! in unsaturated conditions large psi updates can correspond to tiny
+        ! storage changes, while in saturated conditions psi can carry pressure
+        ! memory without changing h. Use storage/flux/pond consistency instead.
+        if (all(diff_h_lyr(:) <= diff_h_tol_lyr(:)) .and. &
+            max(diff_p, diff_q) <= pars%h_converg .and. &
             all(h_new(:) >= h_res(:) - pars%h_converg)) then
             is_stable = .true.
             exit
@@ -376,12 +423,17 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! prepare next iteration
         h_old(:)     = h_new(:)
         psi_old(:)   = psi_new(:)
+        h_inf_rain_iter = h_inf_rain
         h_pond_old   = h_pond_new
-        h_pond_mean  = 0.5_rk * (h_pond0 + h_pond_new)
+        h_pond_mean  = 0.5_rk * (h_pond_after_evap + h_pond_new)
         q_top_old    = q_top_new
         q_out_old(:) = q_out_new(:)
 
     end do
+
+    if (track_failure .and. .not. is_stable) then
+        call print_failure_tracker(hr, iter_last, cell, diff_h_lyr, diff_p, diff_q_lyr, pars%h_converg, date)
+    end if
 
     ! ---------------- commit + accumulate outputs for this substep ----------------
 

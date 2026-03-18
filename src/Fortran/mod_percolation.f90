@@ -9,6 +9,8 @@ private
 public :: build_hydraulic_state_from_psi, build_percolation_fluxes_from_state, solve_richards_picard_step, &
           & capillary_rise, distribute_cap_rise
 
+real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
+
 contains
 
 subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   &
@@ -44,8 +46,15 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
         ! Unsaturated/saturated hydraulic conductivity [mm/hr]
         k_node(i) = soil_k_from_psi(s_id, i, psi(i), k_sat(i))
 
-        ! Convert dtheta/dpsi [1/mm] to dh/dpsi [mm/mm]
-        cap_h(i) = thickness(i) * max(c_theta, pars%c_psi_min)
+        ! Convert dtheta/dpsi [1/mm] to dh/dpsi [mm/mm].
+        ! Above saturation, theta is fixed at theta_sat, so this is purely a
+        ! numerical pressure-storage term. Keep it much smaller than the
+        ! unsaturated floor so positive psi can relax back below zero promptly.
+        if (psi(i) >= 0._rk) then
+            cap_h(i) = thickness(i) * pars%c_psi_sat
+        else
+            cap_h(i) = thickness(i) * max(c_theta, pars%c_psi_min)
+        end if
 
     end do
 
@@ -68,7 +77,10 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
     ! Top boundary: surface reservoir head if pond exists, else zero-flux.
     if (h_pond_mean > 0._rk) then
         dist_top = 0.5_rk * thickness(1)
-        q_top = k_node(1) * (h_pond_mean - head(1)) / positive(dist_top)
+        ! The surface reservoir can infiltrate into the soil, but it should not be
+        ! recreated by upward seepage from layer 1. When the layer head exceeds the
+        ! pond head, treat the top boundary as zero-flux instead of exfiltration.
+        q_top = max(0._rk, k_node(1) * (h_pond_mean - head(1)) / positive(dist_top))
     else
         q_top = 0._rk
     end if
@@ -96,18 +108,20 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
 end subroutine build_percolation_fluxes_from_state
 
 subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                    & k_node, cap_h, h_pond_mean, use_head_bottom,   &
+                                    & h_res, k_node, cap_h, h_pond_mean, use_head_bottom,   &
                                     & z_wt, h_e_soil, h_t, h_source, psi_new)
 
     real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), cap_h(:), h_pond_mean, z_wt, h_e_soil
+    real(rk), intent(in) :: h_res(:), k_node(:), cap_h(:), h_pond_mean, z_wt, h_e_soil
     real(rk), intent(in) :: h_t(:), h_source(:)
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_new(:)
 
     integer :: i, nly
-    real(rk) :: sink_i, delta_z_up, delta_z_dn, dist_top, dist_bot, z_bot_face
+    logical :: use_pond_top
+    real(rk) :: sink_i, demand_i, source_i, extract_i, avail_i
+    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, z_bot_face, omega, head_top_iter
     real(rk) :: k_up, k_dn
     real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
 
@@ -117,11 +131,19 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     b(:)   = 0._rk
     c(:)   = 0._rk
     rhs(:) = 0._rk
+    omega  = min(1._rk, max(0.05_rk, pars%psi_relax))
 
     if (nly == 1) then
-        sink_i = h_t(1) + h_e_soil - h_source(1)
+        demand_i = h_t(1) + h_e_soil
+        source_i = h_source(1)
+        avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, source_i)
+        extract_i = min(demand_i, avail_i)
+        sink_i = extract_i - source_i
 
-        if (h_pond_mean > 0._rk) then
+        head_top_iter = z_mid(1) + psi_iter(1)
+        use_pond_top = (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter)
+
+        if (use_pond_top) then
             dist_top = 0.5_rk * thickness(1)
             k_up = k_node(1)
 
@@ -153,16 +175,24 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
         end if
 
         call solve_tridiagonal(a, b, c, rhs, psi_new)
+        psi_new(:) = psi_iter(:) + omega * (psi_new(:) - psi_iter(:))
         return
     end if
 
     ! top row
-    sink_i = h_t(1) + h_e_soil - h_source(1)
+    demand_i = h_t(1) + h_e_soil
+    source_i = h_source(1)
+    avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, source_i)
+    extract_i = min(demand_i, avail_i)
+    sink_i = extract_i - source_i
     delta_z_dn = abs(z_mid(1) - z_mid(2))
     k_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
                      & psi_iter(1), psi_iter(2))
 
-    if (h_pond_mean > 0._rk) then
+    head_top_iter = z_mid(1) + psi_iter(1)
+    use_pond_top = (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter)
+
+    if (use_pond_top) then
         dist_top = 0.5_rk * thickness(1)
         k_up = k_node(1)
 
@@ -180,7 +210,11 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
 
     ! interior rows
     do i = 2, nly-1
-        sink_i = h_t(i) - h_source(i)
+        demand_i = h_t(i)
+        source_i = h_source(i)
+        avail_i = max(0._rk, h0(i) - h_res(i)) + max(0._rk, source_i)
+        extract_i = min(demand_i, avail_i)
+        sink_i = extract_i - source_i
 
         delta_z_up = abs(z_mid(i-1) - z_mid(i))
         delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
@@ -200,7 +234,11 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     end do
 
     ! bottom row
-    sink_i = h_t(nly) - h_source(nly)
+    demand_i = h_t(nly)
+    source_i = h_source(nly)
+    avail_i = max(0._rk, h0(nly) - h_res(nly)) + max(0._rk, source_i)
+    extract_i = min(demand_i, avail_i)
+    sink_i = extract_i - source_i
     delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
     k_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
                      & psi_iter(nly-1), psi_iter(nly))
@@ -233,6 +271,7 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     end if
 
     call solve_tridiagonal(a, b, c, rhs, psi_new)
+    psi_new(:) = psi_iter(:) + omega * (psi_new(:) - psi_iter(:))
 
 end subroutine solve_richards_picard_step
 
@@ -246,14 +285,22 @@ pure real(rk) function geometric_k(k1, k2)
     geometric_k = sqrt(max(0._rk, k1) * max(0._rk, k2))
 end function geometric_k
 
+pure real(rk) function sat_transition_weight(psi)
+    real(rk), intent(in) :: psi
+
+    sat_transition_weight = min(1._rk, max(0._rk, 0.5_rk * (1._rk + psi / positive(psi_iface_blend))))
+end function sat_transition_weight
+
 pure real(rk) function interface_k(k1, k2, d1, d2, psi1, psi2)
     real(rk), intent(in) :: k1, k2, d1, d2, psi1, psi2
+    real(rk) :: w_sat
 
-    if (psi1 >= 0._rk .and. psi2 >= 0._rk) then
-        interface_k = harmonic_k(k1, k2, d1, d2)
-    else
-        interface_k = geometric_k(k1, k2)
-    end if
+    ! A hard switch at psi = 0 can make face conductivities jump from one
+    ! iterate to the next when layers hover around saturation. Blend the
+    ! saturated layered-flow harmonic mean with the unsaturated geometric mean
+    ! smoothly across a narrow band around zero pressure head.
+    w_sat = sat_transition_weight(psi1) * sat_transition_weight(psi2)
+    interface_k = w_sat * harmonic_k(k1, k2, d1, d2) + (1._rk - w_sat) * geometric_k(k1, k2)
 end function interface_k
 
 subroutine solve_tridiagonal(a, b, c, rhs, x)
