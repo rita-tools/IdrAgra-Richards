@@ -6,7 +6,8 @@ use mod_logger, only: logi, logw, loge
 use mod_soil, only: soil_layer_status, lyr_depth_mm, soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi
 implicit none
 private
-public :: build_hydraulic_state_from_psi, build_percolation_fluxes_from_state, solve_richards_picard_step, &
+public :: build_hydraulic_state_from_psi, build_face_fluxes_from_state, build_percolation_fluxes_from_state, &
+          & assemble_modified_picard_system, solve_richards_picard_step, compute_water_balance_residuals,     &
           & capillary_rise, distribute_cap_rise
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
@@ -77,6 +78,56 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
 
 end subroutine build_hydraulic_state_from_psi
 
+subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node,         &
+                                      & h_pond_mean, use_head_bottom, z_wt,      &
+                                      & q_face)
+
+    real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:)
+    real(rk), intent(in) :: h_pond_mean, z_wt
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: q_face(:)
+
+    integer :: i, nly
+    real(rk) :: delta_z, dist_top, dist_bot, k_face, psi_bot, w_press
+
+    nly = size(head)
+
+    if (size(q_face) /= nly + 1) then
+        call loge("build_face_fluxes_from_state: q_face must have size nly+1.")
+        return
+    end if
+
+    ! q_face(i) is positive downward through face i:
+    !   q_face(1)     -> top boundary into layer 1
+    !   q_face(i+1)   -> outflow from layer i into layer i+1
+    !   q_face(nly+1) -> bottom boundary out of the profile
+
+    if (h_pond_mean > 0._rk) then
+        dist_top = 0.5_rk * thickness(1)
+        q_face(1) = max(0._rk, k_node(1) * (h_pond_mean - head(1)) / positive(dist_top))
+    else
+        q_face(1) = 0._rk
+    end if
+
+    do i = 1, nly-1
+        delta_z = abs(z_mid(i) - z_mid(i+1))
+        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1), &
+                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1))
+        q_face(i+1) = k_face * (head(i) - head(i+1)) / positive(delta_z)
+    end do
+
+    if (use_head_bottom) then
+        dist_bot = abs(z_mid(nly) - z_wt)
+        q_face(nly+1) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
+    else
+        dist_bot = 0.5_rk * thickness(nly)
+        psi_bot = head(nly) - z_mid(nly)
+        w_press = sat_transition_weight(psi_bot)
+        q_face(nly+1) = k_node(nly) + w_press * k_node(nly) * psi_bot / positive(dist_bot)
+    end if
+
+end subroutine build_face_fluxes_from_state
+
 subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,   &
                                              & h_pond_mean, use_head_bottom, z_wt, &
                                              & q_top, q_out)
@@ -87,67 +138,149 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
     real(rk), intent(out) :: q_top, q_out(:)
 
     integer :: i, nly
-    real(rk) :: delta_z, dist_top, dist_bot, z_bot_face, k_face, psi_bot, w_press
+    real(rk) :: q_face(size(head) + 1)
 
     nly = size(head)
-
-    ! Top boundary: surface reservoir head if pond exists, else zero-flux.
-    if (h_pond_mean > 0._rk) then
-        dist_top = 0.5_rk * thickness(1)
-        ! The surface reservoir can infiltrate into the soil, but it should not be
-        ! recreated by upward seepage from layer 1. When the layer head exceeds the
-        ! pond head, treat the top boundary as zero-flux instead of exfiltration.
-        q_top = max(0._rk, k_node(1) * (h_pond_mean - head(1)) / positive(dist_top))
-    else
-        q_top = 0._rk
-    end if
-
-    do i = 1, nly-1
-        delta_z = abs(z_mid(i) - z_mid(i+1))
-        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1), &
-                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1))
-        q_out(i) = k_face * (head(i) - head(i+1)) / positive(delta_z)
+    call build_face_fluxes_from_state(thickness, z_mid, head, k_node, h_pond_mean, use_head_bottom, z_wt, q_face)
+    q_top = q_face(1)
+    do i = 1, nly
+        q_out(i) = q_face(i+1)
     end do
-
-    if (use_head_bottom) then
-        dist_bot = abs(z_mid(nly) - z_wt)
-        q_out(nly) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
-    else
-        dist_bot = 0.5_rk * thickness(nly)
-        psi_bot = head(nly) - z_mid(nly)
-        w_press = sat_transition_weight(psi_bot)
-
-        ! Smoothly blend from free drainage to an atmospheric-head outlet as the
-        ! bottom node becomes pressurized, instead of hard-switching at psi = 0.
-        q_out(nly) = k_node(nly) + w_press * k_node(nly) * psi_bot / positive(dist_bot)
-    end if
 
 end subroutine build_percolation_fluxes_from_state
 
-subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                    & h_res, k_node, cap_h, h_pond_mean, use_head_bottom,   &
-                                    & z_wt, h_e_soil, h_t, h_source, psi_new)
+subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid,  &
+                                         & h_res, k_node, cap_h, h_pond_mean, use_head_bottom, &
+                                         & z_wt, sink, source, a, b, c, rhs)
 
     real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: h_res(:), k_node(:), cap_h(:), h_pond_mean, z_wt, h_e_soil
-    real(rk), intent(in) :: h_t(:), h_source(:)
+    real(rk), intent(in) :: h_res(:), k_node(:), cap_h(:), h_pond_mean, z_wt
+    real(rk), intent(in) :: sink(:), source(:)
     logical, intent(in) :: use_head_bottom
-    real(rk), intent(out) :: psi_new(:)
+    real(rk), intent(out) :: a(:), b(:), c(:), rhs(:)
 
     integer :: i, nly
-    logical :: use_pond_top
-    real(rk) :: sink_i, demand_i, source_i, extract_i, avail_i
-    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, omega, head_top_iter, w_press
-    real(rk) :: k_up, k_dn
-    real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
+    real(rk) :: lambda_up, lambda_dn, grav_up, grav_dn
+    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, head_top_iter, w_press
 
     nly = size(h0)
 
-    a(:)   = 0._rk
-    b(:)   = 0._rk
-    c(:)   = 0._rk
+    a(:) = 0._rk
+    b(:) = 0._rk
+    c(:) = 0._rk
     rhs(:) = 0._rk
+
+    if (nly == 1) then
+        head_top_iter = z_mid(1) + psi_iter(1)
+
+        if (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter) then
+            dist_top = 0.5_rk * thickness(1)
+            lambda_up = k_node(1) / positive(dist_top)
+            grav_up = lambda_up * (h_pond_mean - z_mid(1))
+        else
+            lambda_up = 0._rk
+            grav_up = 0._rk
+        end if
+
+        if (use_head_bottom) then
+            dist_bot = abs(z_mid(1) - z_wt)
+            lambda_dn = k_node(1) / positive(dist_bot)
+            grav_dn = lambda_dn * (z_mid(1) - z_wt)
+        else
+            dist_bot = 0.5_rk * thickness(1)
+            w_press = sat_transition_weight(psi_iter(1))
+            lambda_dn = w_press * k_node(1) / positive(dist_bot)
+            grav_dn = k_node(1)
+        end if
+
+        b(1) = cap_h(1) + dt_hr * (lambda_up + lambda_dn)
+        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) + source(1) - sink(1) + &
+                 dt_hr * (grav_up - grav_dn)
+        return
+    end if
+
+    ! top row
+    delta_z_dn = abs(z_mid(1) - z_mid(2))
+    lambda_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
+                          & psi_iter(1), psi_iter(2)) / positive(delta_z_dn)
+    grav_dn = lambda_dn * (z_mid(1) - z_mid(2))
+
+    head_top_iter = z_mid(1) + psi_iter(1)
+    if (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter) then
+        dist_top = 0.5_rk * thickness(1)
+        lambda_up = k_node(1) / positive(dist_top)
+        grav_up = lambda_up * (h_pond_mean - z_mid(1))
+    else
+        lambda_up = 0._rk
+        grav_up = 0._rk
+    end if
+
+    b(1) = cap_h(1) + dt_hr * (lambda_up + lambda_dn)
+    c(1) = -dt_hr * lambda_dn
+    rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) + source(1) - sink(1) + &
+             dt_hr * (grav_up - grav_dn)
+
+    ! interior rows
+    do i = 2, nly-1
+        delta_z_up = abs(z_mid(i-1) - z_mid(i))
+        delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
+
+        lambda_up = interface_k(k_node(i-1), k_node(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
+                              & psi_iter(i-1), psi_iter(i)) / positive(delta_z_up)
+        lambda_dn = interface_k(k_node(i),   k_node(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
+                              & psi_iter(i), psi_iter(i+1)) / positive(delta_z_dn)
+
+        grav_up = lambda_up * (z_mid(i-1) - z_mid(i))
+        grav_dn = lambda_dn * (z_mid(i) - z_mid(i+1))
+
+        a(i) = -dt_hr * lambda_up
+        b(i) =  cap_h(i) + dt_hr * (lambda_up + lambda_dn)
+        c(i) = -dt_hr * lambda_dn
+        rhs(i) = h0(i) - h_iter(i) + cap_h(i) * psi_iter(i) + source(i) - sink(i) + &
+                 dt_hr * (grav_up - grav_dn)
+    end do
+
+    ! bottom row
+    delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
+    lambda_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
+                          & psi_iter(nly-1), psi_iter(nly)) / positive(delta_z_up)
+    grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
+
+    if (use_head_bottom) then
+        dist_bot = abs(z_mid(nly) - z_wt)
+        lambda_dn = k_node(nly) / positive(dist_bot)
+        grav_dn = lambda_dn * (z_mid(nly) - z_wt)
+    else
+        dist_bot = 0.5_rk * thickness(nly)
+        w_press = sat_transition_weight(psi_iter(nly))
+        lambda_dn = w_press * k_node(nly) / positive(dist_bot)
+        grav_dn = k_node(nly)
+    end if
+
+    a(nly) = -dt_hr * lambda_up
+    b(nly) = cap_h(nly) + dt_hr * (lambda_up + lambda_dn)
+    rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) + source(nly) - sink(nly) + &
+               dt_hr * (grav_up - grav_dn)
+
+end subroutine assemble_modified_picard_system
+
+subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
+                                    & h_res, k_node, cap_h, h_pond_mean, use_head_bottom,   &
+                                    & z_wt, sink, source, psi_new)
+
+    real(rk), intent(in) :: dt_hr
+    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: h_res(:), k_node(:), cap_h(:), h_pond_mean, z_wt
+    real(rk), intent(in) :: sink(:), source(:)
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: psi_new(:)
+
+    integer :: nly
+    real(rk) :: omega
+    real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
+
+    nly = size(h0)
     omega  = min(1._rk, max(0.05_rk, pars%psi_relax))
 
     ! Drying / redistribution without ponding is usually only mildly nonlinear.
@@ -157,143 +290,40 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     ! pressurized states, but allow a full update for fully unpressurized profiles.
     if (h_pond_mean <= 0._rk .and. maxval(psi_iter(:)) <= 0._rk) omega = 1._rk
 
-    if (nly == 1) then
-        demand_i = h_t(1) + h_e_soil
-        source_i = h_source(1)
-        avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, source_i)
-        extract_i = min(demand_i, avail_i)
-        sink_i = extract_i - source_i
-
-        head_top_iter = z_mid(1) + psi_iter(1)
-        use_pond_top = (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter)
-
-        if (use_pond_top) then
-            dist_top = 0.5_rk * thickness(1)
-            k_up = k_node(1)
-
-            if (use_head_bottom) then
-                dist_bot = abs(z_mid(1) - z_wt)
-                k_dn = k_node(1)
-
-                b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top) + k_dn/positive(dist_bot))
-                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
-                         dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - &
-                                   (k_dn/positive(dist_bot)) * (z_mid(1) - z_wt) )
-            else
-                b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top))
-                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
-                         dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - k_node(1) )
-            end if
-        else
-            if (use_head_bottom) then
-                dist_bot = abs(z_mid(1) - z_wt)
-                k_dn = k_node(1)
-
-                b(1) = cap_h(1) + dt_hr * (k_dn/positive(dist_bot))
-                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - &
-                         dt_hr * (k_dn/positive(dist_bot)) * (z_mid(1) - z_wt)
-            else
-                b(1) = cap_h(1)
-                rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - dt_hr * k_node(1)
-            end if
-        end if
-
-        call solve_tridiagonal(a, b, c, rhs, psi_new)
-        psi_new(:) = psi_iter(:) + omega * (psi_new(:) - psi_iter(:))
-        return
-    end if
-
-    ! top row
-    demand_i = h_t(1) + h_e_soil
-    source_i = h_source(1)
-    avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, source_i)
-    extract_i = min(demand_i, avail_i)
-    sink_i = extract_i - source_i
-    delta_z_dn = abs(z_mid(1) - z_mid(2))
-    k_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
-                     & psi_iter(1), psi_iter(2))
-
-    head_top_iter = z_mid(1) + psi_iter(1)
-    use_pond_top = (h_pond_mean > 0._rk .and. h_pond_mean > head_top_iter)
-
-    if (use_pond_top) then
-        dist_top = 0.5_rk * thickness(1)
-        k_up = k_node(1)
-
-        b(1) = cap_h(1) + dt_hr * (k_up/positive(dist_top) + k_dn/positive(delta_z_dn))
-        c(1) = -dt_hr * (k_dn/positive(delta_z_dn))
-        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i + &
-                 dt_hr * ( (k_up/positive(dist_top)) * (h_pond_mean - z_mid(1)) - &
-                           (k_dn/positive(delta_z_dn)) * (z_mid(1) - z_mid(2)) )
-    else
-        b(1) = cap_h(1) + dt_hr * (k_dn/positive(delta_z_dn))
-        c(1) = -dt_hr * (k_dn/positive(delta_z_dn))
-        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) - sink_i - &
-                 dt_hr * (k_dn/positive(delta_z_dn)) * (z_mid(1) - z_mid(2))
-    end if
-
-    ! interior rows
-    do i = 2, nly-1
-        demand_i = h_t(i)
-        source_i = h_source(i)
-        avail_i = max(0._rk, h0(i) - h_res(i)) + max(0._rk, source_i)
-        extract_i = min(demand_i, avail_i)
-        sink_i = extract_i - source_i
-
-        delta_z_up = abs(z_mid(i-1) - z_mid(i))
-        delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
-
-        k_up = interface_k(k_node(i-1), k_node(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
-                         & psi_iter(i-1), psi_iter(i))
-        k_dn = interface_k(k_node(i),   k_node(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
-                         & psi_iter(i), psi_iter(i+1))
-
-        a(i) = -dt_hr * (k_up/positive(delta_z_up))
-        b(i) =  cap_h(i) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(delta_z_dn))
-        c(i) = -dt_hr * (k_dn/positive(delta_z_dn))
-
-        rhs(i) = h0(i) - h_iter(i) + cap_h(i) * psi_iter(i) - sink_i + &
-                 dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(i-1) - z_mid(i)) - &
-                           (k_dn/positive(delta_z_dn)) * (z_mid(i)   - z_mid(i+1)) )
-    end do
-
-    ! bottom row
-    demand_i = h_t(nly)
-    source_i = h_source(nly)
-    avail_i = max(0._rk, h0(nly) - h_res(nly)) + max(0._rk, source_i)
-    extract_i = min(demand_i, avail_i)
-    sink_i = extract_i - source_i
-    delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
-    k_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
-                     & psi_iter(nly-1), psi_iter(nly))
-
-    a(nly) = -dt_hr * (k_up/positive(delta_z_up))
-
-    if (use_head_bottom) then
-        dist_bot = abs(z_mid(nly) - z_wt)
-        k_dn = k_node(nly)
-
-        b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(dist_bot))
-        rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
-                   dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - &
-                             (k_dn/positive(dist_bot))   * (z_mid(nly)   - z_wt) )
-    else
-        dist_bot = 0.5_rk * thickness(nly)
-        k_dn = k_node(nly)
-        w_press = sat_transition_weight(psi_iter(nly))
-
-        ! Keep the free-drainage gravity term, and smoothly add the extra
-        ! pressure-driven outlet conductance as the bottom node approaches and
-        ! crosses saturation.
-        b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + w_press * k_dn/positive(dist_bot))
-        rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
-                   dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - k_dn )
-    end if
-
+    call assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
+                                       & h_res, k_node, cap_h, h_pond_mean, use_head_bottom, &
+                                       & z_wt, sink, source, a, b, c, rhs)
     call solve_tridiagonal(a, b, c, rhs, psi_new)
     psi_new(:) = psi_iter(:) + omega * (psi_new(:) - psi_iter(:))
 
 end subroutine solve_richards_picard_step
+
+subroutine compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_in,  &
+                                         & h_e_pond, sink, source, q_face,               &
+                                         & layer_residual, total_residual)
+
+    real(rk), intent(in) :: h0(:), h_new(:), h_pond0, h_pond_new, h_surf_in, h_e_pond
+    real(rk), intent(in) :: sink(:), source(:), q_face(:)
+    real(rk), intent(out) :: layer_residual(:), total_residual
+
+    integer :: i, nly
+    real(rk) :: soil_change, pond_change, source_total, sink_total, bottom_out
+
+    nly = size(h0)
+
+    do i = 1, nly
+        layer_residual(i) = (h_new(i) - h0(i)) - (q_face(i) - q_face(i+1) + source(i) - sink(i))
+    end do
+
+    soil_change = sum(h_new(:) - h0(:))
+    pond_change = h_pond_new - h_pond0
+    source_total = sum(source(:))
+    sink_total = sum(sink(:)) + h_e_pond
+    bottom_out = q_face(nly+1)
+
+    total_residual = (soil_change + pond_change) - (h_surf_in + source_total - sink_total - bottom_out)
+
+end subroutine compute_water_balance_residuals
 
 pure real(rk) function harmonic_k(k1, k2, d1, d2)
     real(rk), intent(in) :: k1, k2, d1, d2

@@ -7,10 +7,10 @@ use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_percolation, only: build_hydraulic_state_from_psi, build_percolation_fluxes_from_state, solve_richards_picard_step, &
-                          capillary_rise, distribute_cap_rise
+use mod_percolation, only: build_hydraulic_state_from_psi, build_face_fluxes_from_state, solve_richards_picard_step, &
+                          compute_water_balance_residuals, capillary_rise, distribute_cap_rise
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
-use mod_output, only: print_iterations_log, print_failure_tracker
+use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
 implicit none
 private
@@ -67,7 +67,6 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                        &!<--we
     if (h_pond > 0) then
         call drain_pond(slope, cell_area, h_pond, h_surf_drain,                              &!<--actual input/outputs
                        & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)!<--needed for consult_decision_table()
-        call relax_pressure_after_pond_drain(s_id, h_surf_drain, lyr)
     else
         h_surf_drain = 0._rk
     end if
@@ -206,27 +205,26 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
 
     integer :: i, iteration, iter_last, nly
     real(rk) :: wtable_mm, z_wt, z_bot_face
-    real(rk) :: h_e_pond, h_e_soil, h_inf_rain, h_inf_rain0, h_inf_rain_iter, h_inf_pond, k_stress
-    real(rk) :: diff_h, diff_p, diff_q
-    real(rk) :: q_top_new, q_top_old, h_inf
+    real(rk) :: h_e_pond, h_e_soil, h_e_soil_used, k_stress
+    real(rk) :: diff_h, diff_p, diff_q, diff_b
     logical :: use_head_bottom
 
     real(rk) :: thickness(size(lyr)), h_sat(size(lyr)), h_res(size(lyr)), k_sat(size(lyr))
     real(rk) :: top_mm(size(lyr)), bot_mm(size(lyr)), z_mid(size(lyr))
 
     real(rk) :: h0(size(lyr)), h_old(size(lyr)), h_new(size(lyr))
-    real(rk) :: psi0(size(lyr)), psi_old(size(lyr)), psi_new(size(lyr)), psi_fix(size(lyr))
-    real(rk) :: head_old(size(lyr)), head_new(size(lyr))
+    real(rk) :: psi_old(size(lyr)), psi_new(size(lyr)), psi_fix(size(lyr))
+    real(rk) :: head_iter(size(lyr)), head_new(size(lyr))
     real(rk) :: k_old(size(lyr)), k_new(size(lyr))
-    real(rk) :: cap_old(size(lyr))
-    real(rk) :: h_iter(size(lyr)), h_t(size(lyr)), h_source(size(lyr)), h_source_iter(size(lyr))
-    real(rk) :: q_out_new(size(lyr)), q_out_old(size(lyr)), q_out_step(size(lyr))
+    real(rk) :: cap_old(size(lyr)), cap_new(size(lyr))
+    real(rk) :: h_iter(size(lyr)), h_t_pot(size(lyr)), h_t(size(lyr)), h_source(size(lyr)), h_sink(size(lyr))
+    real(rk) :: q_face_rate_new(size(lyr)+1), q_face_step_new(size(lyr)+1), q_face_step_old(size(lyr)+1)
     real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr))
+    real(rk) :: balance_residual_lyr(size(lyr)), total_balance_residual
 
-    real(rk) :: h_pond0, h_pond_old, h_pond_new, h_pond_mean, h_pond_bc
-    real(rk) :: over, reduc
+    real(rk) :: h_pond0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
     real(rk) :: pond_time_frac, h_pond_after_evap
-    logical :: is_below_res(size(lyr)), layer1_corrected
+    logical :: is_below_res(size(lyr))
 
     nly = size(lyr)
     wtable_mm = wtable_z * 1000._rk
@@ -247,31 +245,18 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     z_bot_face = -bot_mm(nly)
     use_head_bottom = (z_wt >= z_bot_face)
 
-    ! If pond exists at the start of the substep, all incoming surface water joins the pond.
-    ! Otherwise, let the first layer take up at most its immediate saturation deficit and
-    ! route the excess to ponding, as in the original bucket-style surface partition.
-    if (h_pond > 0._rk) then
-        h_pond = h_pond + h_surf_net
-        h_inf_rain0 = 0._rk
-    else
-        h_inf_rain0 = min(max(0._rk, h_surf_net), max(0._rk, h_sat(1) - lyr(1)%h))
-        h_pond = max(0._rk, h_pond + (h_surf_net - h_inf_rain0))
-    end if
-
     ! Initializes iteration variables
     h0(:)      = lyr(:)%h
     h_old(:)   = lyr(:)%h
-    psi0(:)    = lyr(:)%psi
     psi_old(:) = lyr(:)%psi
 
-    h_pond0    = h_pond
-    h_pond_old = h_pond
-    h_pond_mean = h_pond
+    h_pond0     = h_pond
+    h_pond_sub0 = max(0._rk, h_pond0 + h_surf_net)
+    h_pond_old  = h_pond_sub0
+    h_pond_mean = h_pond_sub0
 
-    q_top_old    = 0._rk
-    q_out_old(:) = 0._rk
-    h_source(:)  = lyr(:)%h_capil_24(hr) * dt_hr
-    h_inf_rain_iter = h_inf_rain0
+    h_source(:) = lyr(:)%h_capil_24(hr) * dt_hr
+    q_face_step_old(:) = 0._rk
 
     is_stable = .false.
     iter_last = 0
@@ -279,20 +264,16 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     do iteration = 1, max(pars%n_iterations, 1)
         iter_last = iteration
 
-        h_inf_rain = h_inf_rain_iter
-        h_source_iter(:) = h_source(:)
-        h_source_iter(1) = h_source_iter(1) + h_inf_rain
         ! ---------------- Current hydraulic state from psi ----------------
 
         call build_hydraulic_state_from_psi(s_id, psi_old, thickness, k_sat, z_mid, &
-                                          & h_iter, head_old, k_old, cap_old)
+                                          & h_iter, head_iter, k_old, cap_old)
 
-        ! ---------------- Infiltration / evaporation (surface + first layer) ----------------
+        ! ---------------- Surface reservoir evaporation ----------------
 
-        call update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
+        call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                             & h_e_pond, h_pond_after_evap, pond_time_frac)
 
-        h_pond_bc = h_pond_after_evap
         h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
 
         ! ---------------- Transpiration ----------------
@@ -300,118 +281,61 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         do i = 1, nly
             if (lyr(i)%k_expl > 0._rk) then
                 k_stress = calculate_stress(h0(i), lyr(i)%k_expl, s_id, i, p_raw)
-                h_t(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
+                h_t_pot(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
             else
-                h_t(i) = 0._rk
+                h_t_pot(i) = 0._rk
             end if
         end do
 
-        ! ---------------- One implicit Picard step in psi ----------------
+        call limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil, h_t, h_e_soil_used, h_sink)
+
+        ! ---------------- One modified Picard step in psi ----------------
 
         call solve_richards_picard_step(dt_hr, h0, h_iter, psi_old, thickness, z_mid, &
-                                      & h_res,                                         &
-                                      & k_old, cap_old, h_pond_bc, use_head_bottom,    &
-                                      & z_wt, h_e_soil, h_t, h_source_iter, psi_new)
+                                      & h_res, k_old, cap_old, h_pond_mean, use_head_bottom, &
+                                      & z_wt, h_sink, h_source, psi_new)
 
         ! Rebuild state at the new iterate
         call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
-                                          & h_new, head_new, k_new, cap_old)
+                                          & h_new, head_new, k_new, cap_new)
 
-        call build_percolation_fluxes_from_state(thickness, z_mid, head_new, k_new, &
-                                               & h_pond_bc, use_head_bottom, z_wt,   &
-                                               & q_top_new, q_out_new)
+        call build_face_fluxes_from_state(thickness, z_mid, head_new, k_new, &
+                                        & h_pond_mean, use_head_bottom, z_wt, q_face_rate_new)
 
-        ! Surface reservoir bookkeeping.
-        ! If this iterate tries to infiltrate more than the available pond storage,
-        ! limit it here; the outer iteration on h_pond_mean then reconciles the boundary.
-        if (q_top_new > 0._rk .and. q_top_new * dt_hr > h_pond_after_evap) then
-            q_top_new = h_pond_after_evap / dt_hr
+        ! The surface reservoir can only supply the water it actually holds after
+        ! pond evaporation over the substep.
+        if (q_face_rate_new(1) > 0._rk .and. q_face_rate_new(1) * dt_hr > h_pond_after_evap) then
+            q_face_rate_new(1) = h_pond_after_evap / dt_hr
         end if
 
-        h_inf_pond = max(0._rk, q_top_new) * dt_hr
-        h_inf      = h_inf_rain + h_inf_pond
-        h_pond_new = max(0._rk, h_pond_after_evap - q_top_new * dt_hr)
+        q_face_step_new(:) = q_face_rate_new(:) * dt_hr
+        q_face_step_new(1) = max(0._rk, q_face_step_new(1))
+        h_pond_new = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_new(1))
 
-        ! If the first layer rises above saturation, roll the excess back to the pond.
-        ! Prefer undoing pond infiltration first, which keeps the Richards top boundary
-        ! from artificially driving very large surface-to-soil fluxes.
-        layer1_corrected = .false.
-        over = h_new(1) - h_sat(1)
-        if (over > 0._rk) then
-            reduc = min(over, h_inf_pond)
-            if (reduc > 0._rk) then
-                h_inf_pond = h_inf_pond - reduc
-                h_pond_new = h_pond_new + reduc
-                h_new(1) = h_new(1) - reduc
-                q_top_new = h_inf_pond / dt_hr
-                layer1_corrected = .true.
-            end if
-
-            over = h_new(1) - h_sat(1)
-            if (over > 0._rk) then
-                reduc = min(over, h_inf_rain)
-                if (reduc > 0._rk) then
-                    h_inf_rain = h_inf_rain - reduc
-                    h_pond_new = h_pond_new + reduc
-                    h_new(1) = h_new(1) - reduc
-                    layer1_corrected = .true.
-                end if
-            end if
-
-            over = h_new(1) - h_sat(1)
-            if (over > 0._rk) then
-                h_pond_new = h_pond_new + over
-                h_new(1) = h_sat(1)
-                layer1_corrected = .true.
-            end if
-        end if
-
-        if (layer1_corrected) then
-            ! The manual storage rollback above changes layer-1 mass outside the
-            ! Richards solve. Rebuild psi/head/fluxes from the corrected storage so
-            ! the next Picard iteration starts from a self-consistent state.
-            call initialize_pressure_head_from_storage(s_id, h_new(1:1), thickness(1:1), psi_fix(1:1))
-            psi_new(1) = psi_fix(1)
-
-            call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
-                                              & h_new, head_new, k_new, cap_old)
-
-            call build_percolation_fluxes_from_state(thickness, z_mid, head_new, k_new, &
-                                                   & h_pond_bc, use_head_bottom, z_wt,   &
-                                                   & q_top_new, q_out_new)
-
-            if (q_top_new > 0._rk .and. q_top_new * dt_hr > h_pond_after_evap) then
-                q_top_new = h_pond_after_evap / dt_hr
-            end if
-
-            h_inf_pond = max(0._rk, q_top_new) * dt_hr
-            h_inf      = h_inf_rain + h_inf_pond
-            h_pond_new = max(0._rk, h_pond_after_evap - q_top_new * dt_hr)
-        end if
-
-        h_inf = h_inf_rain + h_inf_pond
-
-        q_out_step(:) = q_out_new(:) * dt_hr
-        q_out_step(1) = max(0._rk, q_out_step(1))
+        call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net, h_e_pond, &
+                                           & h_sink, h_source, q_face_step_new,                      &
+                                           & balance_residual_lyr, total_balance_residual)
 
         if (is_control_cell(cell)) then
-            call print_iterations_log(iteration, cell, h_new, h_old, h0, q_out_step, h_t, &
-                                    & h_e_pond + h_e_soil, h_inf_pond, h_inf_rain, date)
+            call print_iterations_log(iteration, cell, h_new, h_old, h0, q_face_step_new(2:), h_t, &
+                                    & h_e_pond + h_e_soil_used, q_face_step_new(1), h_surf_net, date)
+            call print_balance_diagnostics(date, hr, iteration, cell, h_new - h0, q_face_step_new(1:nly), q_face_step_new(2:nly+1), &
+                                         & h_source, h_sink, balance_residual_lyr, sum(h_new - h0), h_pond_new - h_pond0, h_surf_net, &
+                                         & h_e_pond, h_e_soil_used, q_face_step_new(nly+1), total_balance_residual)
         end if
 
         diff_h_lyr(:) = abs(h_new(:) - h_old(:))
-        diff_q_lyr(:) = dt_hr * abs(q_out_new(:) - q_out_old(:))
-        diff_q_lyr(1) = max(diff_q_lyr(1), dt_hr * abs(q_top_new - q_top_old))
+        do i = 1, nly
+            diff_q_lyr(i) = max(abs(q_face_step_new(i) - q_face_step_old(i)), &
+                                abs(q_face_step_new(i+1) - q_face_step_old(i+1)))
+        end do
 
         diff_h   = maxval(diff_h_lyr(:))
         diff_p   = abs(h_pond_new - h_pond_old)
         diff_q   = maxval(diff_q_lyr(:))
+        diff_b   = max(maxval(abs(balance_residual_lyr(:))), abs(total_balance_residual))
 
-        ! Raw pressure-head changes are not a robust convergence metric here:
-        ! in unsaturated conditions large psi updates can correspond to tiny
-        ! storage changes, while in saturated conditions psi can carry pressure
-        ! memory without changing h. Use storage/flux/pond consistency instead.
-        if (max(diff_h, max(diff_p, diff_q)) <= pars%h_converg .and. &
+        if (max(diff_h, max(diff_p, max(diff_q, diff_b))) <= pars%h_converg .and. &
             all(h_new(:) >= h_res(:) - pars%h_converg)) then
             is_stable = .true.
             exit
@@ -420,16 +344,15 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! prepare next iteration
         h_old(:)     = h_new(:)
         psi_old(:)   = psi_new(:)
-        h_inf_rain_iter = h_inf_rain
         h_pond_old   = h_pond_new
-        h_pond_mean  = 0.5_rk * (h_pond_after_evap + h_pond_new)
-        q_top_old    = q_top_new
-        q_out_old(:) = q_out_new(:)
+        h_pond_mean  = 0.5_rk * (h_pond_sub0 + h_pond_new)
+        q_face_step_old(:) = q_face_step_new(:)
 
     end do
 
     if (track_failure .and. .not. is_stable) then
-        call print_failure_tracker(hr, iter_last, cell, diff_h_lyr, diff_p, diff_q_lyr, pars%h_converg, date)
+        call print_failure_tracker(hr, iter_last, cell, diff_h_lyr, diff_p, diff_q_lyr, balance_residual_lyr, &
+                                 & total_balance_residual, pars%h_converg, date)
     end if
 
     ! ---------------- commit + accumulate outputs for this substep ----------------
@@ -452,12 +375,48 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     lyr(:)%h   = h_new(:)
     lyr(:)%psi = psi_new(:)
 
-    h_e_hour             = h_e_hour           + (h_e_pond + h_e_soil)
-    h_inf_hour           = h_inf_hour         + h_inf
+    h_e_hour             = h_e_hour             + (h_e_pond + h_e_soil_used)
+    h_inf_hour           = h_inf_hour           + q_face_step_new(1)
     lyr(:)%h_t_24(hr)    = lyr(:)%h_t_24(hr)    + h_t(:)
-    lyr(:)%h_perc_24(hr) = lyr(:)%h_perc_24(hr) + q_out_step(:)
+    do i = 1, nly
+        lyr(i)%h_perc_24(hr) = lyr(i)%h_perc_24(hr) + q_face_step_new(i+1)
+    end do
 
 end subroutine iterate_profile_balance
+
+subroutine limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil_pot, h_t, h_e_soil, h_sink)
+
+    real(rk), intent(in) :: h0(:), h_res(:), h_source(:), h_t_pot(:), h_e_soil_pot
+    real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
+
+    integer :: i, nly
+    real(rk) :: avail_i, demand_i, extract_i, scale
+
+    nly = size(h0)
+
+    h_t(:) = 0._rk
+    h_sink(:) = 0._rk
+    h_e_soil = 0._rk
+
+    demand_i = h_t_pot(1) + h_e_soil_pot
+    avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, h_source(1))
+    extract_i = min(demand_i, avail_i)
+
+    if (demand_i > 0._rk) then
+        scale = extract_i / demand_i
+        h_t(1) = h_t_pot(1) * scale
+        h_e_soil = h_e_soil_pot * scale
+    end if
+    h_sink(1) = h_t(1) + h_e_soil
+
+    do i = 2, nly
+        demand_i = h_t_pot(i)
+        avail_i = max(0._rk, h0(i) - h_res(i)) + max(0._rk, h_source(i))
+        h_t(i) = min(demand_i, avail_i)
+        h_sink(i) = h_t(i)
+    end do
+
+end subroutine limit_layer_sinks
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                           & h_e_pond, h_pond_after_evap, pond_time_frac)
@@ -481,27 +440,6 @@ subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
     h_pond_after_evap = max(0._rk, h_pond0 - h_e_pond)
 
 end subroutine update_pond_evap
-
-subroutine relax_pressure_after_pond_drain(s_id, h_drain, lyr)
-    integer, intent(in) :: s_id
-    real(rk), intent(in) :: h_drain
-    type(soil_layer_status), intent(inout) :: lyr(:)
-    integer :: i
-    real(rk) :: thickness(size(lyr)), psi_reset(size(lyr))
-
-    if (h_drain <= 0._rk) return
-
-    do i = 1, size(lyr)
-        thickness(i) = soil_db(s_id)%thickness(i)
-    end do
-
-    ! A management drain removes the external surface head immediately.
-    ! Re-project psi from the actual stored water so the next Richards step
-    ! starts from a storage-consistent state rather than carrying leftover
-    ! positive pressure memory from the pre-drain pond.
-    call initialize_pressure_head_from_storage(s_id, lyr(:)%h, thickness, psi_reset)
-    lyr(:)%psi = psi_reset(:)
-end subroutine relax_pressure_after_pond_drain
 
 ! triggers once at the beginning of the day if there is ponding. Decides how much to drain based on decision table and/or slope and max pond height
 ! todo: consider splitting this into two subroutines: one for farmer decision-based drainage, and one for drainage based on slope and max pond height
