@@ -10,6 +10,7 @@ public :: build_hydraulic_state_from_psi, build_percolation_fluxes_from_state, s
           & capillary_rise, distribute_cap_rise
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
+real(rk), parameter :: psi_cap_sat_blend = 20._rk ! [mm] transition band for the positive-psi numerical storage term
 
 contains
 
@@ -21,7 +22,7 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
     real(rk), intent(out) :: h_store(:), head(:), k_node(:), cap_h(:)
 
     integer :: i, nly
-    real(rk) :: theta, c_theta
+    real(rk) :: theta, c_theta, se, c_floor
 
     nly = size(psi)
 
@@ -51,9 +52,25 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
         ! numerical pressure-storage term. Keep it much smaller than the
         ! unsaturated floor so positive psi can relax back below zero promptly.
         if (psi(i) >= 0._rk) then
-            cap_h(i) = thickness(i) * pars%c_psi_sat
+            ! Keep some numerical storage just above saturation, but taper it
+            ! from the near-saturated unsaturated floor down to c_psi_sat as
+            ! positive pressure grows. This smooths the psi=0 crossing during
+            ! drainage events without reintroducing a large hidden pressure
+            ! reservoir for strongly pressurized states.
+            c_floor = pars%c_psi_sat + (pars%c_psi_min - pars%c_psi_sat) * &
+                    & max(0._rk, min(1._rk, 1._rk - psi(i) / positive(psi_cap_sat_blend)))
+            cap_h(i) = thickness(i) * c_floor
         else
-            cap_h(i) = thickness(i) * max(c_theta, pars%c_psi_min)
+            se = (theta - soil_db(s_id)%t_res(i)) / positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
+            se = min(1._rk, max(0._rk, se))
+
+            ! The c_psi_min floor is meant to regularize near-saturated Picard
+            ! iterations. If applied uniformly across the whole unsaturated range,
+            ! it can dominate the true storage derivative in dry conditions and
+            ! make evaporation-driven steps converge very slowly. Taper it off
+            ! away from saturation instead of applying it everywhere.
+            c_floor = pars%c_psi_min * max(0._rk, min(1._rk, (se - 0.9_rk) / 0.1_rk))
+            cap_h(i) = thickness(i) * max(c_theta, c_floor)
         end if
 
     end do
@@ -70,7 +87,7 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
     real(rk), intent(out) :: q_top, q_out(:)
 
     integer :: i, nly
-    real(rk) :: delta_z, dist_top, dist_bot, z_bot_face, k_face
+    real(rk) :: delta_z, dist_top, dist_bot, z_bot_face, k_face, psi_bot, w_press
 
     nly = size(head)
 
@@ -96,13 +113,13 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
         dist_bot = abs(z_mid(nly) - z_wt)
         q_out(nly) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
     else
-        if (head(nly) > z_mid(nly)) then
-            dist_bot = 0.5_rk * thickness(nly)
-            z_bot_face = z_mid(nly) - dist_bot
-            q_out(nly) = k_node(nly) * (head(nly) - z_bot_face) / positive(dist_bot)
-        else
-            q_out(nly) = k_node(nly)   ! free drainage
-        end if
+        dist_bot = 0.5_rk * thickness(nly)
+        psi_bot = head(nly) - z_mid(nly)
+        w_press = sat_transition_weight(psi_bot)
+
+        ! Smoothly blend from free drainage to an atmospheric-head outlet as the
+        ! bottom node becomes pressurized, instead of hard-switching at psi = 0.
+        q_out(nly) = k_node(nly) + w_press * k_node(nly) * psi_bot / positive(dist_bot)
     end if
 
 end subroutine build_percolation_fluxes_from_state
@@ -121,7 +138,7 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     integer :: i, nly
     logical :: use_pond_top
     real(rk) :: sink_i, demand_i, source_i, extract_i, avail_i
-    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, z_bot_face, omega, head_top_iter
+    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, omega, head_top_iter, w_press
     real(rk) :: k_up, k_dn
     real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
 
@@ -132,6 +149,13 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     c(:)   = 0._rk
     rhs(:) = 0._rk
     omega  = min(1._rk, max(0.05_rk, pars%psi_relax))
+
+    ! Drying / redistribution without ponding is usually only mildly nonlinear.
+    ! In that regime a fixed strong under-relaxation can slow Picard convergence
+    ! so much that we exhaust the iteration budget even though the iterates are
+    ! moving monotonically toward the solution. Keep damping for ponded or
+    ! pressurized states, but allow a full update for fully unpressurized profiles.
+    if (h_pond_mean <= 0._rk .and. maxval(psi_iter(:)) <= 0._rk) omega = 1._rk
 
     if (nly == 1) then
         demand_i = h_t(1) + h_e_soil
@@ -254,20 +278,16 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
                    dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - &
                              (k_dn/positive(dist_bot))   * (z_mid(nly)   - z_wt) )
     else
-        if (psi_iter(nly) > 0._rk) then
-            dist_bot = 0.5_rk * thickness(nly)
-            z_bot_face = z_mid(nly) - dist_bot
-            k_dn = k_node(nly)
+        dist_bot = 0.5_rk * thickness(nly)
+        k_dn = k_node(nly)
+        w_press = sat_transition_weight(psi_iter(nly))
 
-            b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + k_dn/positive(dist_bot))
-            rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
-                       dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - &
-                                 (k_dn/positive(dist_bot))   * (z_mid(nly)   - z_bot_face) )
-        else
-            b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up))
-            rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
-                       dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - k_node(nly) )
-        end if
+        ! Keep the free-drainage gravity term, and smoothly add the extra
+        ! pressure-driven outlet conductance as the bottom node approaches and
+        ! crosses saturation.
+        b(nly) = cap_h(nly) + dt_hr * (k_up/positive(delta_z_up) + w_press * k_dn/positive(dist_bot))
+        rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) - sink_i + &
+                   dt_hr * ( (k_up/positive(delta_z_up)) * (z_mid(nly-1) - z_mid(nly)) - k_dn )
     end if
 
     call solve_tridiagonal(a, b, c, rhs, psi_new)

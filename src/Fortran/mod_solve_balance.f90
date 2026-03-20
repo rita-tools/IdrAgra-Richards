@@ -16,8 +16,6 @@ implicit none
 private
 public :: solve_cell_balance
 
-real(rk), parameter :: theta_iter_tol = 2.0e-5_rk ! [m3/m3] minimum per-iteration storage tolerance, used to avoid chasing micron-scale h changes
-
 contains
 
 ! solves soil balance for a single cell in a single day
@@ -69,6 +67,7 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                        &!<--we
     if (h_pond > 0) then
         call drain_pond(slope, cell_area, h_pond, h_surf_drain,                              &!<--actual input/outputs
                        & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)!<--needed for consult_decision_table()
+        call relax_pressure_after_pond_drain(s_id, h_surf_drain, lyr)
     else
         h_surf_drain = 0._rk
     end if
@@ -222,7 +221,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
     real(rk) :: cap_old(size(lyr))
     real(rk) :: h_iter(size(lyr)), h_t(size(lyr)), h_source(size(lyr)), h_source_iter(size(lyr))
     real(rk) :: q_out_new(size(lyr)), q_out_old(size(lyr)), q_out_step(size(lyr))
-    real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr)), diff_h_tol_lyr(size(lyr))
+    real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr))
 
     real(rk) :: h_pond0, h_pond_old, h_pond_new, h_pond_mean, h_pond_bc
     real(rk) :: over, reduc
@@ -401,7 +400,6 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         end if
 
         diff_h_lyr(:) = abs(h_new(:) - h_old(:))
-        diff_h_tol_lyr(:) = max(pars%h_converg, thickness(:) * theta_iter_tol)
         diff_q_lyr(:) = dt_hr * abs(q_out_new(:) - q_out_old(:))
         diff_q_lyr(1) = max(diff_q_lyr(1), dt_hr * abs(q_top_new - q_top_old))
 
@@ -413,8 +411,7 @@ subroutine iterate_profile_balance(hr, dt_hr, h_surf_net, h_et0,               &
         ! in unsaturated conditions large psi updates can correspond to tiny
         ! storage changes, while in saturated conditions psi can carry pressure
         ! memory without changing h. Use storage/flux/pond consistency instead.
-        if (all(diff_h_lyr(:) <= diff_h_tol_lyr(:)) .and. &
-            max(diff_p, diff_q) <= pars%h_converg .and. &
+        if (max(diff_h, max(diff_p, diff_q)) <= pars%h_converg .and. &
             all(h_new(:) >= h_res(:) - pars%h_converg)) then
             is_stable = .true.
             exit
@@ -484,6 +481,27 @@ subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
     h_pond_after_evap = max(0._rk, h_pond0 - h_e_pond)
 
 end subroutine update_pond_evap
+
+subroutine relax_pressure_after_pond_drain(s_id, h_drain, lyr)
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: h_drain
+    type(soil_layer_status), intent(inout) :: lyr(:)
+    integer :: i
+    real(rk) :: thickness(size(lyr)), psi_reset(size(lyr))
+
+    if (h_drain <= 0._rk) return
+
+    do i = 1, size(lyr)
+        thickness(i) = soil_db(s_id)%thickness(i)
+    end do
+
+    ! A management drain removes the external surface head immediately.
+    ! Re-project psi from the actual stored water so the next Richards step
+    ! starts from a storage-consistent state rather than carrying leftover
+    ! positive pressure memory from the pre-drain pond.
+    call initialize_pressure_head_from_storage(s_id, lyr(:)%h, thickness, psi_reset)
+    lyr(:)%psi = psi_reset(:)
+end subroutine relax_pressure_after_pond_drain
 
 ! triggers once at the beginning of the day if there is ponding. Decides how much to drain based on decision table and/or slope and max pond height
 ! todo: consider splitting this into two subroutines: one for farmer decision-based drainage, and one for drainage based on slope and max pond height
