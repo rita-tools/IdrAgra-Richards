@@ -10,7 +10,7 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_iterations_log, print_balance_diagnostics, &
-        & prepare_output_files, write_balance, write_control_cell_pheno, &
+        & prepare_output_files, write_balance, write_control_cell_pheno,          &
         & write_control_cell_moisture, print_failure_tracker, close_output_files
 
 #ifndef IDRAGRA_VERSION
@@ -37,9 +37,11 @@ type(output_file), allocatable :: files(:) ! accessible throughout the module
 
 contains
 
-subroutine print_iterations_log(i, cell, h_new, h_old, h0, h_perc, h_t, h_e, h_inf_pond, h_rain, date)
+subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h0, h_perc, &
+                              & h_t, h_e, h_inf_pond, h_rain)
     character(len=10), intent(in) :: date
-    integer, intent(in) :: i, cell
+    integer, intent(in) :: hr, step, i, cell
+    real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: h_new(:), h_old(:), h0(:), h_perc(:), h_t(:)
     real(rk), intent(in) :: h_e, h_inf_pond, h_rain
     integer :: unit, lyr_n
@@ -49,22 +51,29 @@ subroutine print_iterations_log(i, cell, h_new, h_old, h0, h_perc, h_t, h_e, h_i
     unit = get_unit_by_filename('iterations_log.txt', files)
     do lyr_n = 1, size(h_new)
         write(unit, &
-             & '(A,",",I0,",",I0,",",I0,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
-             & date, i, cell, lyr_n, h_new(lyr_n), h_old(lyr_n), h0(lyr_n), &
-             & h_perc(lyr_n), h_t(lyr_n), h_e, h_inf_pond, h_rain
+             & '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",F10.4,' // &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
+             & '",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, lyr_n, h_new(lyr_n), h_old(lyr_n), &
+             & h0(lyr_n), h_perc(lyr_n), h_t(lyr_n), h_e, h_inf_pond, h_rain
     end do
 end subroutine print_iterations_log
 
-subroutine print_balance_diagnostics(date, hr, i, cell, storage_change, face_in, face_out, &
-                                   & source, sink, layer_residual, soil_change, pond_change, &
-                                   & surface_in, pond_evap, soil_evap, bottom_flux, total_residual)
+subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_change, &
+                                   & storage_change_picard, face_in, face_out, source, &
+                                   & sink, layer_residual, layer_residual_picard,       &
+                                   & soil_change, soil_change_picard, pond_change,      &
+                                   & surface_in, pond_evap, soil_evap, bottom_flux,     &
+                                   & total_residual, total_residual_picard)
     character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, i, cell
-    real(rk), intent(in) :: storage_change(:), face_in(:), face_out(:)
-    real(rk), intent(in) :: source(:), sink(:), layer_residual(:)
-    real(rk), intent(in) :: soil_change, pond_change, surface_in
-    real(rk), intent(in) :: pond_evap, soil_evap, bottom_flux, total_residual
+    integer, intent(in) :: hr, step, i, cell
+    real(rk), intent(in) :: dt_hr
+    real(rk), intent(in) :: storage_change(:), storage_change_picard(:)
+    real(rk), intent(in) :: face_in(:), face_out(:), source(:), sink(:)
+    real(rk), intent(in) :: layer_residual(:), layer_residual_picard(:)
+    real(rk), intent(in) :: soil_change, soil_change_picard, pond_change, surface_in
+    real(rk), intent(in) :: pond_evap, soil_evap, bottom_flux
+    real(rk), intent(in) :: total_residual, total_residual_picard
     integer :: unit, lyr_n
 
     if (.not. any(files%name == 'balance_diag.txt' .and. files%is_enabled)) return
@@ -72,49 +81,73 @@ subroutine print_balance_diagnostics(date, hr, i, cell, storage_change, face_in,
     unit = get_unit_by_filename('balance_diag.txt', files)
     do lyr_n = 1, size(storage_change)
         write(unit, &
-             & '(A,",",I0,",",I0,",",I0,",",I0,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4,",",F10.4)') &
-             & date, hr, i, cell, lyr_n, storage_change(lyr_n), face_in(lyr_n), &
-             & face_out(lyr_n), source(lyr_n), sink(lyr_n), layer_residual(lyr_n), &
-             & soil_change, pond_change, surface_in, pond_evap, soil_evap, &
-             & bottom_flux, total_residual
+             & '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,' // &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
+             & '",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, lyr_n, storage_change(lyr_n), &
+             & storage_change_picard(lyr_n), face_in(lyr_n), face_out(lyr_n), &
+             & source(lyr_n), sink(lyr_n), layer_residual(lyr_n), &
+             & layer_residual_picard(lyr_n), soil_change, soil_change_picard, &
+             & pond_change, surface_in, pond_evap, soil_evap, bottom_flux, &
+             & total_residual, total_residual_picard
     end do
 end subroutine print_balance_diagnostics
 
-subroutine print_failure_tracker(hr, i, cell, diff_h, diff_p, diff_q, balance_residual, total_residual, h_converg, date)
+subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p, diff_q, &
+                               & balance_residual, total_residual,                      &
+                               & balance_residual_picard, total_residual_picard,       &
+                               & h_converg)
     character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, i, cell
-    real(rk), intent(in) :: diff_h(:), diff_p, diff_q(:), balance_residual(:), total_residual, h_converg
+    integer, intent(in) :: hr, step, i, cell
+    real(rk), intent(in) :: dt_hr
+    real(rk), intent(in) :: diff_h(:), diff_p, diff_q(:)
+    real(rk), intent(in) :: balance_residual(:), total_residual
+    real(rk), intent(in) :: balance_residual_picard(:), total_residual_picard, h_converg
     integer :: unit, lyr_n
+    real(rk) :: report_tol
 
     if (.not. any(files%name == 'failure_tracker.txt' .and. files%is_enabled)) return
 
     unit = get_unit_by_filename('failure_tracker.txt', files)
+    report_tol = max(1.e-3_rk, 10._rk * h_converg)
 
-    if (diff_p > h_converg) then
-        write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-             & date, hr, i, cell, 0, 'diff_p', diff_p, diff_p - h_converg
+    if (diff_p - h_converg > report_tol) then
+        write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, 0, 'diff_p', diff_p, diff_p - h_converg
     end if
 
-    if (abs(total_residual) > h_converg) then
-        write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-             & date, hr, i, cell, 0, 'total_balance', abs(total_residual), abs(total_residual) - h_converg
+    if (abs(total_residual) - h_converg > report_tol) then
+        write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, 0, 'total_balance', abs(total_residual), &
+             & abs(total_residual) - h_converg
+    end if
+
+    if (abs(total_residual_picard) - h_converg > report_tol) then
+        write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, 0, 'total_balance_picard', abs(total_residual_picard), &
+             & abs(total_residual_picard) - h_converg
     end if
 
     do lyr_n = 1, size(diff_h)
-        if (diff_h(lyr_n) > h_converg) then
-            write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, i, cell, lyr_n, 'diff_h', diff_h(lyr_n), diff_h(lyr_n) - h_converg
+        if (diff_h(lyr_n) - h_converg > report_tol) then
+            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, step, dt_hr, i, cell, lyr_n, 'diff_h', diff_h(lyr_n), diff_h(lyr_n) - h_converg
         end if
-        if (diff_q(lyr_n) > h_converg) then
-            write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, i, cell, lyr_n, 'diff_q', diff_q(lyr_n), diff_q(lyr_n) - h_converg
+        if (diff_q(lyr_n) - h_converg > report_tol) then
+            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, step, dt_hr, i, cell, lyr_n, 'diff_q', diff_q(lyr_n), diff_q(lyr_n) - h_converg
         end if
-        if (abs(balance_residual(lyr_n)) > h_converg) then
-            write(unit, '(A,",",I0,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, i, cell, lyr_n, 'layer_balance', abs(balance_residual(lyr_n)), &
+        if (abs(balance_residual(lyr_n)) - h_converg > report_tol) then
+            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, step, dt_hr, i, cell, lyr_n, 'layer_balance', abs(balance_residual(lyr_n)), &
                  & abs(balance_residual(lyr_n)) - h_converg
+        end if
+        if (abs(balance_residual_picard(lyr_n)) - h_converg > report_tol) then
+            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+                 & date, hr, step, dt_hr, i, cell, lyr_n, 'layer_balance_picard', &
+                 & abs(balance_residual_picard(lyr_n)), abs(balance_residual_picard(lyr_n)) - h_converg
         end if
     end do
 end subroutine print_failure_tracker
@@ -153,7 +186,8 @@ subroutine gather_output_info(cell_i, files_list)
     ! generic files
     name = 'full_balance.csv'
     cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
-           &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
+           &                     'rain (mm)', 'intercept. (mm)', 'runoff (mm)',            &
+           &                     'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, maxval(soil_db(:)%num_layers)
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
@@ -164,21 +198,23 @@ subroutine gather_output_info(cell_i, files_list)
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
     name = 'iterations_log.txt'
-    cols = [character(len=32) :: 'Date', 'Iteration', 'Cell', 'Layer', 'h_new', 'h_old', &
-           &                     'h0', 'h_perc', 'h_t', 'h_e', 'h_inf_pond', 'h_rain'    ]
+    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
+           &                     'Layer', 'h_new', 'h_old', 'h0', 'h_perc', 'h_t',       &
+           &                     'h_e', 'h_inf_pond', 'h_rain'                            ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     name = 'failure_tracker.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Iteration', 'Cell', 'Layer', &
-           &                     'Reason', 'diff', 'exceedance']
+    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', &
+           &                     'Cell', 'Layer', 'Reason', 'diff', 'exceedance'  ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     name = 'balance_diag.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Iteration', 'Cell', 'Layer', &
-           &                     'dStorage', 'FaceIn', 'FaceOut', 'Source', 'Sink', &
-           &                     'LayerResidual', 'SoilChange', 'PondChange', 'SurfaceIn', &
-           &                     'PondEvap', 'SoilEvap', &
-           &                     'BottomFlux', 'TotalResidual' ]
+    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
+           &                     'Layer', 'dStorage', 'dStoragePicard', 'FaceIn',        &
+           &                     'FaceOut', 'Source', 'Sink', 'LayerResidual',           &
+           &                     'LayerResidualPicard', 'SoilChange', 'SoilChangePicard',&
+           &                     'PondChange', 'SurfaceIn', 'PondEvap', 'SoilEvap',      &
+           &                     'BottomFlux', 'TotalResidual', 'TotalResidualPicard'    ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     ! control-cells files
@@ -202,7 +238,8 @@ subroutine gather_output_info(cell_i, files_list)
 
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
-            &                     'rain (mm)', 'runoff (mm)', 'Infiltr. (mm)', 'Evap. (mm)']
+            &                     'rain (mm)', 'intercept. (mm)', 'runoff (mm)',              &
+            &                     'Infiltr. (mm)', 'Evap. (mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
@@ -317,9 +354,10 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         val = add_to_array(val, soil(cell)%h_pond)                        ! pond height
         val = add_to_array(val, h_irr_day(cell))                          ! irrigation
         val = add_to_array(val, weather%h_rain(dos, cell))                ! rain
+        val = add_to_array(val, soil(cell)%h_intercept)                   ! canopy interception
         val = add_to_array(val, soil(cell)%h_runoff)                      ! runoff
         val = add_to_array(val, sum(soil(cell)%h_inf_24))                 ! infiltration (into first layer)
-        val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (from first layer)
+        val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (soil + pond)
 
         do lyr_n = 1, size(soil(cell)%lyr)
             val = add_to_array(val, &

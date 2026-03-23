@@ -11,7 +11,6 @@ use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db, soil_db
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument
-use mod_soil, only: soil_status
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
@@ -124,7 +123,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c), dlh,                                               &!<-- weather
                                & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c), c_ts%root_z(d,c), &!<-- crop
                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &!<-- soil
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff,                                &!<-- fluxes
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &!<-- fluxes
                                & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &!<-- cell info
                                & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                    )!<-- misc.
 
