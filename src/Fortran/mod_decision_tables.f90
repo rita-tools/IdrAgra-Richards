@@ -826,9 +826,8 @@ pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_so
                                      & dtbl_args)
     integer,  intent(in) :: doy, irr_method, crop_id
     real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
-    real(rk), allocatable, intent(out) :: dtbl_args(:)
+    real(rk), intent(out) :: dtbl_args(:)
 
-    allocate(dtbl_args(opts%dtbls_col_n))
     dtbl_args = no_value
 
     dtbl_args(opts%dtbls_col_idx%doy)             = real(doy, rk)

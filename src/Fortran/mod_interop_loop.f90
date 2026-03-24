@@ -26,6 +26,10 @@ public :: run_one_day, get_results, start_loop
 
 logical :: warming_up
 real(rk), allocatable :: h_irr_day(:)
+real(rk), allocatable :: temp_max(:), temp_min(:), wind(:), hum_min(:), et0(:), h_rain(:)
+real(rk), allocatable :: gdd_prev(:)
+integer, allocatable :: crop_id_prev_day(:)
+real(rk), allocatable :: dtbl_args(:)
 
 contains
 
@@ -41,7 +45,23 @@ subroutine start_loop(doy, year) bind(c, name = "start_loop")
         warming_up = .false.
     end if
 
+    if (allocated(h_irr_day)) deallocate(h_irr_day)
+    if (allocated(temp_max)) deallocate(temp_max)
+    if (allocated(temp_min)) deallocate(temp_min)
+    if (allocated(wind)) deallocate(wind)
+    if (allocated(hum_min)) deallocate(hum_min)
+    if (allocated(et0)) deallocate(et0)
+    if (allocated(h_rain)) deallocate(h_rain)
+    if (allocated(gdd_prev)) deallocate(gdd_prev)
+    if (allocated(crop_id_prev_day)) deallocate(crop_id_prev_day)
+    if (allocated(dtbl_args)) deallocate(dtbl_args)
+
     allocate(h_irr_day(opts%tot_cells))
+    allocate(temp_max(opts%tot_cells), temp_min(opts%tot_cells))
+    allocate(wind(opts%tot_cells), hum_min(opts%tot_cells))
+    allocate(et0(opts%tot_cells), h_rain(opts%tot_cells))
+    allocate(gdd_prev(opts%tot_cells), crop_id_prev_day(opts%tot_cells))
+    allocate(dtbl_args(opts%dtbls_col_n))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -55,7 +75,6 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
     integer :: warmup_year = 0, d = 1, c
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
-    real(rk), allocatable :: dtbl_args(:)
     character(len=10) :: date
 
     if (opts%needs_modflow_sim) then
@@ -90,20 +109,31 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
     date = get_date_string(year, doy)
 
+    ! Copy a few arrays to make access easier: (day,cell) is not ideal for performance here.
+    ! todo: eventually refactor everything to be (cell,day), so we can avoid this step.
+    temp_max(:) = w_ts%temp_max(d, :)
+    temp_min(:) = w_ts%temp_min(d, :)
+    wind(:) = w_ts%wind(d, :)
+    hum_min(:) = w_ts%hum_min(d, :)
+    et0(:) = w_ts%et0(d, :)
+    h_rain(:) = w_ts%h_rain(d, :)
+    gdd_prev(:) = c_ts%gdd(d-1, :)
+    crop_id_prev_day(:) = c_ts%id(d-1, :)
+
     cell_by_cell: do c = 1, opts%tot_cells
 
-        temp_avg = 0.5 * (w_ts%temp_max(d,c) + w_ts%temp_min(d,c))
+        temp_avg = 0.5 * (temp_max(c) + temp_min(c))
         dlh = get_daylight_hrs(doy, cell(c)%latitude)
 
         ! Calculates forecast rain
         call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, opts%sim_length, h_forecast)
 
         ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbl_args
-        call fetch_dtbls_arguments(doy, c_ts%gdd(d-1,c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
-                                  & no_value, temp_avg, cell(c)%irr_method, c_ts%id(d-1,c), dtbl_args   )
+        call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
+                                  & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
 
         ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
-        call update_crop_status(w_ts%temp_max(d,c), w_ts%temp_min(d,c), dlh, dtbl_args, date, c,    &
+        call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
                                & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
 
@@ -112,7 +142,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
-        call calc_daily_irrigation(w_ts%wind(d,c), w_ts%hum_min(d,c), w_ts%et0(d,c),                       &!<-- weather
+        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                             &!<-- weather
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &!<-- crop
                                   & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,            &!<-- soil
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &!<-- soil
@@ -120,7 +150,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs
 
         ! Solves the balance for the current cell (c) on the current day (d)
-        call solve_cell_balance(w_ts%h_rain(d,c), w_ts%et0(d,c), dlh,                                               &!<-- weather
+        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                               &!<-- weather
                                & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c), c_ts%root_z(d,c), &!<-- crop
                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &!<-- soil
                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &!<-- fluxes
