@@ -7,7 +7,7 @@ use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
 private
 public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
-        & is_control_cell
+        & is_control_cell, smart_refine_enabled
 
 type parameters
     real(rk) :: cell_size_m2    ! Global cell size in m2
@@ -26,6 +26,7 @@ type parameters
     real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0<psi_relax<=1)
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
+logical :: smart_refine_enabled = .false. ! GLOBAL VARIABLE: enables predictive timestep refinement on intermediate timestep levels
 
 type file_paths
     character(len=1024) :: wd        ! Full path to the working directory
@@ -214,7 +215,7 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     integer :: ios, line_n = 0, unit, n_contr_cells
 
     paths%wd = sim_path ! todo: can this be moved earlier in the code?
-
+    smart_refine_enabled = .false.
     ! Gets the name of the simulation fodler and set it as the project's name
     call get_work_folder_name(paths%wd, main_folder_name)
     if (trim(opts%proj_name) == '') opts%proj_name = main_folder_name
@@ -324,6 +325,9 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%mualem_l)
             case('psi_relax', 'psi_relaxation', 'picard_relax', 'pressure_relax')
                 call assign_value(val, par%psi_relax)
+            case('smart_refine', 'smart_timestep_refine',                    &
+               & 'smart_hour_refine', 'predictive_refine')
+                call assign_value(val, smart_refine_enabled)
 
             ! ########## Paths ##########
             case('outputpath')

@@ -8,7 +8,7 @@ implicit none
 private
 public :: build_hydraulic_state_from_psi, build_face_fluxes_from_state, build_percolation_fluxes_from_state, &
           & assemble_modified_picard_system, solve_richards_picard_step, compute_water_balance_residuals,     &
-          & compute_modified_picard_balance_residuals, capillary_rise, distribute_cap_rise
+          & compute_modified_picard_balance_residuals, capillary_rise, distribute_cap_rise, apply_picard_update
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
 real(rk), parameter :: psi_cap_sat_blend = 20._rk ! [mm] transition band for the positive-psi numerical storage term
@@ -89,7 +89,7 @@ subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  
     real(rk), intent(out) :: q_face(:)
 
     integer :: i, nly
-    real(rk) :: delta_z, dist_top, dist_bot, k_face, psi_bot, w_press
+    real(rk) :: delta_z, dist_bot, k_face, psi_bot, w_press
     real(rk) :: psi_top, lambda_up, grav_up
 
     nly = size(head)
@@ -156,13 +156,13 @@ subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,  
 end subroutine build_percolation_fluxes_from_state
 
 subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid,  &
-                                         & h_res, k_node, k_sat, cap_h, h_pond_mean,         &
+                                         & k_node, k_sat, cap_h, h_pond_mean,         &
                                          & q_top_supply, use_head_bottom,                      &
                                          & z_wt, sink, source, a, b, c, rhs)
 
     real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: h_res(:), k_node(:), k_sat(:), cap_h(:)
+    real(rk), intent(in) :: k_node(:), k_sat(:), cap_h(:)
     real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
     real(rk), intent(in) :: sink(:), source(:)
     logical, intent(in) :: use_head_bottom
@@ -170,7 +170,7 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
 
     integer :: i, nly
     real(rk) :: lambda_up, lambda_dn, grav_up, grav_dn
-    real(rk) :: delta_z_up, delta_z_dn, dist_top, dist_bot, head_top_iter, w_press
+    real(rk) :: delta_z_up, delta_z_dn, dist_bot, head_top_iter, w_press
     real(rk) :: k_top_face
 
     nly = size(h0)
@@ -275,13 +275,13 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
 end subroutine assemble_modified_picard_system
 
 subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                    & h_res, k_node, k_sat, cap_h, h_pond_mean,       &
+                                    & k_node, k_sat, cap_h, h_pond_mean,       &
                                     & q_top_supply, use_head_bottom,                   &
                                     & z_wt, sink, source, psi_trial, omega_max)
 
     real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: h_res(:), k_node(:), k_sat(:), cap_h(:)
+    real(rk), intent(in) :: k_node(:), k_sat(:), cap_h(:)
     real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
     real(rk), intent(in) :: sink(:), source(:)
     logical, intent(in) :: use_head_bottom
@@ -302,7 +302,7 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
     if (h_pond_mean <= 0._rk .and. maxval(psi_iter(:)) <= 0._rk) omega_max = 1._rk
 
     call assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                       & h_res, k_node, k_sat, cap_h, h_pond_mean,         &
+                                       & k_node, k_sat, cap_h, h_pond_mean,         &
                                        & q_top_supply, use_head_bottom,                      &
                                        & z_wt, sink, source, a, b, c, rhs)
     call solve_tridiagonal(a, b, c, rhs, psi_trial)
@@ -396,8 +396,8 @@ pure real(rk) function geometric_k(k1, k2)
     geometric_k = sqrt(max(0._rk, k1) * max(0._rk, k2))
 end function geometric_k
 
-pure real(rk) function surface_face_k(k_sat_top, k_node_top, thickness_top, psi_pond, psi_top)
-    real(rk), intent(in) :: k_sat_top, k_node_top, thickness_top, psi_pond, psi_top
+pure real(rk) function surface_face_k(k_sat_top, k_node_top)
+    real(rk), intent(in) :: k_sat_top, k_node_top
 
     ! Pragmatic ponded-boundary choice:
     ! make infiltration at the soil surface depend more on the layer's Ksat than
@@ -422,7 +422,7 @@ subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top,
 
     dist_top = 0.5_rk * thickness_top
     head_top = z_mid_top + psi_top
-    k_face = surface_face_k(k_sat_top, k_node_top, thickness_top, h_pond_mean, psi_top)
+    k_face = surface_face_k(k_sat_top, k_node_top)
     q_demand = max(0._rk, k_face * (h_pond_mean - head_top) / positive(dist_top))
 
     if (q_demand > q_top_supply) then

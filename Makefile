@@ -121,6 +121,7 @@ $(DLL): $(LIB_OBJS) | $(OBJDIR)
 # =========================
 cleanobj:
 	$(RM) $(OBJDIR)/*.mod $(OBJDIR)/*.o
+	$(RM) ./mod_*.mod ./mod_*.o ./main.o
 
 cleandll:
 	$(RM) $(DLL) $(IMPLIB)

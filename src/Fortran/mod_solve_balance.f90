@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
 use mod_soil, only: soil_layer_status, lyr_depth_mm, initialize_pressure_head_from_storage
-use mod_settings, only: pars, arg, opts, is_control_cell
+use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
 use mod_utility, only: rk, positive, no_value, itop, ftop, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
@@ -9,7 +9,7 @@ use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: build_hydraulic_state_from_psi, build_face_fluxes_from_state, solve_richards_picard_step, &
                           compute_water_balance_residuals, compute_modified_picard_balance_residuals,               &
-                          capillary_rise, distribute_cap_rise
+                          capillary_rise, distribute_cap_rise, apply_picard_update
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
@@ -130,7 +130,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(out) :: h_e, h_inf
 
-    integer :: hr_fracs, step
+    integer :: hr_fracs, next_hr_fracs, step, step_suggested_hr_fracs
     logical :: is_stable, stable_all, unstable_flag
     real(rk) :: dt_hr
     real(rk) :: h_backup(size(lyr)), psi_backup(size(lyr)), pond_backup
@@ -148,7 +148,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
 
     unstable_flag = .false.
 
-    try_fr: do hr_fracs = 1, pars%max_hr_frac
+    hr_fracs = 1
+    try_fr: do while (hr_fracs <= pars%max_hr_frac)
 
         ! restore start-of-hour state for this attempt
         lyr(:)%h   = h_backup(:)
@@ -162,6 +163,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
 
         dt_hr = 1._rk / real(hr_fracs, rk)
         stable_all = .true.
+        next_hr_fracs = hr_fracs + 1
 
         do step = 1, hr_fracs
             call iterate_profile_balance(hr, step, dt_hr,                        &
@@ -169,11 +171,14 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
                                        & s_id, date, cell, kc_b, kc_max,        &
                                        & p_raw, few, wtable_z, h_pond,          &
                                        & lyr(:), h_e, h_inf, is_stable,         &
+                                       & hr_fracs, step_suggested_hr_fracs,     &
                                        & hr_fracs == pars%max_hr_frac)
 
             if (.not. is_stable) then
                 if (hr_fracs < pars%max_hr_frac) then
+                    next_hr_fracs = max(next_hr_fracs, step_suggested_hr_fracs)
                     stable_all = .false.
+                    hr_fracs = min(pars%max_hr_frac, next_hr_fracs)
                     cycle try_fr
                 else
                     unstable_flag = .true.
@@ -182,6 +187,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id,                          
         end do
 
         if (stable_all) exit try_fr
+        hr_fracs = next_hr_fracs
     end do try_fr
 
     if (unstable_flag) then
@@ -194,15 +200,17 @@ end subroutine solve_profile_balance
 subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
                                  & s_id, date, cell, kc_b, kc_max, p_raw, few, &
                                  & wtable_z, h_pond, lyr,                       &
-                                 & h_e_hour, h_inf_hour, is_stable, track_failure)
+                                 & h_e_hour, h_inf_hour, is_stable, hr_fracs,   &
+                                 & suggested_hr_fracs, track_failure)
 
-    integer, intent(in) :: hr, step, s_id, cell
+    integer, intent(in) :: hr, step, s_id, cell, hr_fracs
     real(rk), intent(in) :: dt_hr, h_surf_net, h_et0, kc_b, kc_max, p_raw, few, wtable_z
     character(len=10), intent(in) :: date
     real(rk), intent(inout) :: h_pond
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_e_hour, h_inf_hour
     logical, intent(out) :: is_stable
+    integer, intent(out) :: suggested_hr_fracs
     logical, intent(in) :: track_failure
 
     integer :: i, iteration, iter_last, nly
@@ -234,9 +242,11 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     real(rk) :: balance_residual_iter(size(lyr)), total_balance_residual_iter
     real(rk) :: current_balance_norm, candidate_balance_norm, best_balance_norm
     real(rk) :: resid_tol, omega_max, omega_try
+    real(rk) :: prev_diff_b
     real(rk) :: h_pond_iter, h_pond_best
     integer :: ls_iter
     logical :: accepted_step
+    logical :: should_refine_early
     real(rk), allocatable :: dbg_h_new(:,:), dbg_h_old(:,:), dbg_q_perc(:,:)
     real(rk), allocatable :: dbg_h_t(:,:)
     real(rk), allocatable :: dbg_storage(:,:), dbg_storage_picard(:,:)
@@ -290,9 +300,11 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     q_face_step_old(:) = 0._rk
 
     is_stable = .false.
+    suggested_hr_fracs = max(1, hr_fracs)
     iter_last = 0
     dbg_maxsamp = 2 + max(pars%n_iterations, 1) / 5
     dbg_nsamp = 0
+    prev_diff_b = huge(1._rk)
 
     allocate(dbg_h_new(nly, dbg_maxsamp), dbg_h_old(nly, dbg_maxsamp))
     allocate(dbg_q_perc(nly, dbg_maxsamp))
@@ -356,7 +368,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
         ! ---------------- One modified Picard step in psi ----------------
 
         call solve_richards_picard_step(dt_hr, h0, h_iter, psi_old, thickness, z_mid, &
-                                      & h_res, k_old, k_sat, cap_old, h_pond_mean,        &
+                                      & k_old, k_sat, cap_old, h_pond_mean,        &
                                       & h_pond_after_evap / dt_hr, use_head_bottom,        &
                                       & z_wt, h_sink, h_source, psi_trial, omega_max)
 
@@ -487,7 +499,12 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
             exit
         end if
 
+        call update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, &
+                                          & suggested_hr_fracs, should_refine_early)
+        if (should_refine_early) exit
+
         ! prepare next iteration
+        prev_diff_b   = diff_b
         h_old(:)     = h_new(:)
         psi_old(:)   = psi_new(:)
         h_pond_old   = h_pond_new
@@ -550,6 +567,47 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     end do
 
 end subroutine iterate_profile_balance
+
+subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, &
+                                        & suggested_hr_fracs, should_refine_early)
+
+    integer, intent(in) :: iteration, hr_fracs
+    real(rk), intent(in) :: prev_diff_b, diff_b
+    integer, intent(inout) :: suggested_hr_fracs
+    logical, intent(out) :: should_refine_early
+
+    real(rk) :: rho_iter, remaining_iterations, predicted_iterations
+    real(rk) :: refine_ratio
+
+    should_refine_early = .false.
+
+    ! Predictive refinement is only a performance shortcut for intermediate
+    ! timestep levels. At the finest allowed timestep we always use the full
+    ! Picard budget before declaring failure.
+    if (.not. smart_refine_enabled) return
+    if (hr_fracs >= pars%max_hr_frac) return
+    ! Need one previous residual to estimate the local contraction rate.
+    if (iteration < 2) return
+    if (diff_b <= pars%h_converg) return
+
+    rho_iter = diff_b / max(prev_diff_b, tiny(1._rk))
+    remaining_iterations = real(max(pars%n_iterations - iteration, 0), rk)
+    predicted_iterations = huge(1._rk)
+
+    if (rho_iter > 0._rk .and. rho_iter < 0.995_rk) then
+        predicted_iterations = log(pars%h_converg / diff_b) / log(rho_iter)
+    end if
+
+    if ((rho_iter >= 0.995_rk .and. diff_b > 2._rk * pars%h_converg) .or. &
+        predicted_iterations > remaining_iterations + 2._rk) then
+        refine_ratio = max(2._rk, sqrt(diff_b / max(pars%h_converg, tiny(1._rk))))
+        suggested_hr_fracs = min(pars%max_hr_frac,                          &
+                               & max(suggested_hr_fracs + 1,               &
+                               & ceiling(suggested_hr_fracs * refine_ratio)))
+        should_refine_early = .true.
+    end if
+
+end subroutine update_smart_refine_suggestion
 
 subroutine limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil_pot, h_t, h_e_soil, h_sink)
 
