@@ -6,7 +6,8 @@ module mod_soil
     implicit none
     private
     public :: soil_layer_status, soil_status, lyr_depth_mm, initialize_pressure_head_from_storage, &
-            & soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi, soil_psi_from_se
+            & soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi, soil_psi_from_se, &
+            & soil_sat_drainage_capacity
 
     ! Near-saturation cutoff following SWAP 3.2 section 2.3:
     !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
@@ -358,6 +359,21 @@ pure real(rk) function soil_psi_from_se(s_id, i, se)
                                         & soil_db(s_id)%t_res(i),  &
                                         & soil_db(s_id)%t_sat(i))
 end function soil_psi_from_se
+
+pure real(rk) function soil_sat_drainage_capacity(s_id, i)
+    integer, intent(in) :: s_id, i
+    real(rk) :: theta_edge
+
+    ! Switching-style linearization for saturated nodes that are draining:
+    ! keep the SWAP constitutive law unchanged, but approximate the storage
+    ! response needed to leave saturation with a secant over the air-entry band.
+    ! This is consistent in spirit with the saturated/unsaturated switching
+    ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
+    ! local to the Picard linearization.
+    theta_edge = soil_theta_from_psi(s_id, i, psi_spline_low)
+    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / &
+                               & positive(abs(psi_spline_low))
+end function soil_sat_drainage_capacity
 ! ---------------- ^ van Genuchten / Mualem-vG wrappers ^ ----------------
 
 end module mod_soil

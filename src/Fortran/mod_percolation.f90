@@ -3,12 +3,14 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db, liu_capillary_params, van_genuchten_params
 use mod_utility, only: rk, ftop, itop, no_value, positive
 use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, lyr_depth_mm, soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi
+use mod_soil, only: soil_layer_status, lyr_depth_mm, soil_theta_from_psi, soil_capacity_from_psi, &
+                  & soil_k_from_psi, soil_sat_drainage_capacity
 implicit none
 private
 public :: build_hydraulic_state_from_psi, build_face_fluxes_from_state, build_percolation_fluxes_from_state, &
           & assemble_modified_picard_system, solve_richards_picard_step, compute_water_balance_residuals,     &
-          & compute_modified_picard_balance_residuals, capillary_rise, distribute_cap_rise, apply_picard_update
+          & compute_modified_picard_balance_residuals, capillary_rise, distribute_cap_rise, apply_picard_update, &
+          & apply_saturated_drainage_linearization
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
 real(rk), parameter :: psi_cap_sat_blend = 20._rk ! [mm] transition band for the positive-psi numerical storage term
@@ -77,6 +79,34 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
     end do
 
 end subroutine build_hydraulic_state_from_psi
+
+subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, source, sink, cap_h)
+
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: psi(:), thickness(:), q_face(:), source(:), sink(:)
+    real(rk), intent(inout) :: cap_h(:)
+
+    integer :: i, nly
+    real(rk) :: net_layer_in, c_drain
+
+    nly = size(psi)
+
+    ! Mixed-form Picard can stall when a node remains exactly saturated while the
+    ! local balance is draining it. Use a one-sided drainage storage based on the
+    ! SWAP near-saturation air-entry interval for those nodes only. This is a
+    ! local active-set style linearization, in the spirit of saturated/
+    ! unsaturated switching methods (Diersch & Perrochet, 1999; Huang et al., 2005).
+    do i = 1, nly
+        if (psi(i) < 0._rk) cycle
+
+        net_layer_in = q_face(i) - q_face(i+1) + source(i) - sink(i)
+        if (net_layer_in >= -pars%h_converg) cycle
+
+        c_drain = soil_sat_drainage_capacity(s_id, i)
+        cap_h(i) = max(cap_h(i), thickness(i) * c_drain)
+    end do
+
+end subroutine apply_saturated_drainage_linearization
 
 subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  &
                                       & h_pond_mean, q_top_supply,               &

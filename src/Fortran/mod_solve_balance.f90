@@ -9,7 +9,8 @@ use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_percolation, only: build_hydraulic_state_from_psi, build_face_fluxes_from_state, solve_richards_picard_step, &
                           compute_water_balance_residuals, compute_modified_picard_balance_residuals,               &
-                          capillary_rise, distribute_cap_rise, apply_picard_update
+                          capillary_rise, distribute_cap_rise, apply_picard_update,                                 &
+                          apply_saturated_drainage_linearization
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
@@ -358,6 +359,9 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
         q_face_step_iter(:) = q_face_rate_iter(:) * dt_hr
         q_face_step_iter(1) = max(0._rk, q_face_step_iter(1))
         h_pond_iter = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_iter(1))
+
+        call apply_saturated_drainage_linearization(s_id, psi_old, thickness, q_face_step_iter, &
+                                                  & h_source, h_sink, cap_old)
 
         call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, &
                                            & h_e_pond, h_sink, h_source, q_face_step_iter,   &

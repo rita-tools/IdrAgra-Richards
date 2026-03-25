@@ -1,10 +1,13 @@
 module mod_output
+use, intrinsic :: iso_fortran_env, only: output_unit
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db, land_db
-use mod_utility, only: rk, itop, ftop, add_to_array, check_optional_flag, itoa, ftoa, btoa, no_value_i
+use mod_technical, only: os, get_os_information
+use mod_utility, only: rk, itop, ftop, add_to_array, check_optional_flag, itoa, ftoa, btoa, no_value_i, &
+                     & lower_case, pause_and_stop
 use mod_crop, only: crop_time_series
 use mod_logger, only: loge, logw, logi
 implicit none
@@ -294,15 +297,20 @@ end subroutine apply_output_policy
 subroutine open_output_file(i)
     integer, intent(in) :: i
 
-    integer :: unit, j
+    integer :: unit, j, ios
     character(len=256) :: header
     character(len=8)   :: date_ug ! ugly
     character(len=10)  :: time_ug
     character(len=10)  :: date_pr ! pretty
     character(len=5)   :: time_pr
-    character(len=512) :: columns_string
+    character(len=512) :: columns_string, iomsg
 
-    open(newunit=unit, file=files(i)%path, status='replace', action='write')
+    do
+        open(newunit=unit, file=files(i)%path, status='replace', action='write', iostat=ios, iomsg=iomsg)
+        if (ios == 0)                                    exit
+        if (ask_retry_open_output(files(i)%path, iomsg)) exit
+        call pause_and_stop()
+    end do
     files(i)%unit = unit
 
     ! Writes comment line
@@ -320,6 +328,39 @@ subroutine open_output_file(i)
     end do
     write(unit, *) trim(columns_string)
 end subroutine open_output_file
+
+logical function ask_retry_open_output(path, iomsg) result(should_retry)
+    character(len=*), intent(in) :: path, iomsg
+    integer :: ios, unit
+    character(len=:), allocatable :: tty
+    character(len=32) :: answer
+
+    should_retry = .false.
+    call logw('Could not open output file "'//trim(path)//'": '//trim(iomsg))
+    write(*, '(A)') 'The file may be open in another program.'
+    write(*, '(A)') 'Close it, then type Y to retry opening it. Type N to stop.'
+    flush(output_unit)
+
+    if (len_trim(os) == 0) call get_os_information()
+
+    if (index(os(1:len_trim(os)), 'Windows') > 0) then
+        tty = 'CONIN$'
+    else
+        tty = '/dev/tty'
+    end if
+
+    open(newunit=unit, file=tty, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        read(*, '(A)', iostat=ios) answer
+    else
+        read(unit, '(A)', iostat=ios) answer
+        close(unit)
+    end if
+    if (ios /= 0) return
+
+    answer = lower_case(trim(adjustl(answer)))
+    should_retry = answer == 'y' .or. answer == 'yes'
+end function ask_retry_open_output
 
 subroutine print_final_condition(soil_stat)
     type(soil_status), intent(in) :: soil_stat(:)
