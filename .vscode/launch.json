@@ -75,8 +75,6 @@
         { "text": "break mod_interop_end::finalize_sim" },
       //  { "text": "break mod_interop_init.f90:37" },
       //  { "text": "break mod_solve_balance.f90:107" },
-      //  { "text": "break mod_percolation.f90:122" },
-       // { "text": "break mod_percolation::capillary_rise if z_root > 3.5" },
       //  { "text": "break mod_settings.f90:209" },
         { "text": "break mod_logger::loge" },
         { "text": "break mod_solve_balance::iterate_profile_balance if date == '2020-01-01'" },

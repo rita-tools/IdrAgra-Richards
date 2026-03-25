@@ -1,15 +1,16 @@
-module mod_percolation
+module mod_richards
 use mod_settings, only: pars
-use mod_databases, only: soil_db, liu_capillary_params, van_genuchten_params
-use mod_utility, only: rk, ftop, itop, no_value, positive
-use mod_logger, only: logi, logw, loge
-use mod_soil, only: soil_layer_status, lyr_depth_mm, soil_theta_from_psi, soil_capacity_from_psi, &
+use mod_databases, only: soil_db
+use mod_utility, only: rk, positive
+use mod_logger, only: loge
+use mod_soil, only: soil_theta_from_psi, soil_capacity_from_psi, &
                   & soil_k_from_psi, soil_sat_drainage_capacity
 implicit none
 private
 public :: build_hydraulic_state_from_psi, build_face_fluxes_from_state, build_percolation_fluxes_from_state, &
-          & assemble_modified_picard_system, solve_richards_picard_step, compute_water_balance_residuals,     &
-          & compute_modified_picard_balance_residuals, capillary_rise, distribute_cap_rise, apply_picard_update, &
+          & assemble_modified_picard_system, solve_richards_picard_step, prepare_picard_iteration,            &
+          & advance_globalized_picard_step, compute_water_balance_residuals,                                   &
+          & compute_modified_picard_balance_residuals, apply_picard_update,                                    &
           & apply_saturated_drainage_linearization
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
@@ -339,6 +340,166 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
 
 end subroutine solve_richards_picard_step
 
+subroutine prepare_picard_iteration(dt_hr, s_id, h0, psi_iter, thickness, z_mid, k_sat, &
+                                  & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, &
+                                  & q_top_supply, use_head_bottom, z_wt, source, sink,        &
+                                  & h_iter, head_iter, k_iter, cap_iter, q_face_step_iter,     &
+                                  & h_pond_iter, balance_residual_iter,                         &
+                                  & total_balance_residual_iter, current_balance_norm, resid_tol)
+
+    real(rk), intent(in) :: dt_hr
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: h0(:), psi_iter(:), thickness(:), z_mid(:), k_sat(:)
+    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: source(:), sink(:)
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: h_iter(:), head_iter(:), k_iter(:), cap_iter(:)
+    real(rk), intent(out) :: q_face_step_iter(:)
+    real(rk), intent(out) :: h_pond_iter, balance_residual_iter(:), total_balance_residual_iter
+    real(rk), intent(out) :: current_balance_norm, resid_tol
+    real(rk) :: q_face_rate_iter(size(q_face_step_iter))
+
+    call build_hydraulic_state_from_psi(s_id, psi_iter, thickness, k_sat, z_mid, &
+                                      & h_iter, head_iter, k_iter, cap_iter)
+
+    call build_face_fluxes_from_state(thickness, z_mid, head_iter, k_iter, k_sat, &
+                                    & h_pond_mean, q_top_supply,                  &
+                                    & use_head_bottom, z_wt, q_face_rate_iter)
+
+    q_face_step_iter(:) = q_face_rate_iter(:) * dt_hr
+    q_face_step_iter(1) = max(0._rk, q_face_step_iter(1))
+    h_pond_iter = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_iter(1))
+
+    call apply_saturated_drainage_linearization(s_id, psi_iter, thickness, q_face_step_iter, &
+                                              & source, sink, cap_iter)
+
+    call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, &
+                                       & h_e_pond, sink, source, q_face_step_iter,       &
+                                       & balance_residual_iter, total_balance_residual_iter)
+
+    current_balance_norm = max(maxval(abs(balance_residual_iter)), abs(total_balance_residual_iter))
+    resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg)
+
+end subroutine prepare_picard_iteration
+
+subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thickness, z_mid, k_iter, &
+                                        & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,           &
+                                        & h_surf_net, h_e_pond, q_top_supply, use_head_bottom, z_wt,    &
+                                        & sink, source, current_balance_norm, resid_tol,                 &
+                                        & psi_new, h_new, head_new, k_new, cap_new, q_face_step_new,    &
+                                        & h_pond_new, storage_change_picard,                             &
+                                        & balance_residual_picard_lyr, soil_change_picard,              &
+                                        & total_balance_residual_picard, balance_residual_lyr,          &
+                                        & total_balance_residual)
+
+    real(rk), intent(in) :: dt_hr
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k_iter(:), k_sat(:), cap_iter(:)
+    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: sink(:), source(:), current_balance_norm, resid_tol
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), cap_new(:)
+    real(rk), intent(out) :: q_face_step_new(:)
+    real(rk), intent(out) :: h_pond_new
+    real(rk), intent(out) :: storage_change_picard(:), balance_residual_picard_lyr(:)
+    real(rk), intent(out) :: soil_change_picard, total_balance_residual_picard
+    real(rk), intent(out) :: balance_residual_lyr(:), total_balance_residual
+
+    real(rk) :: psi_trial(size(psi_iter)), psi_best(size(psi_iter))
+    real(rk) :: h_best(size(h_iter)), head_best(size(h_iter)), k_best(size(k_iter)), cap_best(size(cap_iter))
+    real(rk) :: q_face_rate_new(size(q_face_step_new)), q_face_rate_best(size(q_face_step_new))
+    real(rk) :: q_face_step_best(size(q_face_step_new))
+    real(rk) :: storage_change_picard_best(size(storage_change_picard))
+    real(rk) :: balance_residual_best(size(balance_residual_lyr))
+    real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
+    real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
+    real(rk) :: total_balance_residual_picard_best, omega_max, omega_try
+    real(rk) :: candidate_balance_norm, best_balance_norm
+    integer :: ls_iter
+    logical :: accepted_step
+
+    call solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
+                                  & k_iter, k_sat, cap_iter, h_pond_mean, q_top_supply, &
+                                  & use_head_bottom, z_wt, sink, source, psi_trial, omega_max)
+
+    accepted_step = .false.
+    best_balance_norm = huge(1._rk)
+    omega_try = omega_max
+
+    do ls_iter = 1, 8
+        call apply_picard_update(psi_iter, psi_trial, omega_try, psi_new)
+
+        call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
+                                          & h_new, head_new, k_new, cap_new)
+
+        call build_face_fluxes_from_state(thickness, z_mid, head_new, k_new, k_sat, &
+                                        & h_pond_mean, q_top_supply,                 &
+                                        & use_head_bottom, z_wt, q_face_rate_new)
+
+        q_face_step_new(:) = q_face_rate_new(:) * dt_hr
+        q_face_step_new(1) = max(0._rk, q_face_step_new(1))
+        h_pond_new = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_new(1))
+
+        call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net,  &
+                                           & h_e_pond, sink, source, q_face_step_new,      &
+                                           & balance_residual_lyr, total_balance_residual)
+
+        call compute_modified_picard_balance_residuals(h0, h_iter, psi_iter, psi_new, cap_iter, &
+                                                     & h_pond0, h_pond_new, h_surf_net, h_e_pond, &
+                                                     & sink, source, q_face_step_new,              &
+                                                     & storage_change_picard,                      &
+                                                     & balance_residual_picard_lyr,                &
+                                                     & soil_change_picard,                         &
+                                                     & total_balance_residual_picard)
+
+        candidate_balance_norm = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
+
+        if (candidate_balance_norm < best_balance_norm) then
+            best_balance_norm = candidate_balance_norm
+            psi_best(:) = psi_new(:)
+            h_best(:) = h_new(:)
+            head_best(:) = head_new(:)
+            k_best(:) = k_new(:)
+            cap_best(:) = cap_new(:)
+            q_face_rate_best(:) = q_face_rate_new(:)
+            q_face_step_best(:) = q_face_step_new(:)
+            h_pond_best = h_pond_new
+            storage_change_picard_best(:) = storage_change_picard(:)
+            balance_residual_best(:) = balance_residual_lyr(:)
+            balance_residual_picard_best(:) = balance_residual_picard_lyr(:)
+            soil_change_picard_best = soil_change_picard
+            total_balance_residual_best = total_balance_residual
+            total_balance_residual_picard_best = total_balance_residual_picard
+        end if
+
+        if (candidate_balance_norm <= current_balance_norm + resid_tol .or. &
+            candidate_balance_norm <= pars%h_converg) then
+            accepted_step = .true.
+            exit
+        end if
+
+        omega_try = 0.5_rk * omega_try
+    end do
+
+    if (.not. accepted_step) then
+        psi_new(:) = psi_best(:)
+        h_new(:) = h_best(:)
+        head_new(:) = head_best(:)
+        k_new(:) = k_best(:)
+        cap_new(:) = cap_best(:)
+        q_face_step_new(:) = q_face_step_best(:)
+        h_pond_new = h_pond_best
+        storage_change_picard(:) = storage_change_picard_best(:)
+        balance_residual_lyr(:) = balance_residual_best(:)
+        balance_residual_picard_lyr(:) = balance_residual_picard_best(:)
+        soil_change_picard = soil_change_picard_best
+        total_balance_residual = total_balance_residual_best
+        total_balance_residual_picard = total_balance_residual_picard_best
+    end if
+
+end subroutine advance_globalized_picard_step
+
 subroutine apply_picard_update(psi_iter, psi_trial, omega, psi_new)
 
     real(rk), intent(in) :: psi_iter(:), psi_trial(:), omega
@@ -507,139 +668,4 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
     end do
 end subroutine solve_tridiagonal
 
-
-! Capillary rise model reference:
-!   Liu, Pereira, Fernando, 2006
-!   Fluxes through the bottom boundary of the root zone in silty soils: Parametric approaches to estimate groundwater contribution and percolation
-!   Agricultural water management 84(2006):27-40
-! todo: for bare soil, use 1m and consider evaporation only (also in place of transpiration eq 7)
-function capillary_rise(root_z, wtable_z, h_et0, h_t_pot, lyr, liu, cell, s_id, date, hr) result(h_cap_rise)
-    real(rk), intent(in) :: root_z, wtable_z ! root and water table depths from soil surface (positive, m)
-    real(rk), intent(in) :: h_et0, h_t_pot ! ET0 and potential transpiration (mm/hour)
-    integer, intent(in) :: cell, s_id, hr
-    character(len=10), intent(in) :: date
-    type(liu_capillary_params), intent(in) :: liu ! a3-4 and b1-4 parameters from Liu's paper
-    type(soil_layer_status), intent(in) :: lyr(:)
-    real(rk) :: h_cap_rise, h_cap_pot
-    real(rk) :: delta_z, d_z_shift, d_z_crit
-    real(rk) :: w_fc_root, w_wp_root, a2, w_crit, w_steady, w_root ! water storage variables (mm)
-
-    delta_z = wtable_z - root_z
-    if (delta_z < 0) then
-        call logw("water table seems to be above the root zone depth. This is incompatible with the capillary rise model. "//&
-                 &" ensure that the root can't extend into the acquifer.", date, cell, hour=hr)
-        h_cap_rise = 0._rk
-        return
-    end if
-
-    ! Distance between water table and root, + 1 m shift
-    d_z_shift = delta_z + 1._rk ! Shift for consistency with Liu et al., in which root length is fixed at 1 m and groundwater depth is relative to the surface.
-                                ! Here, we allow variable root depths and consider groundwater depth relative to root depth
-                                ! (but offset by 1, so that when root_z = 1 m the equations become equivalent to Liu et al., because then dz_shift = wtable_z = Dw [in the paper]).
-
-    ! Calculates the a1 and a2 parameters
-    w_fc_root = sum(lyr(:)%k_expl * soil_db(s_id)%t_fc(:) * soil_db(s_id)%thickness(:)) ! a1
-    w_wp_root = sum(lyr(:)%k_expl * soil_db(s_id)%t_wp(:) * soil_db(s_id)%thickness(:))
-    a2 = 1.1_rk * (w_fc_root + w_wp_root) / 2._rk
-
-    ! Liu et al. Eq. 4
-    ! Critical water storage: water storage below which upward fluxes initiate.
-    ! In reality, this also depends on ET demand, but it's only noticeable when d_z_shift is high -
-    ! - and in that case, the upward fluxes are very small anyway.
-    w_crit = w_fc_root * d_z_shift**liu%b1
-
-    ! Liu et al. Eq. 5
-    w_steady = a2 * d_z_shift**liu%b2
-
-    ! Liu et al. Eq. 6 ! The v2 equation here had + (-1 + root_z) on the right-hand side. This version is more consistent with Liu.
-    ! Distance between water table and root zone below which capillary rise can fully meet ET demand (h_cap_pot = h_et_pot)
-    if (h_et0 <= 4._rk / 24._rk) then
-        d_z_crit = liu%a3 * h_et0 * 24._rk + liu%b3
-    else
-        d_z_crit = liu%a3 * 4._rk + liu%b3
-    end if
-
-    ! Liu et al. Eq. 7
-    ! Maximum capillary rise, depends on water table depth but is limited by transpiration demand
-    if (d_z_shift <= d_z_crit) then ! Note: This might look like we are comparing a shifted depth with a non-shifted depth. But the key here is that the left term was shifted to make sure it's consistent with Liu's formulation, and the right term was obtained as a function of ET only - so it's necessarily consistent as well.
-        h_cap_pot = h_t_pot
-    else
-        h_cap_pot = min(liu%a4 * d_z_shift**liu%b4 / 24._rk, h_t_pot)
-    end if
-
-    ! Liu et al. Eq. 9
-    w_root = sum(lyr(:)%k_expl * lyr(:)%h)
-
-    if (w_root >= w_crit) then
-        h_cap_rise = 0._rk ! soil too wet to trigger rise
-    else if (w_root > w_steady) then
-        h_cap_rise = h_cap_pot * (w_crit - w_root) / max(1.0e-9_rk, w_crit - w_steady)
-    else
-        h_cap_rise = h_cap_pot ! soil very dry, pulls a lot from groundwater
-    end if
-
-end function capillary_rise
-
-! Distributes h_cap_rise into the rootzone layers
-subroutine distribute_cap_rise(h_cap_rise, root_z, s_id, hr, lyr)
-    real(rk), intent(in) :: h_cap_rise, root_z
-    integer, intent(in) :: s_id, hr
-    type(soil_layer_status), intent(inout) :: lyr(:)
-
-    integer :: bottom_lyr, i
-    real(rk) :: h_sat, h_lyr, h_free, h_remaining, tot_depth
-
-    lyr(:)%h_capil_24(hr) = 0._rk
-    if (h_cap_rise <= 0) return
-
-    tot_depth = 0._rk
-    h_remaining = h_cap_rise
-
-    bottom_lyr = size(lyr)
-    do i = 1, size(lyr)
-        tot_depth = tot_depth + soil_db(s_id)%thickness(i)
-        if (root_z*1000._rk <= tot_depth) then
-            bottom_lyr = max(i - 1, 1)
-            exit
-        end if
-    end do
-
-    ! Temporarily fills the bottom layer up to saturation, then redistributes the excess to upper layers
-    ! Todo: consider implementing a distribution equation based on thickness and depth of each layer
-    do i = bottom_lyr, 1, -1 ! goes from bottom layer to layer 1 going backwards (-1)
-        h_sat = soil_db(s_id)%t_sat(i) * soil_db(s_id)%thickness(i)
-        h_lyr = lyr(i)%h
-        h_free = h_sat - h_lyr
-        if (h_remaining <= h_free) then
-            lyr(i)%h_capil_24(hr) = h_remaining
-            exit
-        else
-            lyr(i)%h_capil_24(hr) = h_sat - h_lyr
-            h_remaining = h_remaining - lyr(i)%h_capil_24(hr)
-            if (i == 1) call logw("A cell with soil id"//itop(s_id)//"couldn't accept"//ftop(h_remaining)//"mm of capillary "// &
-                                & "rise due to reaching full saturation", hour=hr)
-        end if
-    end do
-
-    call ensure_fringe_wetting (s_id, bottom_lyr, hr, lyr(:))
-end subroutine distribute_cap_rise
-
-! Gives extra water to layers below the rootzone if they are drier than the rootzone's bottom layer
-! Todo: consider implemnting a distribution which follows a curve bringing layers closer to the water table closer to saturation
-subroutine ensure_fringe_wetting(s_id, bottom, hr, lyr)
-    integer, intent(in) :: s_id, bottom, hr
-    type(soil_layer_status), intent(inout) :: lyr(:)
-    real(rk) :: t_target, t_lyr, h_capil_target
-    integer :: i
-
-    t_target = (lyr(bottom)%h + lyr(bottom)%h_capil_24(hr)) / soil_db(s_id)%thickness(bottom)
-
-    do i = bottom + 1, size(lyr)
-        t_lyr = lyr(i)%h / soil_db(s_id)%thickness(i)
-        if (t_lyr >= t_target) cycle
-        h_capil_target = (t_target - t_lyr) * soil_db(s_id)%thickness(i) ! Tries to reach the same theta as the rootzone's bottom layer...
-        lyr(i)%h_capil_24(hr) = min(h_capil_target, (soil_db(s_id)%t_sat(i) - t_lyr) * soil_db(s_id)%thickness(i)) ! But is capped by saturation
-    end do
-end subroutine ensure_fringe_wetting
-
-end module mod_percolation
+end module mod_richards

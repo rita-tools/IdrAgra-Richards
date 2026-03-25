@@ -7,16 +7,31 @@ use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_percolation, only: build_hydraulic_state_from_psi, build_face_fluxes_from_state, solve_richards_picard_step, &
-                          compute_water_balance_residuals, compute_modified_picard_balance_residuals,               &
-                          capillary_rise, distribute_cap_rise, apply_picard_update,                                 &
-                          apply_saturated_drainage_linearization
+use mod_richards, only: prepare_picard_iteration, advance_globalized_picard_step
+use mod_cap_rise, only: capillary_rise, distribute_cap_rise
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
 implicit none
 private
 public :: solve_cell_balance
+
+type iteration_diagnostics_buffer
+    logical :: is_enabled = .false.
+    integer :: sample_count = 0
+    integer :: max_samples = 0
+    integer, allocatable :: iteration(:)
+    real(rk), allocatable :: h_new(:,:), h_old(:,:), q_perc(:,:), h_t(:,:)
+    real(rk), allocatable :: storage(:,:), storage_picard(:,:)
+    real(rk), allocatable :: face_in(:,:), face_out(:,:)
+    real(rk), allocatable :: source(:,:), sink(:,:)
+    real(rk), allocatable :: layer_res(:,:), layer_res_picard(:,:)
+    real(rk), allocatable :: h_e(:), h_inf(:), h_rain(:)
+    real(rk), allocatable :: soil_change(:), soil_change_picard(:)
+    real(rk), allocatable :: pond_change(:), surface_in(:)
+    real(rk), allocatable :: pond_evap(:), soil_evap(:), bottom_flux(:)
+    real(rk), allocatable :: total_res(:), total_res_picard(:)
+end type iteration_diagnostics_buffer
 
 contains
 
@@ -216,73 +231,41 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
 
     integer :: i, iteration, iter_last, nly
     real(rk) :: wtable_mm, z_wt, z_bot_face
-    real(rk) :: h_e_pond, h_e_soil, h_e_soil_used, k_stress
+    real(rk) :: h_e_pond, h_e_soil_used
     real(rk) :: diff_h, diff_p, diff_q, diff_b
     logical :: use_head_bottom
 
-    real(rk) :: thickness(size(lyr)), h_sat(size(lyr)), h_res(size(lyr)), k_sat(size(lyr))
+    real(rk) :: thickness(size(lyr)), h_res(size(lyr)), k_sat(size(lyr))
     real(rk) :: top_mm(size(lyr)), bot_mm(size(lyr)), z_mid(size(lyr))
 
     real(rk) :: h0(size(lyr)), h_old(size(lyr)), h_new(size(lyr))
     real(rk) :: psi_old(size(lyr)), psi_new(size(lyr)), psi_fix(size(lyr))
     real(rk) :: head_iter(size(lyr)), head_new(size(lyr))
-    real(rk) :: k_old(size(lyr)), k_new(size(lyr))
-    real(rk) :: cap_old(size(lyr)), cap_new(size(lyr))
-    real(rk) :: h_iter(size(lyr)), h_t_pot(size(lyr)), h_t(size(lyr))
+    real(rk) :: k_iter(size(lyr)), k_new(size(lyr))
+    real(rk) :: cap_iter(size(lyr)), cap_new(size(lyr))
+    real(rk) :: h_iter(size(lyr)), h_t(size(lyr))
     real(rk) :: h_source(size(lyr)), h_sink(size(lyr))
-    real(rk) :: psi_trial(size(lyr)), psi_best(size(lyr))
-    real(rk) :: h_best(size(lyr)), head_best(size(lyr))
-    real(rk) :: k_best(size(lyr)), cap_best(size(lyr))
-    real(rk) :: q_face_rate_new(size(lyr)+1), q_face_step_new(size(lyr)+1)
-    real(rk) :: q_face_step_old(size(lyr)+1)
-    real(rk) :: q_face_rate_iter(size(lyr)+1), q_face_step_iter(size(lyr)+1)
+    real(rk) :: q_face_step_new(size(lyr)+1), q_face_step_old(size(lyr)+1)
+    real(rk) :: q_face_step_iter(size(lyr)+1)
     real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr))
     real(rk) :: balance_residual_lyr(size(lyr)), total_balance_residual
     real(rk) :: storage_change_picard(size(lyr)), balance_residual_picard_lyr(size(lyr))
     real(rk) :: soil_change_picard, total_balance_residual_picard
     real(rk) :: balance_residual_iter(size(lyr)), total_balance_residual_iter
-    real(rk) :: current_balance_norm, candidate_balance_norm, best_balance_norm
-    real(rk) :: resid_tol, omega_max, omega_try
+    real(rk) :: current_balance_norm, resid_tol
     real(rk) :: prev_diff_b
-    real(rk) :: h_pond_iter, h_pond_best
-    integer :: ls_iter
-    logical :: accepted_step
+    real(rk) :: h_pond_iter
     logical :: should_refine_early
-    real(rk), allocatable :: dbg_h_new(:,:), dbg_h_old(:,:), dbg_q_perc(:,:)
-    real(rk), allocatable :: dbg_h_t(:,:)
-    real(rk), allocatable :: dbg_storage(:,:), dbg_storage_picard(:,:)
-    real(rk), allocatable :: dbg_face_in(:,:), dbg_face_out(:,:)
-    real(rk), allocatable :: dbg_source(:,:), dbg_sink(:,:)
-    real(rk), allocatable :: dbg_layer_res(:,:), dbg_layer_res_picard(:,:)
-    real(rk), allocatable :: dbg_h_e(:), dbg_h_inf(:), dbg_h_rain(:)
-    real(rk), allocatable :: dbg_soil_change(:), dbg_soil_change_picard(:)
-    real(rk), allocatable :: dbg_pond_change(:), dbg_surface_in(:)
-    real(rk), allocatable :: dbg_pond_evap(:), dbg_soil_evap(:)
-    real(rk), allocatable :: dbg_bottom_flux(:)
-    real(rk), allocatable :: dbg_total_res(:), dbg_total_res_picard(:)
-    integer, allocatable :: dbg_iter(:)
-    integer :: dbg_nsamp, dbg_maxsamp
-    logical :: dbg_should_sample
-
     real(rk) :: h_pond0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
     real(rk) :: pond_time_frac, h_pond_after_evap
-    logical :: is_below_res(size(lyr))
+    type(iteration_diagnostics_buffer) :: diagnostics
 
     nly = size(lyr)
     wtable_mm = wtable_z * 1000._rk
     z_wt = -wtable_mm
 
-    ! precompute geometry and bounds
-    do i = 1, nly
-        thickness(i) = soil_db(s_id)%thickness(i)
-        h_sat(i) = soil_db(s_id)%t_sat(i) * thickness(i)
-        h_res(i) = soil_db(s_id)%t_res(i) * thickness(i)
-        k_sat(i) = soil_db(s_id)%k_sat(i)
-
-        top_mm(i) = lyr_depth_mm(s_id, i, "top")
-        bot_mm(i) = lyr_depth_mm(s_id, i, "bottom")
-        z_mid(i)  = -0.5_rk * (top_mm(i) + bot_mm(i))
-    end do
+    call initialize_profile_geometry(s_id, lyr, thickness, h_res, k_sat, &
+                                   & top_mm, bot_mm, z_mid)
 
     z_bot_face = -bot_mm(nly)
     use_head_bottom = (z_wt >= z_bot_face)
@@ -303,199 +286,48 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     is_stable = .false.
     suggested_hr_fracs = max(1, hr_fracs)
     iter_last = 0
-    dbg_maxsamp = 2 + max(pars%n_iterations, 1) / 5
-    dbg_nsamp = 0
     prev_diff_b = huge(1._rk)
-
-    allocate(dbg_h_new(nly, dbg_maxsamp), dbg_h_old(nly, dbg_maxsamp))
-    allocate(dbg_q_perc(nly, dbg_maxsamp))
-    allocate(dbg_h_t(nly, dbg_maxsamp), dbg_storage(nly, dbg_maxsamp))
-    allocate(dbg_storage_picard(nly, dbg_maxsamp), dbg_face_in(nly, dbg_maxsamp))
-    allocate(dbg_face_out(nly, dbg_maxsamp), dbg_source(nly, dbg_maxsamp))
-    allocate(dbg_sink(nly, dbg_maxsamp))
-    allocate(dbg_layer_res(nly, dbg_maxsamp), dbg_layer_res_picard(nly, dbg_maxsamp))
-    allocate(dbg_h_e(dbg_maxsamp), dbg_h_inf(dbg_maxsamp), dbg_h_rain(dbg_maxsamp))
-    allocate(dbg_soil_change(dbg_maxsamp), dbg_soil_change_picard(dbg_maxsamp))
-    allocate(dbg_pond_change(dbg_maxsamp), dbg_surface_in(dbg_maxsamp))
-    allocate(dbg_pond_evap(dbg_maxsamp), dbg_soil_evap(dbg_maxsamp))
-    allocate(dbg_bottom_flux(dbg_maxsamp))
-    allocate(dbg_total_res(dbg_maxsamp), dbg_total_res_picard(dbg_maxsamp))
-    allocate(dbg_iter(dbg_maxsamp))
+    call initialize_iteration_diagnostics(nly, track_failure .and. arg%verbose .and. is_control_cell(cell), &
+                                        & diagnostics)
 
     do iteration = 1, max(pars%n_iterations, 1)
         iter_last = iteration
 
-        ! ---------------- Current hydraulic state from psi ----------------
+        call update_substep_sink_terms(hr, dt_hr, h_et0, kc_b, kc_max, p_raw, few, &
+                                     & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
+                                     & h_source, lyr, h_e_pond, h_pond_after_evap,  &
+                                     & pond_time_frac, h_t, h_e_soil_used, h_sink)
 
-        call build_hydraulic_state_from_psi(s_id, psi_old, thickness, k_sat, z_mid, &
-                                          & h_iter, head_iter, k_old, cap_old)
+        call prepare_picard_iteration(dt_hr, s_id, h0, psi_old, thickness, z_mid, k_sat, &
+                                    & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net,      &
+                                    & h_e_pond, h_pond_after_evap / dt_hr,                 &
+                                    & use_head_bottom, z_wt, h_source, h_sink,             &
+                                    & h_iter, head_iter, k_iter, cap_iter, q_face_step_iter, &
+                                    & h_pond_iter, balance_residual_iter,                  &
+                                    & total_balance_residual_iter, current_balance_norm,   &
+                                    & resid_tol)
 
-        ! ---------------- Evaporation ----------------
+        call advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_old, thickness, z_mid, k_iter, &
+                                          & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,         &
+                                          & h_surf_net, h_e_pond, h_pond_after_evap / dt_hr,            &
+                                          & use_head_bottom, z_wt, h_sink, h_source, current_balance_norm, &
+                                          & resid_tol, psi_new, h_new, head_new, k_new, cap_new,        &
+                                          & q_face_step_new, h_pond_new, storage_change_picard,         &
+                                          & balance_residual_picard_lyr, soil_change_picard,            &
+                                          & total_balance_residual_picard, balance_residual_lyr,        &
+                                          & total_balance_residual)
 
-        call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, &
-                            & h_e_pond, h_pond_after_evap, pond_time_frac)
+        call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0, q_face_step_new, &
+                                       & h_t, h_source, h_sink, storage_change_picard,              &
+                                       & balance_residual_lyr, balance_residual_picard_lyr,         &
+                                       & h_e_pond, h_e_soil_used, h_surf_net, h_pond0, h_pond_new, &
+                                       & soil_change_picard, total_balance_residual,                &
+                                       & total_balance_residual_picard)
 
-        h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
-
-        ! ---------------- Transpiration ----------------
-
-        do i = 1, nly
-            if (lyr(i)%k_expl > 0._rk) then
-                k_stress = calculate_stress(h0(i), lyr(i)%k_expl, s_id, i, p_raw)
-                h_t_pot(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
-            else
-                h_t_pot(i) = 0._rk
-            end if
-        end do
-
-        call limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil, h_t, h_e_soil_used, h_sink)
-
-        ! ---------------- Current residual before Picard update ----------------
-
-        call build_face_fluxes_from_state(thickness, z_mid, head_iter, k_old, k_sat,   &
-                                        & h_pond_mean, h_pond_after_evap / dt_hr,       &
-                                        & use_head_bottom, z_wt, q_face_rate_iter)
-
-        q_face_step_iter(:) = q_face_rate_iter(:) * dt_hr
-        q_face_step_iter(1) = max(0._rk, q_face_step_iter(1))
-        h_pond_iter = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_iter(1))
-
-        call apply_saturated_drainage_linearization(s_id, psi_old, thickness, q_face_step_iter, &
-                                                  & h_source, h_sink, cap_old)
-
-        call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, &
-                                           & h_e_pond, h_sink, h_source, q_face_step_iter,   &
-                                           & balance_residual_iter, total_balance_residual_iter)
-        current_balance_norm = max(maxval(abs(balance_residual_iter(:))), abs(total_balance_residual_iter))
-        resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg)
-
-        ! ---------------- One modified Picard step in psi ----------------
-
-        call solve_richards_picard_step(dt_hr, h0, h_iter, psi_old, thickness, z_mid, &
-                                      & k_old, k_sat, cap_old, h_pond_mean,        &
-                                      & h_pond_after_evap / dt_hr, use_head_bottom,        &
-                                      & z_wt, h_sink, h_source, psi_trial, omega_max)
-
-        accepted_step = .false.
-        best_balance_norm = huge(1._rk)
-        omega_try = omega_max
-
-        do ls_iter = 1, 8
-            call apply_picard_update(psi_old, psi_trial, omega_try, psi_new)
-
-            call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
-                                              & h_new, head_new, k_new, cap_new)
-
-            call build_face_fluxes_from_state(thickness, z_mid, head_new, k_new, k_sat, &
-                                            & h_pond_mean, h_pond_after_evap / dt_hr,    &
-                                            & use_head_bottom, z_wt, q_face_rate_new)
-
-            q_face_step_new(:) = q_face_rate_new(:) * dt_hr
-            q_face_step_new(1) = max(0._rk, q_face_step_new(1))
-            h_pond_new = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_new(1))
-
-            call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net,  &
-                                               & h_e_pond, h_sink, h_source, q_face_step_new, &
-                                               & balance_residual_lyr, total_balance_residual)
-            call compute_modified_picard_balance_residuals(h0, h_iter, psi_old, psi_new,      &
-                                                         & cap_old, h_pond0, h_pond_new,       &
-                                                         & h_surf_net, h_e_pond, h_sink,       &
-                                                         & h_source, q_face_step_new,           &
-                                                         & storage_change_picard,               &
-                                                         & balance_residual_picard_lyr,         &
-                                                         & soil_change_picard,                  &
-                                                         & total_balance_residual_picard)
-
-            candidate_balance_norm = max(maxval(abs(balance_residual_lyr(:))), abs(total_balance_residual))
-
-            if (candidate_balance_norm < best_balance_norm) then
-                best_balance_norm = candidate_balance_norm
-                psi_best(:) = psi_new(:)
-                h_best(:) = h_new(:)
-                head_best(:) = head_new(:)
-                k_best(:) = k_new(:)
-                cap_best(:) = cap_new(:)
-                h_pond_best = h_pond_new
-            end if
-
-            if (candidate_balance_norm <= current_balance_norm + resid_tol .or. &
-                candidate_balance_norm <= pars%h_converg) then
-                accepted_step = .true.
-                exit
-            end if
-
-            omega_try = 0.5_rk * omega_try
-        end do
-
-        if (.not. accepted_step) then
-            psi_new(:) = psi_best(:)
-            h_new(:) = h_best(:)
-            head_new(:) = head_best(:)
-            k_new(:) = k_best(:)
-            cap_new(:) = cap_best(:)
-            h_pond_new = h_pond_best
-
-            call build_face_fluxes_from_state(thickness, z_mid, head_new, k_new, k_sat, &
-                                            & h_pond_mean, h_pond_after_evap / dt_hr,    &
-                                            & use_head_bottom, z_wt, q_face_rate_new)
-
-            q_face_step_new(:) = q_face_rate_new(:) * dt_hr
-            q_face_step_new(1) = max(0._rk, q_face_step_new(1))
-
-            call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net,  &
-                                               & h_e_pond, h_sink, h_source, q_face_step_new, &
-                                               & balance_residual_lyr, total_balance_residual)
-            call compute_modified_picard_balance_residuals(h0, h_iter, psi_old, psi_new,      &
-                                                         & cap_old, h_pond0, h_pond_new,       &
-                                                         & h_surf_net, h_e_pond, h_sink,       &
-                                                         & h_source, q_face_step_new,           &
-                                                         & storage_change_picard,               &
-                                                         & balance_residual_picard_lyr,         &
-                                                         & soil_change_picard,                  &
-                                                         & total_balance_residual_picard)
-        end if
-
-        dbg_should_sample = (iteration == 1 .or. mod(iteration, 5) == 0 .or. &
-                           & iteration == max(pars%n_iterations, 1))
-        if (dbg_should_sample .and. dbg_nsamp < dbg_maxsamp) then
-            dbg_nsamp = dbg_nsamp + 1
-            dbg_iter(dbg_nsamp) = iteration
-            dbg_h_new(:, dbg_nsamp) = h_new(:)
-            dbg_h_old(:, dbg_nsamp) = h_old(:)
-            dbg_q_perc(:, dbg_nsamp) = q_face_step_new(2:)
-            dbg_h_t(:, dbg_nsamp) = h_t(:)
-            dbg_storage(:, dbg_nsamp) = h_new(:) - h0(:)
-            dbg_storage_picard(:, dbg_nsamp) = storage_change_picard(:)
-            dbg_face_in(:, dbg_nsamp) = q_face_step_new(1:nly)
-            dbg_face_out(:, dbg_nsamp) = q_face_step_new(2:nly+1)
-            dbg_source(:, dbg_nsamp) = h_source(:)
-            dbg_sink(:, dbg_nsamp) = h_sink(:)
-            dbg_layer_res(:, dbg_nsamp) = balance_residual_lyr(:)
-            dbg_layer_res_picard(:, dbg_nsamp) = balance_residual_picard_lyr(:)
-            dbg_h_e(dbg_nsamp) = h_e_pond + h_e_soil_used
-            dbg_h_inf(dbg_nsamp) = q_face_step_new(1)
-            dbg_h_rain(dbg_nsamp) = h_surf_net
-            dbg_soil_change(dbg_nsamp) = sum(h_new - h0)
-            dbg_soil_change_picard(dbg_nsamp) = soil_change_picard
-            dbg_pond_change(dbg_nsamp) = h_pond_new - h_pond0
-            dbg_surface_in(dbg_nsamp) = h_surf_net
-            dbg_pond_evap(dbg_nsamp) = h_e_pond
-            dbg_soil_evap(dbg_nsamp) = h_e_soil_used
-            dbg_bottom_flux(dbg_nsamp) = q_face_step_new(nly+1)
-            dbg_total_res(dbg_nsamp) = total_balance_residual
-            dbg_total_res_picard(dbg_nsamp) = total_balance_residual_picard
-        end if
-
-        diff_h_lyr(:) = abs(h_new(:) - h_old(:))
-        do i = 1, nly
-            diff_q_lyr(i) = max(abs(q_face_step_new(i) - q_face_step_old(i)), &
-                                abs(q_face_step_new(i+1) - q_face_step_old(i+1)))
-        end do
-
-        diff_h   = maxval(diff_h_lyr(:))
-        diff_p   = abs(h_pond_new - h_pond_old)
-        diff_q   = maxval(diff_q_lyr(:))
-        diff_b   = max(maxval(abs(balance_residual_lyr(:))), abs(total_balance_residual))
+        call compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, &
+                                         & q_face_step_new, q_face_step_old,       &
+                                         & balance_residual_lyr, total_balance_residual, &
+                                         & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b)
 
         if (max(diff_h, max(diff_p, max(diff_q, diff_b))) <= pars%h_converg .and. &
             all(h_new(:) >= h_res(:) - pars%h_converg)) then
@@ -517,60 +349,280 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
 
     end do
 
-    if (arg%verbose .and. track_failure .and. .not. is_stable) then
-        if (is_control_cell(cell)) then
-            do i = 1, dbg_nsamp
-                call print_iterations_log(date, hr, step, dt_hr, dbg_iter(i), cell,        &
-                                        & dbg_h_new(:, i), dbg_h_old(:, i), h0,             &
-                                        & dbg_q_perc(:, i), dbg_h_t(:, i),                  &
-                                        & dbg_h_e(i), dbg_h_inf(i), dbg_h_rain(i))
-                call print_balance_diagnostics(date, hr, step, dt_hr, dbg_iter(i), cell, &
-                                             & dbg_storage(:, i), dbg_storage_picard(:, i), &
-                                             & dbg_face_in(:, i), dbg_face_out(:, i),       &
-                                             & dbg_source(:, i), dbg_sink(:, i),            &
-                                             & dbg_layer_res(:, i),                         &
-                                             & dbg_layer_res_picard(:, i),                  &
-                                             & dbg_soil_change(i), dbg_soil_change_picard(i), &
-                                             & dbg_pond_change(i), dbg_surface_in(i),       &
-                                             & dbg_pond_evap(i), dbg_soil_evap(i),          &
-                                             & dbg_bottom_flux(i), dbg_total_res(i),        &
-                                             & dbg_total_res_picard(i))
-            end do
+    call write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, &
+                                 & diff_h_lyr, diff_p, diff_q_lyr,                       &
+                                 & balance_residual_lyr, total_balance_residual,         &
+                                 & balance_residual_picard_lyr, total_balance_residual_picard, &
+                                 & track_failure, is_stable)
+
+    call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, &
+                              & h_pond_new, h_e_pond, h_e_soil_used, q_face_step_new,    &
+                              & h_t, lyr, h_pond, h_e_hour, h_inf_hour)
+
+end subroutine iterate_profile_balance
+
+subroutine initialize_profile_geometry(s_id, lyr, thickness, h_res, k_sat, top_mm, bot_mm, z_mid)
+
+    integer, intent(in) :: s_id
+    type(soil_layer_status), intent(in) :: lyr(:)
+    real(rk), intent(out) :: thickness(:), h_res(:), k_sat(:), top_mm(:), bot_mm(:), z_mid(:)
+
+    integer :: i
+
+    do i = 1, size(lyr)
+        thickness(i) = soil_db(s_id)%thickness(i)
+        h_res(i) = soil_db(s_id)%t_res(i) * thickness(i)
+        k_sat(i) = soil_db(s_id)%k_sat(i)
+        top_mm(i) = lyr_depth_mm(s_id, i, "top")
+        bot_mm(i) = lyr_depth_mm(s_id, i, "bottom")
+        z_mid(i) = -0.5_rk * (top_mm(i) + bot_mm(i))
+    end do
+
+end subroutine initialize_profile_geometry
+
+subroutine update_substep_sink_terms(hr, dt_hr, h_et0, kc_b, kc_max, p_raw, few, &
+                                   & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
+                                   & h_source, lyr, h_e_pond, h_pond_after_evap,  &
+                                   & pond_time_frac, h_t, h_e_soil_used, h_sink)
+
+    integer, intent(in) :: hr, s_id
+    real(rk), intent(in) :: dt_hr, h_et0, kc_b, kc_max, p_raw, few
+    real(rk), intent(in) :: h_pond_sub0, h_pond_mean, h0(:), h_res(:), h_source(:)
+    type(soil_layer_status), intent(in) :: lyr(:)
+    real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
+    real(rk), intent(out) :: h_t(:), h_e_soil_used, h_sink(:)
+
+    integer :: i
+    real(rk) :: h_e_soil_pot, k_stress
+    real(rk) :: h_t_pot(size(h0))
+
+    call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, &
+                        & h_e_pond, h_pond_after_evap, pond_time_frac)
+
+    h_e_soil_pot = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
+
+    do i = 1, size(h0)
+        if (lyr(i)%k_expl > 0._rk) then
+            k_stress = calculate_stress(h0(i), lyr(i)%k_expl, s_id, i, p_raw)
+            h_t_pot(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
+        else
+            h_t_pot(i) = 0._rk
         end if
-        call print_failure_tracker(date, hr, step, dt_hr, iter_last, cell, diff_h_lyr, diff_p,  &
-                                 & diff_q_lyr, balance_residual_lyr, total_balance_residual,     &
-                                 & balance_residual_picard_lyr, total_balance_residual_picard,   &
-                                 & pars%h_converg)
+    end do
+
+    call limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil_pot, h_t, h_e_soil_used, h_sink)
+
+end subroutine update_substep_sink_terms
+
+subroutine initialize_iteration_diagnostics(nly, enable_sampling, diagnostics)
+
+    integer, intent(in) :: nly
+    logical, intent(in) :: enable_sampling
+    type(iteration_diagnostics_buffer), intent(out) :: diagnostics
+
+    diagnostics%is_enabled = enable_sampling
+    diagnostics%sample_count = 0
+    diagnostics%max_samples = 2 + max(pars%n_iterations, 1) / 5
+
+    if (.not. diagnostics%is_enabled) return
+
+    allocate(diagnostics%iteration(diagnostics%max_samples))
+    allocate(diagnostics%h_new(nly, diagnostics%max_samples))
+    allocate(diagnostics%h_old(nly, diagnostics%max_samples))
+    allocate(diagnostics%q_perc(nly, diagnostics%max_samples))
+    allocate(diagnostics%h_t(nly, diagnostics%max_samples))
+    allocate(diagnostics%storage(nly, diagnostics%max_samples))
+    allocate(diagnostics%storage_picard(nly, diagnostics%max_samples))
+    allocate(diagnostics%face_in(nly, diagnostics%max_samples))
+    allocate(diagnostics%face_out(nly, diagnostics%max_samples))
+    allocate(diagnostics%source(nly, diagnostics%max_samples))
+    allocate(diagnostics%sink(nly, diagnostics%max_samples))
+    allocate(diagnostics%layer_res(nly, diagnostics%max_samples))
+    allocate(diagnostics%layer_res_picard(nly, diagnostics%max_samples))
+    allocate(diagnostics%h_e(diagnostics%max_samples))
+    allocate(diagnostics%h_inf(diagnostics%max_samples))
+    allocate(diagnostics%h_rain(diagnostics%max_samples))
+    allocate(diagnostics%soil_change(diagnostics%max_samples))
+    allocate(diagnostics%soil_change_picard(diagnostics%max_samples))
+    allocate(diagnostics%pond_change(diagnostics%max_samples))
+    allocate(diagnostics%surface_in(diagnostics%max_samples))
+    allocate(diagnostics%pond_evap(diagnostics%max_samples))
+    allocate(diagnostics%soil_evap(diagnostics%max_samples))
+    allocate(diagnostics%bottom_flux(diagnostics%max_samples))
+    allocate(diagnostics%total_res(diagnostics%max_samples))
+    allocate(diagnostics%total_res_picard(diagnostics%max_samples))
+
+end subroutine initialize_iteration_diagnostics
+
+subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0, q_face_step_new, &
+                                     & h_t, h_source, h_sink, storage_change_picard,              &
+                                     & balance_residual_lyr, balance_residual_picard_lyr,         &
+                                     & h_e_pond, h_e_soil_used, h_surf_net, h_pond0, h_pond_new, &
+                                     & soil_change_picard, total_balance_residual,                &
+                                     & total_balance_residual_picard)
+
+    type(iteration_diagnostics_buffer), intent(inout) :: diagnostics
+    integer, intent(in) :: iteration
+    real(rk), intent(in) :: h_new(:), h_old(:), h0(:), q_face_step_new(:), h_t(:), h_source(:), h_sink(:)
+    real(rk), intent(in) :: storage_change_picard(:), balance_residual_lyr(:), balance_residual_picard_lyr(:)
+    real(rk), intent(in) :: h_e_pond, h_e_soil_used, h_surf_net, h_pond0, h_pond_new
+    real(rk), intent(in) :: soil_change_picard, total_balance_residual, total_balance_residual_picard
+
+    integer :: sample_idx
+    logical :: should_sample
+
+    if (.not. diagnostics%is_enabled) return
+
+    should_sample = (iteration == 1 .or. mod(iteration, 5) == 0 .or. iteration == max(pars%n_iterations, 1))
+    if (.not. should_sample) return
+    if (diagnostics%sample_count >= diagnostics%max_samples) return
+
+    sample_idx = diagnostics%sample_count + 1
+    diagnostics%sample_count = sample_idx
+
+    diagnostics%iteration(sample_idx) = iteration
+    diagnostics%h_new(:, sample_idx) = h_new
+    diagnostics%h_old(:, sample_idx) = h_old
+    diagnostics%q_perc(:, sample_idx) = q_face_step_new(2:)
+    diagnostics%h_t(:, sample_idx) = h_t
+    diagnostics%storage(:, sample_idx) = h_new - h0
+    diagnostics%storage_picard(:, sample_idx) = storage_change_picard
+    diagnostics%face_in(:, sample_idx) = q_face_step_new(1:size(h_new))
+    diagnostics%face_out(:, sample_idx) = q_face_step_new(2:size(h_new)+1)
+    diagnostics%source(:, sample_idx) = h_source
+    diagnostics%sink(:, sample_idx) = h_sink
+    diagnostics%layer_res(:, sample_idx) = balance_residual_lyr
+    diagnostics%layer_res_picard(:, sample_idx) = balance_residual_picard_lyr
+    diagnostics%h_e(sample_idx) = h_e_pond + h_e_soil_used
+    diagnostics%h_inf(sample_idx) = q_face_step_new(1)
+    diagnostics%h_rain(sample_idx) = h_surf_net
+    diagnostics%soil_change(sample_idx) = sum(h_new - h0)
+    diagnostics%soil_change_picard(sample_idx) = soil_change_picard
+    diagnostics%pond_change(sample_idx) = h_pond_new - h_pond0
+    diagnostics%surface_in(sample_idx) = h_surf_net
+    diagnostics%pond_evap(sample_idx) = h_e_pond
+    diagnostics%soil_evap(sample_idx) = h_e_soil_used
+    diagnostics%bottom_flux(sample_idx) = q_face_step_new(size(h_new) + 1)
+    diagnostics%total_res(sample_idx) = total_balance_residual
+    diagnostics%total_res_picard(sample_idx) = total_balance_residual_picard
+
+end subroutine store_iteration_diagnostics
+
+subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, &
+                                   & diff_h_lyr, diff_p, diff_q_lyr,                       &
+                                   & balance_residual_lyr, total_balance_residual,         &
+                                   & balance_residual_picard_lyr, total_balance_residual_picard, &
+                                   & track_failure, is_stable)
+
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, step, cell, iter_last
+    real(rk), intent(in) :: dt_hr, h0(:), diff_h_lyr(:), diff_p, diff_q_lyr(:)
+    real(rk), intent(in) :: balance_residual_lyr(:), total_balance_residual
+    real(rk), intent(in) :: balance_residual_picard_lyr(:), total_balance_residual_picard
+    type(iteration_diagnostics_buffer), intent(in) :: diagnostics
+    logical, intent(in) :: track_failure, is_stable
+
+    integer :: sample_idx
+
+    if (.not. arg%verbose) return
+    if (.not. track_failure) return
+    if (is_stable) return
+
+    if (diagnostics%is_enabled) then
+        do sample_idx = 1, diagnostics%sample_count
+            call print_iterations_log(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
+                                    & diagnostics%h_new(:, sample_idx), diagnostics%h_old(:, sample_idx), &
+                                    & h0,                                                                     &
+                                    & diagnostics%q_perc(:, sample_idx), diagnostics%h_t(:, sample_idx), &
+                                    & diagnostics%h_e(sample_idx), diagnostics%h_inf(sample_idx),         &
+                                    & diagnostics%h_rain(sample_idx))
+
+            call print_balance_diagnostics(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
+                                         & diagnostics%storage(:, sample_idx), diagnostics%storage_picard(:, sample_idx), &
+                                         & diagnostics%face_in(:, sample_idx), diagnostics%face_out(:, sample_idx),       &
+                                         & diagnostics%source(:, sample_idx), diagnostics%sink(:, sample_idx),            &
+                                         & diagnostics%layer_res(:, sample_idx), diagnostics%layer_res_picard(:, sample_idx), &
+                                         & diagnostics%soil_change(sample_idx), diagnostics%soil_change_picard(sample_idx), &
+                                         & diagnostics%pond_change(sample_idx), diagnostics%surface_in(sample_idx),       &
+                                         & diagnostics%pond_evap(sample_idx), diagnostics%soil_evap(sample_idx),          &
+                                         & diagnostics%bottom_flux(sample_idx), diagnostics%total_res(sample_idx),        &
+                                         & diagnostics%total_res_picard(sample_idx))
+        end do
     end if
 
-    ! ---------------- commit + accumulate outputs for this substep ----------------
+    call print_failure_tracker(date, hr, step, dt_hr, iter_last, cell, diff_h_lyr, diff_p, &
+                             & diff_q_lyr, balance_residual_lyr, total_balance_residual,     &
+                             & balance_residual_picard_lyr, total_balance_residual_picard,   &
+                             & pars%h_converg)
+
+end subroutine write_failure_diagnostics
+
+subroutine compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, q_face_step_new, &
+                                       & q_face_step_old, balance_residual_lyr, total_balance_residual, &
+                                       & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b)
+
+    real(rk), intent(in) :: h_new(:), h_old(:), h_pond_new, h_pond_old
+    real(rk), intent(in) :: q_face_step_new(:), q_face_step_old(:)
+    real(rk), intent(in) :: balance_residual_lyr(:), total_balance_residual
+    real(rk), intent(out) :: diff_h_lyr(:), diff_q_lyr(:), diff_h, diff_p, diff_q, diff_b
+
+    integer :: i
+
+    diff_h_lyr(:) = abs(h_new - h_old)
+    do i = 1, size(diff_h_lyr)
+        diff_q_lyr(i) = max(abs(q_face_step_new(i) - q_face_step_old(i)), &
+                            abs(q_face_step_new(i+1) - q_face_step_old(i+1)))
+    end do
+
+    diff_h = maxval(diff_h_lyr)
+    diff_p = abs(h_pond_new - h_pond_old)
+    diff_q = maxval(diff_q_lyr)
+    diff_b = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
+
+end subroutine compute_iteration_differences
+
+subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, &
+                                & h_e_pond, h_e_soil_used, q_face_step_new, h_t, lyr, h_pond,         &
+                                & h_e_hour, h_inf_hour)
+
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: cell, hr, s_id
+    real(rk), intent(in) :: thickness(:), h_res(:), h_pond_new, h_e_pond, h_e_soil_used, q_face_step_new(:), h_t(:)
+    real(rk), intent(inout) :: h_new(:), psi_new(:), h_pond, h_e_hour, h_inf_hour
+    type(soil_layer_status), intent(inout) :: lyr(:)
+
+    logical :: is_below_res(size(h_new))
+    real(rk) :: psi_fix(size(h_new))
+    integer :: i, violating_layer
 
     is_below_res(:) = h_new(:) < h_res(:) - pars%h_converg
-    if (any(is_below_res(:))) then
-        i = findloc(is_below_res(:), .true., dim=1)
-        if (i /= 0) then
+    if (any(is_below_res)) then
+        violating_layer = findloc(is_below_res, .true., dim=1)
+        if (violating_layer /= 0) then
             call logw("Layer moisture below residual after Richards step: h="// &
-                     &ftop(h_new(i))//" res="//ftop(h_res(i)), date, cell, i, hr)
+                     & ftop(h_new(violating_layer))//" res="//ftop(h_res(violating_layer)), &
+                     & date, cell, violating_layer, hr)
         end if
+
         h_new(:) = max(h_new(:), h_res(:))
         call initialize_pressure_head_from_storage(s_id, h_new, thickness, psi_fix)
-        where (is_below_res(:))
+        where (is_below_res)
             psi_new(:) = psi_fix(:)
         end where
     end if
 
-    h_pond      = h_pond_new
-    lyr(:)%h   = h_new(:)
-    lyr(:)%psi = psi_new(:)
+    h_pond = h_pond_new
+    lyr(:)%h = h_new
+    lyr(:)%psi = psi_new
 
-    h_e_hour             = h_e_hour             + (h_e_pond + h_e_soil_used)
-    h_inf_hour           = h_inf_hour           + q_face_step_new(1)
-    lyr(:)%h_t_24(hr)    = lyr(:)%h_t_24(hr)    + h_t(:)
-    do i = 1, nly
-        lyr(i)%h_perc_24(hr) = lyr(i)%h_perc_24(hr) + q_face_step_new(i+1)
+    h_e_hour = h_e_hour + (h_e_pond + h_e_soil_used)
+    h_inf_hour = h_inf_hour + q_face_step_new(1)
+    lyr(:)%h_t_24(hr) = lyr(:)%h_t_24(hr) + h_t(:)
+    do i = 1, size(h_new)
+        lyr(i)%h_perc_24(hr) = lyr(i)%h_perc_24(hr) + q_face_step_new(i + 1)
     end do
 
-end subroutine iterate_profile_balance
+end subroutine finalize_substep_state
 
 subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, &
                                         & suggested_hr_fracs, should_refine_early)
