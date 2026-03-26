@@ -25,6 +25,7 @@ private
 public :: run_one_day, get_results, start_loop
 
 logical :: warming_up
+real(rk), parameter :: default_wtable_z = 9999._rk ! [m] effectively absent water table, but still safe to convert to mm
 real(rk), allocatable :: h_irr_day(:)
 real(rk), allocatable :: temp_max(:), temp_min(:), wind(:), hum_min(:), et0(:), h_rain(:)
 real(rk), allocatable :: gdd_prev(:)
@@ -82,7 +83,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     else if (opts%wtable_is_measured) then
         cell(:)%wtable_z = wtab_ts(d, :)
     else
-        cell(:)%wtable_z = huge(0._rk) ! super deep water table
+        cell(:)%wtable_z = default_wtable_z
     end if
 
     if (warming_up .and. d > opts%warmup_days) then

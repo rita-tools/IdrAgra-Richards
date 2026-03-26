@@ -229,7 +229,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     integer, intent(out) :: suggested_hr_fracs
     logical, intent(in) :: track_failure
 
-    integer :: i, iteration, iter_last, nly
+    integer :: iteration, iter_last, nly
     real(rk) :: wtable_mm, z_wt, z_bot_face
     real(rk) :: h_e_pond, h_e_soil_used
     real(rk) :: diff_h, diff_p, diff_q, diff_b
@@ -239,7 +239,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     real(rk) :: top_mm(size(lyr)), bot_mm(size(lyr)), z_mid(size(lyr))
 
     real(rk) :: h0(size(lyr)), h_old(size(lyr)), h_new(size(lyr))
-    real(rk) :: psi_old(size(lyr)), psi_new(size(lyr)), psi_fix(size(lyr))
+    real(rk) :: psi_old(size(lyr)), psi_new(size(lyr))
     real(rk) :: head_iter(size(lyr)), head_new(size(lyr))
     real(rk) :: k_iter(size(lyr)), k_new(size(lyr))
     real(rk) :: cap_iter(size(lyr)), cap_new(size(lyr))
@@ -293,7 +293,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     do iteration = 1, max(pars%n_iterations, 1)
         iter_last = iteration
 
-        call update_substep_sink_terms(hr, dt_hr, h_et0, kc_b, kc_max, p_raw, few, &
+        call update_substep_sink_terms(h_et0, kc_b, kc_max, p_raw, few, &
                                      & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
                                      & h_source, lyr, h_e_pond, h_pond_after_evap,  &
                                      & pond_time_frac, h_t, h_e_soil_used, h_sink)
@@ -380,13 +380,13 @@ subroutine initialize_profile_geometry(s_id, lyr, thickness, h_res, k_sat, top_m
 
 end subroutine initialize_profile_geometry
 
-subroutine update_substep_sink_terms(hr, dt_hr, h_et0, kc_b, kc_max, p_raw, few, &
+subroutine update_substep_sink_terms(h_et0, kc_b, kc_max, p_raw, few, &
                                    & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
                                    & h_source, lyr, h_e_pond, h_pond_after_evap,  &
                                    & pond_time_frac, h_t, h_e_soil_used, h_sink)
 
-    integer, intent(in) :: hr, s_id
-    real(rk), intent(in) :: dt_hr, h_et0, kc_b, kc_max, p_raw, few
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: h_et0, kc_b, kc_max, p_raw, few
     real(rk), intent(in) :: h_pond_sub0, h_pond_mean, h0(:), h_res(:), h_source(:)
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac

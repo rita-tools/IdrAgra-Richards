@@ -2,7 +2,7 @@
 # Fortran + PyInstaller Makefile
 # =========================
 
-.PHONY: default all exe dll dist debug \
+.PHONY: default all exe dll dist debug standalone \
         cleanall cleanobj cleandll cleanmain cleanlib \
         bundle bundle-dir cleanbundle \
         everything rebuild buildinfo
@@ -57,13 +57,22 @@ LIB_FILES = mod_logger mod_technical mod_utility mod_cell mod_spacetime mod_sett
             mod_output mod_runoff mod_et mod_richards mod_cap_rise mod_irrigation \
             mod_solve_balance mod_interop_init mod_interop_loop mod_interop_end
 
+STANDALONE_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings \
+                   mod_databases mod_soil mod_weather mod_decision_tables mod_crop \
+                   mod_runoff mod_et mod_richards mod_cap_rise mod_irrigation mod_output \
+                   mod_solve_balance
+
 APP_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(FILES))
 LIB_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(LIB_FILES))
+STANDALONE_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(STANDALONE_FILES))
 
 # Final artefacts
 APP_EXE = $(RELDIR)/$(APPNAME).exe
 DLL     = $(RELDIR)/idragra.dll
 IMPLIB  = $(OBJDIR)/libidragra.dll.a
+STANDALONE_EXE = $(RELDIR)/idragra_standalone.exe
+STANDALONE_SRC = $(SRCDIR)/standalone_main.f90
+STANDALONE_OBJ = $(OBJDIR)/standalone_main.o
 
 # Ensure dirs exist
 $(OBJDIR) $(RELDIR):
@@ -84,10 +93,11 @@ default: all
 all: $(DLL)  ## build the DLL by default (EXE optional)
 
 exe: buildinfo $(APP_EXE)
+standalone: buildinfo $(STANDALONE_EXE)
 dll: buildinfo $(DLL)
 
 # One-shot Fortran: clean + exe + dll (no bundling)
-dist: cleanall exe dll
+dist: cleanall exe standalone dll
 
 # =========================
 # Compile rules
@@ -111,6 +121,11 @@ $(APP_EXE): $(APP_OBJS) | $(OBJDIR)
 	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
+$(STANDALONE_EXE): $(STANDALONE_OBJS) $(STANDALONE_SRC) | $(OBJDIR)
+	$(FC) -c -o $(STANDALONE_OBJ) -J$(OBJDIR) $(FFLAGS) $(STANDALONE_SRC)
+	$(FC) -o $@ $(STANDALONE_OBJS) $(STANDALONE_OBJ) $(FFLAGS) \
+	      -static-libgfortran -static-libquadmath -static-libgcc
+
 # DLL (lands in RELDIR)
 $(DLL): $(LIB_OBJS) | $(OBJDIR)
 	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
@@ -127,12 +142,12 @@ cleandll:
 	$(RM) $(DLL) $(IMPLIB)
 
 cleanmain:
-	$(RM) $(OBJDIR)/main.o $(APP_EXE)
+	$(RM) $(OBJDIR)/main.o $(APP_EXE) $(STANDALONE_OBJ) $(STANDALONE_EXE)
 
 cleanlib: cleandll  ## kept for compatibility
 
 cleanall: cleanobj cleandll cleanmain cleanbundle
-	$(RM) ./idragra.dll ./$(APPNAME).exe ./IdrAgraRunner.exe
+	$(RM) ./idragra.dll ./$(APPNAME).exe ./idragra_standalone.exe ./IdrAgraRunner.exe
 	$(RM) $(PY_BUILDINFO)
 
 # =========================

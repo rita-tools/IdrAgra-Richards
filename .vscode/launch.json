@@ -82,6 +82,37 @@
 
         { "text": "break abort" }
       ]
+    },
+
+    {
+      "name": "IdrAgra: Launch gdb (standalone exe)",
+      "type": "cppdbg",
+      "request": "launch",
+      "MIMode": "gdb",
+      "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
+
+      // Build with: make standalone debug=1
+      "program": "${workspaceFolder}/idragra_standalone.exe",
+      "cwd": "${workspaceFolder}",
+      "args": ["-r", "-v"],
+      "stopAtEntry": false,
+      "externalConsole": false,
+
+      "environment": [
+        { "name": "CHERE_INVOKING", "value": "1" },
+        { "name": "Path", "value": "${workspaceFolder};${workspaceFolder}\\release;${env:PATH};C:\\msys64\\mingw64\\bin" }
+      ],
+
+      "sourceFileMap": {
+        "C:\\msys64\\home\\Soffi\\IdrAgra_v3": "${workspaceFolder}"
+      },
+
+      "setupCommands": [
+        { "text": "set breakpoint pending on" },
+        { "text": "set language fortran" },
+        { "text": "directory ${workspaceFolder}/src/Fortran" },
+        { "text": "break abort" }
+      ]
     }
   ],
 
