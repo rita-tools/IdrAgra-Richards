@@ -10,6 +10,10 @@ use mod_weather, only: weather_time_series, read_weather_ts, calc_et0, calc_fore
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
 use mod_soil, only: soil_status, initialize_pressure_head_from_storage
+use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
+                    & prepare_picard_iteration_time_s, advance_globalized_picard_step_time_s,              &
+                    & build_hydraulic_state_from_psi_time_s, build_face_fluxes_from_state_time_s,          &
+                    & solve_tridiagonal_time_s, percent_string
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use mod_output, only: prepare_output_files, write_balance, write_control_cell_pheno, write_control_cell_moisture, &
@@ -49,9 +53,11 @@ real(rk), allocatable :: dtbl_args(:)
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
+real(rk) :: exec_time_s
 character(len=1024) :: sim_path
 
 call system_clock(clock_start)
+call reset_runtime_timers()
 call init_fp()
 
 print *, ''
@@ -516,11 +522,37 @@ subroutine finalize_standalone()
     if (.not. arg%succint) call print_final_condition(soil)
 
     call get_sim_duration(opts%tot_cells, opts%sim_length + opts%warmup_days, clock_start, exec_time_string, exec_time_ms_std)
+    exec_time_s = time_since_start(clock_start)
     print *, ''
     call logi("Simulation complete!")
     call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
+    call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
+    call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
+    call logi("  prepare_picard_iteration: "//trim(percent_string(prepare_picard_iteration_time_s, exec_time_s))// &
+            & " of total, "//trim(percent_string(prepare_picard_iteration_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
+    call logi("  advance_globalized_picard_step: "//trim(percent_string(advance_globalized_picard_step_time_s, exec_time_s))// &
+            & " of total, "//trim(percent_string(advance_globalized_picard_step_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
+    call logi("  build_hydraulic_state_from_psi: "//trim(percent_string(build_hydraulic_state_from_psi_time_s, exec_time_s))// &
+            & " of total, "//trim(percent_string(build_hydraulic_state_from_psi_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
+    call logi("  build_face_fluxes_from_state: "//trim(percent_string(build_face_fluxes_from_state_time_s, exec_time_s))// &
+            & " of total, "//trim(percent_string(build_face_fluxes_from_state_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
+    call logi("  solve_tridiagonal: "//trim(percent_string(solve_tridiagonal_time_s, exec_time_s))// &
+            & " of total, "//trim(percent_string(solve_tridiagonal_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
 end subroutine finalize_standalone
+
+function time_since_start(clock_initial) result(elapsed_s)
+    integer(kind=8), intent(in) :: clock_initial
+    real(rk) :: elapsed_s
+    integer(kind=8) :: clock_now, clock_rate
+
+    call system_clock(clock_now, count_rate=clock_rate)
+    if (clock_rate > 0_8) then
+        elapsed_s = real(clock_now - clock_initial, rk) / real(clock_rate, rk)
+    else
+        elapsed_s = 0._rk
+    end if
+end function time_since_start
 
 subroutine print_parameters()
     print *, "Here's the list of all the parameters that will be used in the simulation:"

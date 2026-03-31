@@ -1,8 +1,8 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, lyr_depth_mm, initialize_pressure_head_from_storage
+use mod_soil, only: soil_layer_status, initialize_pressure_head_from_storage
 use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
-use mod_utility, only: rk, positive, no_value, itop, ftop, proportion, pause_and_stop
+use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
                 & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
@@ -12,6 +12,7 @@ use mod_cap_rise, only: capillary_rise, distribute_cap_rise
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
+use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
 private
 public :: solve_cell_balance
@@ -235,8 +236,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     real(rk) :: diff_h, diff_p, diff_q, diff_b
     logical :: use_head_bottom
 
-    real(rk) :: thickness(size(lyr)), h_res(size(lyr)), k_sat(size(lyr))
-    real(rk) :: top_mm(size(lyr)), bot_mm(size(lyr)), z_mid(size(lyr))
+    real(rk) :: thickness(size(lyr)), h_res(size(lyr)), k_sat(size(lyr)), z_mid(size(lyr))
 
     real(rk) :: h0(size(lyr)), h_old(size(lyr)), h_new(size(lyr))
     real(rk) :: psi_old(size(lyr)), psi_new(size(lyr))
@@ -246,28 +246,30 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     real(rk) :: h_iter(size(lyr)), h_t(size(lyr))
     real(rk) :: h_source(size(lyr)), h_sink(size(lyr))
     real(rk) :: q_face_step_new(size(lyr)+1), q_face_step_old(size(lyr)+1)
-    real(rk) :: q_face_step_iter(size(lyr)+1)
     real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr))
     real(rk) :: balance_residual_lyr(size(lyr)), total_balance_residual
     real(rk) :: storage_change_picard(size(lyr)), balance_residual_picard_lyr(size(lyr))
     real(rk) :: soil_change_picard, total_balance_residual_picard
-    real(rk) :: balance_residual_iter(size(lyr)), total_balance_residual_iter
     real(rk) :: current_balance_norm, resid_tol
     real(rk) :: prev_diff_b
-    real(rk) :: h_pond_iter
-    logical :: should_refine_early
+    logical :: should_refine_early, state_is_current
     real(rk) :: h_pond0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
     real(rk) :: pond_time_frac, h_pond_after_evap
+    integer(kind=8) :: timer_clock_start
     type(iteration_diagnostics_buffer) :: diagnostics
+
+    call timer_start(timer_clock_start)
 
     nly = size(lyr)
     wtable_mm = wtable_z * 1000._rk
     z_wt = -wtable_mm
 
-    call initialize_profile_geometry(s_id, lyr, thickness, h_res, k_sat, &
-                                   & top_mm, bot_mm, z_mid)
+    thickness(:) = soil_db(s_id)%thickness(:)
+    h_res(:) = soil_db(s_id)%t_res(:) * thickness(:)
+    k_sat(:) = soil_db(s_id)%k_sat(:)
+    z_mid(:) = soil_db(s_id)%geom%z_mid(:)
 
-    z_bot_face = -bot_mm(nly)
+    z_bot_face = -soil_db(s_id)%geom%bot_mm(nly)
     use_head_bottom = (z_wt >= z_bot_face)
 
     ! Initializes iteration variables
@@ -287,25 +289,23 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     suggested_hr_fracs = max(1, hr_fracs)
     iter_last = 0
     prev_diff_b = huge(1._rk)
-    call initialize_iteration_diagnostics(nly, track_failure .and. arg%verbose .and. is_control_cell(cell), &
-                                        & diagnostics)
+    state_is_current = .false.
+    call initialize_iteration_diagnostics(nly, track_failure .and. arg%verbose .and. is_control_cell(cell), diagnostics)
 
     do iteration = 1, max(pars%n_iterations, 1)
         iter_last = iteration
 
-        call update_substep_sink_terms(h_et0, kc_b, kc_max, p_raw, few, &
-                                     & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
-                                     & h_source, lyr, h_e_pond, h_pond_after_evap,  &
+        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, &
+                                     & s_id, h_pond_sub0, h_pond_mean, h0, h_res,         &
+                                     & h_source, lyr, h_e_pond, h_pond_after_evap,        &
                                      & pond_time_frac, h_t, h_e_soil_used, h_sink)
 
-        call prepare_picard_iteration(dt_hr, s_id, h0, psi_old, thickness, z_mid, k_sat, &
+        call prepare_picard_iteration(dt_hr, s_id, psi_old, h0, thickness, z_mid, k_sat, &
                                     & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net,      &
                                     & h_e_pond, h_pond_after_evap / dt_hr,                 &
                                     & use_head_bottom, z_wt, h_source, h_sink,             &
-                                    & h_iter, head_iter, k_iter, cap_iter, q_face_step_iter, &
-                                    & h_pond_iter, balance_residual_iter,                  &
-                                    & total_balance_residual_iter, current_balance_norm,   &
-                                    & resid_tol)
+                                    & h_iter, head_iter, k_iter, cap_iter,                 &
+                                    & current_balance_norm, resid_tol, state_is_current)
 
         call advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_old, thickness, z_mid, k_iter, &
                                           & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,         &
@@ -335,17 +335,21 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
             exit
         end if
 
-        call update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, &
-                                          & suggested_hr_fracs, should_refine_early)
+        call update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
         if (should_refine_early) exit
 
         ! prepare next iteration
-        prev_diff_b   = diff_b
+        prev_diff_b  = diff_b
         h_old(:)     = h_new(:)
         psi_old(:)   = psi_new(:)
+        h_iter(:)    = h_new(:)
+        head_iter(:) = head_new(:)
+        k_iter(:)    = k_new(:)
+        cap_iter(:)  = cap_new(:)
         h_pond_old   = h_pond_new
         h_pond_mean  = 0.5_rk * (h_pond_sub0 + h_pond_new)
         q_face_step_old(:) = q_face_step_new(:)
+        state_is_current = .true.
 
     end do
 
@@ -359,58 +363,49 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
                               & h_pond_new, h_e_pond, h_e_soil_used, q_face_step_new,    &
                               & h_t, lyr, h_pond, h_e_hour, h_inf_hour)
 
+    call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
+
 end subroutine iterate_profile_balance
 
-subroutine initialize_profile_geometry(s_id, lyr, thickness, h_res, k_sat, top_mm, bot_mm, z_mid)
+subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, &
+                                   & s_id, h_pond_sub0, h_pond_mean, h0, h_res,       &
+                                   & h_source, lyr, h_e_pond, h_pond_after_evap,      &
+                                   & pond_time_frac, h_t, h_e_soil, h_sink)
 
-    integer, intent(in) :: s_id
-    type(soil_layer_status), intent(in) :: lyr(:)
-    real(rk), intent(out) :: thickness(:), h_res(:), k_sat(:), top_mm(:), bot_mm(:), z_mid(:)
-
-    integer :: i
-
-    do i = 1, size(lyr)
-        thickness(i) = soil_db(s_id)%thickness(i)
-        h_res(i) = soil_db(s_id)%t_res(i) * thickness(i)
-        k_sat(i) = soil_db(s_id)%k_sat(i)
-        top_mm(i) = lyr_depth_mm(s_id, i, "top")
-        bot_mm(i) = lyr_depth_mm(s_id, i, "bottom")
-        z_mid(i) = -0.5_rk * (top_mm(i) + bot_mm(i))
-    end do
-
-end subroutine initialize_profile_geometry
-
-subroutine update_substep_sink_terms(h_et0, kc_b, kc_max, p_raw, few, &
-                                   & s_id, h_pond_sub0, h_pond_mean, h0, h_res,   &
-                                   & h_source, lyr, h_e_pond, h_pond_after_evap,  &
-                                   & pond_time_frac, h_t, h_e_soil_used, h_sink)
-
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, cell
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_et0, kc_b, kc_max, p_raw, few
     real(rk), intent(in) :: h_pond_sub0, h_pond_mean, h0(:), h_res(:), h_source(:)
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
-    real(rk), intent(out) :: h_t(:), h_e_soil_used, h_sink(:)
+    real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
 
     integer :: i
-    real(rk) :: h_e_soil_pot, k_stress
-    real(rk) :: h_t_pot(size(h0))
+    real(rk) :: k_stress
 
+    ! Evaporation
     call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                         & h_e_pond, h_pond_after_evap, pond_time_frac)
 
-    h_e_soil_pot = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
+    h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h0(1), few, s_id, kc_max, h_et0)
 
+    ! Transpiration
     do i = 1, size(h0)
         if (lyr(i)%k_expl > 0._rk) then
             k_stress = calculate_stress(h0(i), lyr(i)%k_expl, s_id, i, p_raw)
-            h_t_pot(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
+            h_t(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
         else
-            h_t_pot(i) = 0._rk
+            h_t(i) = 0._rk
         end if
     end do
 
-    call limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil_pot, h_t, h_e_soil_used, h_sink)
+    h_sink(:) = h_t(:)
+    h_sink(1) = h_sink(1) + h_e_soil
+
+    if (any(h_sink(:) > h0(:) - h_res(:) + h_source(:))) then
+        call loge("potential transpiration exceeds available water in at least one layer.", date, cell, hour=hr)
+    end if
 
 end subroutine update_substep_sink_terms
 
@@ -664,40 +659,6 @@ subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff
     end if
 
 end subroutine update_smart_refine_suggestion
-
-subroutine limit_layer_sinks(h0, h_res, h_source, h_t_pot, h_e_soil_pot, h_t, h_e_soil, h_sink)
-
-    real(rk), intent(in) :: h0(:), h_res(:), h_source(:), h_t_pot(:), h_e_soil_pot
-    real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
-
-    integer :: i, nly
-    real(rk) :: avail_i, demand_i, extract_i, scale
-
-    nly = size(h0)
-
-    h_t(:) = 0._rk
-    h_sink(:) = 0._rk
-    h_e_soil = 0._rk
-
-    demand_i = h_t_pot(1) + h_e_soil_pot
-    avail_i = max(0._rk, h0(1) - h_res(1)) + max(0._rk, h_source(1))
-    extract_i = min(demand_i, avail_i)
-
-    if (demand_i > 0._rk) then
-        scale = extract_i / demand_i
-        h_t(1) = h_t_pot(1) * scale
-        h_e_soil = h_e_soil_pot * scale
-    end if
-    h_sink(1) = h_t(1) + h_e_soil
-
-    do i = 2, nly
-        demand_i = h_t_pot(i)
-        avail_i = max(0._rk, h0(i) - h_res(i)) + max(0._rk, h_source(i))
-        h_t(i) = min(demand_i, avail_i)
-        h_sink(i) = h_t(i)
-    end do
-
-end subroutine limit_layer_sinks
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                           & h_e_pond, h_pond_after_evap, pond_time_frac)

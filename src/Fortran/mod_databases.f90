@@ -1,14 +1,15 @@
 module mod_databases
 use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
-                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i
+                     & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i, positive
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date
 use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
-          & soil_properties_database, fill_missing_soil_params, liu_capillary_params, van_genuchten_params
+          & soil_properties_database, fill_missing_soil_params, liu_capillary_params, van_genuchten_params, &
+          & richards_constants, soil_profile_geometry
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
@@ -26,19 +27,31 @@ type van_genuchten_params
     real(rk) :: m
     real(rk) :: a ! alpha
 end type
+type richards_constants
+    real(rk) :: sc = 1._rk
+    real(rk) :: f_sc = 1._rk
+    real(rk) :: theta_lo = 0._rk
+    real(rk) :: c_lo = 0._rk
+end type
+type soil_profile_geometry
+    real(rk), allocatable :: bot_mm(:)
+    real(rk), allocatable :: z_mid(:)
+end type
 type soil_properties_database
     integer :: id
     integer :: num_layers                            ! number of layers in the profile.
     integer :: cn_group                              ! used in CN table. A=1, B=2, C=3, D=4.
-    real(rk), allocatable :: thickness(:)            ! thickness of the layer (mm). Size is equal to the number of layers.
-    real(rk), allocatable :: k_sat(:)                ! saturated hydraulic conductivity (mm/h). Size is equal to the number of layers.
-    real(rk), allocatable :: t_sat(:)                ! volumetric water content (-) at saturation. Size is equal to the number of layers.
-    real(rk), allocatable :: t_fc(:)                 ! volumetric water content (-) at field capacity. Size is equal to the number of layers.
-    real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point. Size is equal to the number of layers.
-    real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-). Size is equal to the number of layers.
-    real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations. Size is equal to the number of layers.
-    type(liu_capillary_params) :: liu                ! parameters used in the Liu's capillary rise equations
-    type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters. Size is equal to the number of layers.
+    real(rk), allocatable :: thickness(:)            ! thickness of the layer (mm).
+    real(rk), allocatable :: k_sat(:)                ! saturated hydraulic conductivity (mm/h).
+    real(rk), allocatable :: t_sat(:)                ! volumetric water content (-) at saturation.
+    real(rk), allocatable :: t_fc(:)                 ! volumetric water content (-) at field capacity.
+    real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point.
+    real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-).
+    real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations.
+    type(liu_capillary_params) :: liu                ! parameters used in the Liu's capillary rise equations.
+    type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters.
+    type(richards_constants), allocatable :: const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
+    type(soil_profile_geometry) :: geom              ! cached static layer geometry for the Richards solver
 end type
 
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
@@ -128,6 +141,9 @@ type layer_info_for_HSG
     real(rk) :: h_w_tab ! (mm; water table's seasonal high)
 end type
 
+real(rk), parameter :: psi_air_entry_mm = 40._rk
+real(rk), parameter :: psi_spline_low = -1.05_rk * psi_air_entry_mm
+
 contains
 
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
@@ -141,6 +157,8 @@ subroutine import_databases()
     call logi("Imported parameters for"//itop(db_entries)//"soil profiles")
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_soil_params(soil_db)
+    call initialize_soil_geometry_cache(soil_db)
+    call initialize_richards_constants_cache(soil_db)
     call calc_hydr_soil_group(soil_db)
     ! todo: add a function that warns the user if the max storage of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
 
@@ -869,6 +887,59 @@ subroutine fill_missing_soil_params(db)
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
     end if
 end subroutine fill_missing_soil_params
+
+subroutine initialize_soil_geometry_cache(db)
+    type(soil_properties_database), intent(inout) :: db(:)
+    integer :: p, ly
+    real(rk) :: cum_depth
+
+    do p = 1, size(db)
+        if (db(p)%id == 0) cycle
+
+        if (allocated(db(p)%geom%bot_mm)) deallocate(db(p)%geom%bot_mm)
+        if (allocated(db(p)%geom%z_mid)) deallocate(db(p)%geom%z_mid)
+        allocate(db(p)%geom%bot_mm(db(p)%num_layers))
+        allocate(db(p)%geom%z_mid(db(p)%num_layers))
+
+        cum_depth = 0._rk
+        do ly = 1, db(p)%num_layers
+            db(p)%geom%bot_mm(ly) = cum_depth + db(p)%thickness(ly)
+            db(p)%geom%z_mid(ly) = -0.5_rk * (cum_depth + db(p)%geom%bot_mm(ly))
+            cum_depth = db(p)%geom%bot_mm(ly)
+        end do
+    end do
+end subroutine initialize_soil_geometry_cache
+
+subroutine initialize_richards_constants_cache(db)
+    type(soil_properties_database), intent(inout) :: db(:)
+    integer :: p, ly
+
+    do p = 1, size(db)
+        if (db(p)%id == 0) cycle
+
+        if (allocated(db(p)%const)) deallocate(db(p)%const)
+        allocate(db(p)%const(db(p)%num_layers))
+
+        do ly = 1, db(p)%num_layers
+            call build_richards_constants(db(p)%vg(ly)%a, db(p)%vg(ly)%n, db(p)%vg(ly)%m, &
+                                        & db(p)%t_res(ly), db(p)%t_sat(ly), db(p)%const(ly))
+        end do
+    end do
+end subroutine initialize_richards_constants_cache
+
+pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, const)
+    real(rk), intent(in) :: alpha, n, m, theta_res, theta_sat
+    type(richards_constants), intent(out) :: const
+    real(rk) :: se_lo
+
+    const%sc = (1._rk + (alpha * psi_air_entry_mm)**n)**(-m)
+    const%f_sc = 1._rk - (1._rk - const%sc**(1._rk / m))**m
+
+    se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / positive(const%sc)
+    const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)
+    const%c_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
+               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk) / positive(const%sc)
+end subroutine build_richards_constants
 
 subroutine calc_hydr_soil_group(db)
     type(soil_properties_database), intent(inout) :: db(:)

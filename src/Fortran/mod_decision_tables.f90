@@ -5,6 +5,7 @@ use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_v
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: paths, opts, dtbls_column_indices, arg, is_control_cell
+use mod_timing, only: consult_decision_table_time_s, timer_start, timer_stop_add
 implicit none
 private
 public :: import_decision_tables, consult_decision_table, fetch_dtbls_arguments, update_dtbls_argument
@@ -403,7 +404,10 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
 
     type(decision_table) :: table
     integer :: t, r, c, i
+    integer(kind=8) :: timer_clock_start
     character(len=256) :: s
+
+    call timer_start(timer_clock_start)
 
     decision = .false.
     if (present(out1)) out1 = no_value
@@ -469,6 +473,8 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
             exit
         end if
     end do
+
+    call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
 end subroutine consult_decision_table
 
 ! Compares the value of "argument" (a column of the decision table) against "cond%value" (usually some kind of threshold)

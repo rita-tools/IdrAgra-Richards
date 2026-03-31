@@ -1,13 +1,13 @@
 module mod_soil
     use mod_utility, only: rk, lower_case, no_value, positive
-    use mod_databases, only: soil_db
+    use mod_databases, only: soil_db, richards_constants
     use mod_settings, only: pars
     use mod_logger, only: logi, logw, loge
     implicit none
     private
     public :: soil_layer_status, soil_status, lyr_depth_mm, initialize_pressure_head_from_storage, &
-            & soil_theta_from_psi, soil_capacity_from_psi, soil_k_from_psi, soil_psi_from_se, &
-            & soil_sat_drainage_capacity
+            & soil_theta_from_psi, soil_psi_from_se, &
+            & soil_sat_drainage_capacity, soil_state_from_psi
 
     ! Near-saturation cutoff following SWAP 3.2 section 2.3:
     !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
@@ -286,65 +286,99 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
     end if
 end function mvg_psi_from_theta
 
-pure real(rk) function mvg_kr_from_psi(psi, alpha, n, m, l)
-    real(rk), intent(in) :: psi, alpha, n, m, l
-    real(rk) :: se, sc, f_sc, f_se
+pure subroutine mvg_theta_from_cached(psi, alpha, n, m, theta_res, theta_sat, const, theta)
+    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
+    type(richards_constants), intent(in) :: const
+    real(rk), intent(out) :: theta
+    real(rk) :: se, c_dummy
+
+    if (psi >= psi_spline_high) then
+        theta = theta_sat
+    else if (psi > psi_spline_low) then
+        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
+                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
+                                         & theta, c_dummy)
+    else
+        se = mvg_se_from_psi(psi, alpha, n, m)
+        theta = theta_res + se * (theta_sat - theta_res)
+    end if
+end subroutine mvg_theta_from_cached
+
+pure subroutine mvg_state_from_cached(psi, alpha, n, m, l, theta_res, theta_sat, const, theta, c_theta, kr)
+    real(rk), intent(in) :: psi, alpha, n, m, l, theta_res, theta_sat
+    type(richards_constants), intent(in) :: const
+    real(rk), intent(out) :: theta, c_theta, kr
+
+    real(rk) :: theta_span, x, x_pow_n, inv_term, inv_pow_m, se_mod, f_se
+
+    theta_span = theta_sat - theta_res
+
+    if (psi >= psi_spline_high) then
+        theta = theta_sat
+        c_theta = 0._rk
+        kr = 1._rk
+        return
+    end if
+
+    if (psi <= psi_spline_low .or. psi < -psi_air_entry_mm) then
+        x = alpha * abs(psi)
+        x_pow_n = x**n
+        inv_term = 1._rk + x_pow_n
+        inv_pow_m = inv_term**(-m)
+    else
+        x = 0._rk
+        x_pow_n = 0._rk
+        inv_term = 1._rk
+        inv_pow_m = 1._rk
+    end if
+
+    if (psi > psi_spline_low) then
+        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
+                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
+                                         & theta, c_theta)
+    else
+        se_mod = inv_pow_m / positive(const%sc)
+        theta = theta_res + se_mod * theta_span
+        c_theta = theta_span * m * n * alpha * (x_pow_n / positive(x)) * inv_term**(-m-1._rk) / positive(const%sc)
+    end if
 
     if (psi >= -psi_air_entry_mm) then
-        mvg_kr_from_psi = 1._rk
+        kr = 1._rk
     else
-        sc = mvg_sc(alpha, n, m)
-        se = mvg_se_from_psi(psi, alpha, n, m)
-
-        f_sc = 1._rk - (1._rk - sc**(1._rk / m))**m
-        f_se = 1._rk - (1._rk - (se * sc)**(1._rk / m))**m
-
-        mvg_kr_from_psi = se**l * (f_se / positive(f_sc))**2
+        se_mod = inv_pow_m / positive(const%sc)
+        f_se = 1._rk - (x_pow_n / inv_term)**m
+        kr = se_mod**l * (f_se / positive(const%f_sc))**2
     end if
-end function mvg_kr_from_psi
+end subroutine mvg_state_from_cached
 
 pure real(rk) function soil_theta_from_psi(s_id, i, psi)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
-    real(rk) :: c_theta_dummy
-
-    call mvg_theta_capacity_from_psi(psi,                     &
-                                   & soil_db(s_id)%vg(i)%a,   &
-                                   & soil_db(s_id)%vg(i)%n,   &
-                                   & soil_db(s_id)%vg(i)%m,   &
-                                   & soil_db(s_id)%t_res(i),  &
-                                   & soil_db(s_id)%t_sat(i),  &
-                                   & soil_theta_from_psi, c_theta_dummy)
+    call mvg_theta_from_cached(psi,                     &
+                             & soil_db(s_id)%vg(i)%a,   &
+                             & soil_db(s_id)%vg(i)%n,   &
+                             & soil_db(s_id)%vg(i)%m,   &
+                             & soil_db(s_id)%t_res(i),  &
+                             & soil_db(s_id)%t_sat(i),  &
+                             & soil_db(s_id)%const(i), soil_theta_from_psi)
 end function soil_theta_from_psi
 
-pure real(rk) function soil_capacity_from_psi(s_id, i, psi)
-    integer, intent(in) :: s_id, i
-    real(rk), intent(in) :: psi
-    real(rk) :: theta_dummy
-
-    call mvg_theta_capacity_from_psi(psi,                        &
-                                   & soil_db(s_id)%vg(i)%a,      &
-                                   & soil_db(s_id)%vg(i)%n,      &
-                                   & soil_db(s_id)%vg(i)%m,      &
-                                   & soil_db(s_id)%t_res(i),     &
-                                   & soil_db(s_id)%t_sat(i),     &
-                                   & theta_dummy, soil_capacity_from_psi)
-end function soil_capacity_from_psi
-
-pure real(rk) function soil_k_from_psi(s_id, i, psi, k_sat)
+pure subroutine soil_state_from_psi(s_id, i, psi, k_sat, theta, c_theta, k_node)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi, k_sat
+    real(rk), intent(out) :: theta, c_theta, k_node
+    real(rk) :: kr
 
-    if (psi >= 0._rk) then
-        soil_k_from_psi = k_sat
-    else
-        soil_k_from_psi = k_sat * mvg_kr_from_psi(psi,         &
-                                                & soil_db(s_id)%vg(i)%a,    &
-                                                & soil_db(s_id)%vg(i)%n,    &
-                                                & soil_db(s_id)%vg(i)%m,    &
-                                                & pars%mualem_l)
-    end if
-end function soil_k_from_psi
+    call mvg_state_from_cached(psi,                       &
+                             & soil_db(s_id)%vg(i)%a,     &
+                             & soil_db(s_id)%vg(i)%n,     &
+                             & soil_db(s_id)%vg(i)%m,     &
+                             & pars%mualem_l,             &
+                             & soil_db(s_id)%t_res(i),    &
+                             & soil_db(s_id)%t_sat(i),    &
+                             & soil_db(s_id)%const(i), theta, c_theta, kr)
+    k_node = k_sat * kr
+end subroutine soil_state_from_psi
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)
     integer, intent(in) :: s_id, i
