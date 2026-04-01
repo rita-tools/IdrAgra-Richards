@@ -308,9 +308,10 @@ subroutine open_output_file(i)
     do
         open(newunit=unit, file=files(i)%path, status='replace', action='write', iostat=ios, iomsg=iomsg)
         if (ios == 0)                                    exit
-        if (ask_retry_open_output(files(i)%path, iomsg)) exit
+        if (ask_retry_open_output(files(i)%path, iomsg)) cycle
         call pause_and_stop()
     end do
+    if (ios /= 0) call pause_and_stop()
     files(i)%unit = unit
 
     ! Writes comment line
@@ -514,7 +515,7 @@ end function get_unit_by_filename
 subroutine close_output_files()
     integer :: i
     do i = 1, size(files)
-        if (files(i)%is_enabled) close(files(i)%unit)
+        if (files(i)%is_enabled .and. files(i)%unit > 0) close(files(i)%unit)
     end do
 end subroutine close_output_files
 

@@ -5,11 +5,6 @@ private
 
 real(rk), public :: consult_decision_table_time_s = 0._rk
 real(rk), public :: iterate_profile_balance_time_s = 0._rk
-real(rk), public :: prepare_picard_iteration_time_s = 0._rk
-real(rk), public :: advance_globalized_picard_step_time_s = 0._rk
-real(rk), public :: build_hydraulic_state_from_psi_time_s = 0._rk
-real(rk), public :: build_face_fluxes_from_state_time_s = 0._rk
-real(rk), public :: solve_tridiagonal_time_s = 0._rk
 
 public :: reset_runtime_timers, timer_start, timer_stop_add, percent_string
 
@@ -18,11 +13,6 @@ contains
 subroutine reset_runtime_timers()
     consult_decision_table_time_s = 0._rk
     iterate_profile_balance_time_s = 0._rk
-    prepare_picard_iteration_time_s = 0._rk
-    advance_globalized_picard_step_time_s = 0._rk
-    build_hydraulic_state_from_psi_time_s = 0._rk
-    build_face_fluxes_from_state_time_s = 0._rk
-    solve_tridiagonal_time_s = 0._rk
 end subroutine reset_runtime_timers
 
 subroutine timer_start(clock_count)

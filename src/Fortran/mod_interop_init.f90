@@ -9,7 +9,7 @@ use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables
-use mod_soil, only: soil_status, initialize_pressure_head_from_storage
+use mod_soil, only: soil_status, initialize_pressure_head
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use iso_c_binding
@@ -215,7 +215,7 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
 
         allocate(soil_stat(cell_n)%lyr(n_layers))
         h_store(1:n_layers) = soil_db(s_id)%thickness(1:n_layers) * theta(1:n_layers)
-        call initialize_pressure_head_from_storage(s_id, h_store(1:n_layers), soil_db(s_id)%thickness(1:n_layers), psi(1:n_layers))
+        call initialize_pressure_head(s_id, h_store(1:n_layers), soil_db(s_id)%thickness(1:n_layers), psi(1:n_layers))
         do i = 1, n_layers
             soil_stat(cell_n)%lyr(i)%h = h_store(i)
             soil_stat(cell_n)%lyr(i)%psi = psi(i)

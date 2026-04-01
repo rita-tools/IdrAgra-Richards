@@ -9,11 +9,9 @@ use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops, up
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
-use mod_soil, only: soil_status, initialize_pressure_head_from_storage
+use mod_soil, only: soil_status, initialize_pressure_head
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
-                    & prepare_picard_iteration_time_s, advance_globalized_picard_step_time_s,              &
-                    & build_hydraulic_state_from_psi_time_s, build_face_fluxes_from_state_time_s,          &
-                    & solve_tridiagonal_time_s, percent_string
+                    & percent_string
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use mod_output, only: prepare_output_files, write_balance, write_control_cell_pheno, write_control_cell_moisture, &
@@ -319,7 +317,7 @@ subroutine set_initial_moisture_condition()
 
         allocate(soil(cell_n)%lyr(n_layers))
         h_store(1:n_layers) = soil_db(s_id)%thickness(1:n_layers) * theta(1:n_layers)
-        call initialize_pressure_head_from_storage(s_id, h_store(1:n_layers), soil_db(s_id)%thickness(1:n_layers), psi(1:n_layers))
+        call initialize_pressure_head(s_id, h_store(1:n_layers), soil_db(s_id)%thickness(1:n_layers), psi(1:n_layers))
         do i = 1, n_layers
             soil(cell_n)%lyr(i)%h = h_store(i)
             soil(cell_n)%lyr(i)%psi = psi(i)
@@ -529,16 +527,6 @@ subroutine finalize_standalone()
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
     call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
     call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
-    call logi("  prepare_picard_iteration: "//trim(percent_string(prepare_picard_iteration_time_s, exec_time_s))// &
-            & " of total, "//trim(percent_string(prepare_picard_iteration_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
-    call logi("  advance_globalized_picard_step: "//trim(percent_string(advance_globalized_picard_step_time_s, exec_time_s))// &
-            & " of total, "//trim(percent_string(advance_globalized_picard_step_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
-    call logi("  build_hydraulic_state_from_psi: "//trim(percent_string(build_hydraulic_state_from_psi_time_s, exec_time_s))// &
-            & " of total, "//trim(percent_string(build_hydraulic_state_from_psi_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
-    call logi("  build_face_fluxes_from_state: "//trim(percent_string(build_face_fluxes_from_state_time_s, exec_time_s))// &
-            & " of total, "//trim(percent_string(build_face_fluxes_from_state_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
-    call logi("  solve_tridiagonal: "//trim(percent_string(solve_tridiagonal_time_s, exec_time_s))// &
-            & " of total, "//trim(percent_string(solve_tridiagonal_time_s, iterate_profile_balance_time_s))//" of iterate_profile_balance.")
 end subroutine finalize_standalone
 
 function time_since_start(clock_initial) result(elapsed_s)

@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head_from_storage
+use mod_soil, only: soil_layer_status, initialize_pressure_head
 use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
@@ -252,7 +252,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     real(rk) :: soil_change_picard, total_balance_residual_picard
     real(rk) :: current_balance_norm, resid_tol
     real(rk) :: prev_diff_b
-    logical :: should_refine_early, state_is_current
+    logical :: should_refine_early, should_reuse_state
     real(rk) :: h_pond0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
     real(rk) :: pond_time_frac, h_pond_after_evap
     integer(kind=8) :: timer_clock_start
@@ -289,45 +289,39 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
     suggested_hr_fracs = max(1, hr_fracs)
     iter_last = 0
     prev_diff_b = huge(1._rk)
-    state_is_current = .false.
+    should_reuse_state = .false.
     call initialize_iteration_diagnostics(nly, track_failure .and. arg%verbose .and. is_control_cell(cell), diagnostics)
 
     do iteration = 1, max(pars%n_iterations, 1)
         iter_last = iteration
 
-        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, &
-                                     & s_id, h_pond_sub0, h_pond_mean, h0, h_res,         &
-                                     & h_source, lyr, h_e_pond, h_pond_after_evap,        &
-                                     & pond_time_frac, h_t, h_e_soil_used, h_sink)
+        ! Calculates evaporation and transpiration terms (i.e. sinks)
+        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_pond_sub0, &
+                                     & h_pond_mean, h0, h_res,h_source, lyr, h_e_pond, h_pond_after_evap,  &
+                                     & pond_time_frac, h_t, h_e_soil_used, h_sink                          )
 
-        call prepare_picard_iteration(dt_hr, s_id, psi_old, h0, thickness, z_mid, k_sat, &
-                                    & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net,      &
-                                    & h_e_pond, h_pond_after_evap / dt_hr,                 &
-                                    & use_head_bottom, z_wt, h_source, h_sink,             &
-                                    & h_iter, head_iter, k_iter, cap_iter,                 &
-                                    & current_balance_norm, resid_tol, state_is_current)
+        call prepare_picard_iteration(dt_hr, s_id, psi_old, h0, thickness, z_mid, k_sat, h_pond0, h_pond_sub0, &
+                                    & h_pond_mean, h_surf_net, h_e_pond, h_pond_after_evap / dt_hr,            &
+                                    &  z_wt, h_source, h_sink, h_iter, head_iter, k_iter, cap_iter,            &
+                                    & current_balance_norm, resid_tol, should_reuse_state                      )
 
-        call advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_old, thickness, z_mid, k_iter, &
-                                          & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,         &
-                                          & h_surf_net, h_e_pond, h_pond_after_evap / dt_hr,            &
-                                          & use_head_bottom, z_wt, h_sink, h_source, current_balance_norm, &
-                                          & resid_tol, psi_new, h_new, head_new, k_new, cap_new,        &
-                                          & q_face_step_new, h_pond_new, storage_change_picard,         &
-                                          & balance_residual_picard_lyr, soil_change_picard,            &
-                                          & total_balance_residual_picard, balance_residual_lyr,        &
-                                          & total_balance_residual)
+        call advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_old, thickness, z_mid, k_iter, k_sat, cap_iter,        &
+                                          & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, h_pond_after_evap / dt_hr, &
+                                          & use_head_bottom, z_wt, h_sink, h_source, current_balance_norm, resid_tol, psi_new,  &
+                                          & h_new, head_new, k_new, cap_new, q_face_step_new, h_pond_new,                       &
+                                          & storage_change_picard, balance_residual_picard_lyr, soil_change_picard,             &
+                                          & total_balance_residual_picard, balance_residual_lyr, total_balance_residual         )
 
         call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0, q_face_step_new, &
                                        & h_t, h_source, h_sink, storage_change_picard,              &
                                        & balance_residual_lyr, balance_residual_picard_lyr,         &
-                                       & h_e_pond, h_e_soil_used, h_surf_net, h_pond0, h_pond_new, &
+                                       & h_e_pond, h_e_soil_used, h_surf_net, h_pond0, h_pond_new,  &
                                        & soil_change_picard, total_balance_residual,                &
-                                       & total_balance_residual_picard)
+                                       & total_balance_residual_picard                              )
 
-        call compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, &
-                                         & q_face_step_new, q_face_step_old,       &
-                                         & balance_residual_lyr, total_balance_residual, &
-                                         & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b)
+        call compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, q_face_step_new,         &
+                                         & q_face_step_old, balance_residual_lyr, total_balance_residual, &
+                                         & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b         )
 
         if (max(diff_h, max(diff_p, max(diff_q, diff_b))) <= pars%h_converg .and. &
             all(h_new(:) >= h_res(:) - pars%h_converg)) then
@@ -335,6 +329,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
             exit
         end if
 
+        ! Refines the time-step before reaching pars%n_iterations if the solution isn't converging fast enough
         call update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
         if (should_refine_early) exit
 
@@ -349,7 +344,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
         h_pond_old   = h_pond_new
         h_pond_mean  = 0.5_rk * (h_pond_sub0 + h_pond_new)
         q_face_step_old(:) = q_face_step_new(:)
-        state_is_current = .true.
+        should_reuse_state = .true.
 
     end do
 
@@ -360,8 +355,8 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
                                  & track_failure, is_stable)
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, &
-                              & h_pond_new, h_e_pond, h_e_soil_used, q_face_step_new,    &
-                              & h_t, lyr, h_pond, h_e_hour, h_inf_hour)
+                              & h_pond_new, h_e_pond, h_e_soil_used,                     &
+                              & q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour)
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
@@ -555,7 +550,6 @@ end subroutine write_failure_diagnostics
 subroutine compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, q_face_step_new, &
                                        & q_face_step_old, balance_residual_lyr, total_balance_residual, &
                                        & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b)
-
     real(rk), intent(in) :: h_new(:), h_old(:), h_pond_new, h_pond_old
     real(rk), intent(in) :: q_face_step_new(:), q_face_step_old(:)
     real(rk), intent(in) :: balance_residual_lyr(:), total_balance_residual
@@ -576,13 +570,12 @@ subroutine compute_iteration_differences(h_new, h_old, h_pond_new, h_pond_old, q
 
 end subroutine compute_iteration_differences
 
-subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, &
-                                & h_e_pond, h_e_soil_used, q_face_step_new, h_t, lyr, h_pond,         &
-                                & h_e_hour, h_inf_hour)
-
+subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
+                                & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, s_id
-    real(rk), intent(in) :: thickness(:), h_res(:), h_pond_new, h_e_pond, h_e_soil_used, q_face_step_new(:), h_t(:)
+    real(rk), intent(in) :: thickness(:), h_res(:), h_pond_new, h_e_pond, h_e_soil_used
+    real(rk), intent(in) :: h_t(:), q_face_step_new(:)
     real(rk), intent(inout) :: h_new(:), psi_new(:), h_pond, h_e_hour, h_inf_hour
     type(soil_layer_status), intent(inout) :: lyr(:)
 
@@ -600,7 +593,7 @@ subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new,
         end if
 
         h_new(:) = max(h_new(:), h_res(:))
-        call initialize_pressure_head_from_storage(s_id, h_new, thickness, psi_fix)
+        call initialize_pressure_head(s_id, h_new, thickness, psi_fix)
         where (is_below_res)
             psi_new(:) = psi_fix(:)
         end where
@@ -619,9 +612,7 @@ subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new,
 
 end subroutine finalize_substep_state
 
-subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, &
-                                        & suggested_hr_fracs, should_refine_early)
-
+subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
     integer, intent(in) :: iteration, hr_fracs
     real(rk), intent(in) :: prev_diff_b, diff_b
     integer, intent(inout) :: suggested_hr_fracs

@@ -3,13 +3,10 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge
-use mod_soil, only: soil_state_from_psi, soil_sat_drainage_capacity
-use mod_timing, only: build_hydraulic_state_from_psi_time_s, build_face_fluxes_from_state_time_s, &
-                    & solve_tridiagonal_time_s, prepare_picard_iteration_time_s,                     &
-                    & advance_globalized_picard_step_time_s, timer_start, timer_stop_add
+use mod_soil, only: mvg_state_from_cached, soil_sat_drainage_capacity
 implicit none
 private
-public :: build_hydraulic_state_from_psi, build_face_fluxes_from_state, build_percolation_fluxes_from_state, &
+public :: build_hydraulic_state, build_soil_fluxes, &
           & assemble_modified_picard_system, solve_richards_picard_step, prepare_picard_iteration,            &
           & advance_globalized_picard_step, compute_water_balance_residuals,                                   &
           & compute_modified_picard_balance_residuals, apply_picard_update,                                    &
@@ -20,28 +17,26 @@ real(rk), parameter :: psi_cap_sat_blend = 20._rk ! [mm] transition band for the
 
 contains
 
-subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   &
-                                        & h_store, head, k_node, cap_h)
-
+! Gets humidity, head and conductivity at each node from the current psi profile
+subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_node, cap_h)
     integer, intent(in) :: s_id
     real(rk), intent(in) :: psi(:), thickness(:), k_sat(:), z_mid(:)
-    real(rk), intent(out) :: h_store(:), head(:), k_node(:), cap_h(:)
+    real(rk), intent(out) :: h(:), head(:), k_node(:), cap_h(:)
 
     integer :: i, nly
-    integer(kind=8) :: timer_clock_start
-    real(rk) :: theta, c_theta, se, c_floor
+    real(rk) :: t, c_theta, kr, se, c_floor
 
-    call timer_start(timer_clock_start)
 
     nly = size(psi)
 
     do i = 1, nly
 
-        ! Evaluate constitutive relations once per node and reuse the results.
-        call soil_state_from_psi(s_id, i, psi(i), k_sat(i), theta, c_theta, k_node(i))
+        ! Evaluates constitutive relations once per node and reuse the results
+        call mvg_state_from_cached(s_id, i, psi(i), t, c_theta, kr)
+        k_node(i) = k_sat(i) * kr
 
         ! Convert volumetric water content to layer water storage [mm]
-        h_store(i) = theta * thickness(i)
+        h(i) = t * thickness(i)
 
         ! Total hydraulic head at layer midpoint [mm]
         head(i) = z_mid(i) + psi(i)
@@ -60,7 +55,7 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
                     & max(0._rk, min(1._rk, 1._rk - psi(i) / positive(psi_cap_sat_blend)))
             cap_h(i) = thickness(i) * c_floor
         else
-            se = (theta - soil_db(s_id)%t_res(i)) / positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
+            se = (t - soil_db(s_id)%t_res(i)) / positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
             se = min(1._rk, max(0._rk, se))
 
             ! The c_psi_min floor is meant to regularize near-saturated Picard
@@ -74,9 +69,7 @@ subroutine build_hydraulic_state_from_psi(s_id, psi, thickness, k_sat, z_mid,   
 
     end do
 
-    call timer_stop_add(timer_clock_start, build_hydraulic_state_from_psi_time_s)
-
-end subroutine build_hydraulic_state_from_psi
+end subroutine build_hydraulic_state
 
 subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, source, sink, cap_h)
 
@@ -106,10 +99,7 @@ subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, 
 
 end subroutine apply_saturated_drainage_linearization
 
-subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  &
-                                      & h_pond_mean, q_top_supply,               &
-                                      & use_head_bottom, z_wt,                   &
-                                      & q_face)
+subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat,h_pond_mean, q_top_supply, use_head_bottom, z_wt, q_face)
 
     real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:), k_sat(:)
     real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
@@ -117,19 +107,10 @@ subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  
     real(rk), intent(out) :: q_face(:)
 
     integer :: i, nly
-    integer(kind=8) :: timer_clock_start
     real(rk) :: delta_z, dist_bot, k_face, psi_bot, w_press
     real(rk) :: psi_top, lambda_up, grav_up
 
-    call timer_start(timer_clock_start)
-
     nly = size(head)
-
-    if (size(q_face) /= nly + 1) then
-        call loge("build_face_fluxes_from_state: q_face must have size nly+1.")
-        call timer_stop_add(timer_clock_start, build_face_fluxes_from_state_time_s)
-        return
-    end if
 
     ! q_face(i) is positive downward through face i:
     !   q_face(1)     -> top boundary into layer 1
@@ -138,7 +119,7 @@ subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  
 
     if (h_pond_mean > 0._rk) then
         psi_top = head(1) - z_mid(1)
-        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1), &
+        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1),   &
                                   & h_pond_mean, q_top_supply, lambda_up, grav_up, q_face(1))
     else
         q_face(1) = 0._rk
@@ -147,10 +128,11 @@ subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  
     do i = 1, nly-1
         delta_z = abs(z_mid(i) - z_mid(i+1))
         k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1), &
-                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1))
+                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1)                          )
         q_face(i+1) = k_face * (head(i) - head(i+1)) / positive(delta_z)
     end do
 
+    ! Bottom flux
     if (use_head_bottom) then
         dist_bot = abs(z_mid(nly) - z_wt)
         q_face(nly+1) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
@@ -161,33 +143,7 @@ subroutine build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,  
         q_face(nly+1) = k_node(nly) + w_press * k_node(nly) * psi_bot / positive(dist_bot)
     end if
 
-    call timer_stop_add(timer_clock_start, build_face_fluxes_from_state_time_s)
-
-end subroutine build_face_fluxes_from_state
-
-subroutine build_percolation_fluxes_from_state(thickness, z_mid, head, k_node,    &
-                                             & k_sat, h_pond_mean, q_top_supply,   &
-                                             & use_head_bottom, z_wt,              &
-                                             & q_top, q_out)
-
-    real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:), k_sat(:)
-    real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
-    logical, intent(in) :: use_head_bottom
-    real(rk), intent(out) :: q_top, q_out(:)
-
-    integer :: i, nly
-    real(rk) :: q_face(size(head) + 1)
-
-    nly = size(head)
-    call build_face_fluxes_from_state(thickness, z_mid, head, k_node, k_sat,      &
-                                    & h_pond_mean, q_top_supply,                  &
-                                    & use_head_bottom, z_wt, q_face)
-    q_top = q_face(1)
-    do i = 1, nly
-        q_out(i) = q_face(i+1)
-    end do
-
-end subroutine build_percolation_fluxes_from_state
+end subroutine build_soil_fluxes
 
 subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid,  &
                                          & k_node, k_sat, cap_h, h_pond_mean,         &
@@ -347,7 +303,7 @@ subroutine prepare_picard_iteration(dt_hr, s_id, psi_iter, h0, thickness, z_mid,
                                   & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, &
                                   & q_top_supply, use_head_bottom, z_wt, source, sink,        &
                                   & h_iter, head_iter, k_iter, cap_iter, current_balance_norm, &
-                                  & resid_tol, state_is_current)
+                                  & resid_tol, should_reuse_state)
 
     real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
@@ -357,38 +313,29 @@ subroutine prepare_picard_iteration(dt_hr, s_id, psi_iter, h0, thickness, z_mid,
     logical, intent(in) :: use_head_bottom
     real(rk), intent(inout) :: h_iter(:), head_iter(:), k_iter(:), cap_iter(:)
     real(rk), intent(out) :: current_balance_norm, resid_tol
-    logical, intent(in) :: state_is_current
-    integer(kind=8) :: timer_clock_start
+    logical, intent(in) :: should_reuse_state
     real(rk) :: q_face_rate_iter(size(h_iter)+1), q_face_step_iter(size(h_iter)+1)
     real(rk) :: h_pond_iter, total_balance_residual_iter
     real(rk) :: balance_residual_iter(size(h_iter))
 
-    call timer_start(timer_clock_start)
-
-    if (.not. state_is_current) then
-        call build_hydraulic_state_from_psi(s_id, psi_iter, thickness, k_sat, z_mid, &
-                                          & h_iter, head_iter, k_iter, cap_iter)
+    if (.not. should_reuse_state) then
+        call build_hydraulic_state(s_id, psi_iter, thickness, k_sat, z_mid, h_iter, head_iter, k_iter, cap_iter)
     end if
 
-    call build_face_fluxes_from_state(thickness, z_mid, head_iter, k_iter, k_sat, &
-                                    & h_pond_mean, q_top_supply,                  &
-                                    & use_head_bottom, z_wt, q_face_rate_iter)
+    call build_soil_fluxes(thickness, z_mid, head_iter, k_iter, k_sat, h_pond_mean, &
+                         & q_top_supply, use_head_bottom, z_wt, q_face_rate_iter    )
 
     q_face_step_iter(:) = q_face_rate_iter(:) * dt_hr
     q_face_step_iter(1) = max(0._rk, q_face_step_iter(1))
     h_pond_iter = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_iter(1))
 
-    call apply_saturated_drainage_linearization(s_id, psi_iter, thickness, q_face_step_iter, &
-                                              & source, sink, cap_iter)
+    call apply_saturated_drainage_linearization(s_id, psi_iter, thickness, q_face_step_iter, source, sink, cap_iter)
 
-    call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, &
-                                       & h_e_pond, sink, source, q_face_step_iter,       &
-                                       & balance_residual_iter, total_balance_residual_iter)
+    call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, h_e_pond, sink, source, &
+                                       & q_face_step_iter, balance_residual_iter, total_balance_residual_iter  )
 
     current_balance_norm = max(maxval(abs(balance_residual_iter)), abs(total_balance_residual_iter))
     resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg)
-
-    call timer_stop_add(timer_clock_start, prepare_picard_iteration_time_s)
 
 end subroutine prepare_picard_iteration
 
@@ -427,10 +374,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     real(rk) :: total_balance_residual_picard_best, omega_max, omega_try
     real(rk) :: candidate_balance_norm, best_balance_norm
     integer :: ls_iter
-    integer(kind=8) :: timer_clock_start
     logical :: accepted_step, is_best_candidate, is_acceptable
-
-    call timer_start(timer_clock_start)
 
     call solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
                                   & k_iter, k_sat, cap_iter, h_pond_mean, q_top_supply, &
@@ -439,7 +383,8 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     accepted_step = .false.
     best_balance_norm = huge(1._rk)
     omega_try = omega_max
-    ! Defensive fallback for the rare case every trial state turns invalid.
+
+    ! Defensive fallback for the rare case every trial state turns invalid
     psi_best(:) = psi_iter(:)
     h_best(:) = h_iter(:)
     head_best(:) = z_mid(:) + psi_iter(:)
@@ -457,20 +402,17 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     do ls_iter = 1, 8
         call apply_picard_update(psi_iter, psi_trial, omega_try, psi_new)
 
-        call build_hydraulic_state_from_psi(s_id, psi_new, thickness, k_sat, z_mid, &
-                                          & h_new, head_new, k_new, cap_new)
+        call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new, cap_new)
 
-        call build_face_fluxes_from_state(thickness, z_mid, head_new, k_new, k_sat, &
-                                        & h_pond_mean, q_top_supply,                 &
-                                        & use_head_bottom, z_wt, q_face_rate_new)
+        call build_soil_fluxes(thickness, z_mid, head_new, k_new, k_sat, h_pond_mean, &
+                             & q_top_supply, use_head_bottom, z_wt, q_face_rate_new   )
 
         q_face_step_new(:) = q_face_rate_new(:) * dt_hr
         q_face_step_new(1) = max(0._rk, q_face_step_new(1))
         h_pond_new = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_new(1))
 
-        call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net,  &
-                                           & h_e_pond, sink, source, q_face_step_new,      &
-                                           & balance_residual_lyr, total_balance_residual)
+        call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net, h_e_pond, sink, source, &
+                                           & q_face_step_new, balance_residual_lyr, total_balance_residual       )
 
         candidate_balance_norm = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
         is_best_candidate = (candidate_balance_norm < best_balance_norm)
@@ -527,8 +469,6 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
         total_balance_residual = total_balance_residual_best
         total_balance_residual_picard = total_balance_residual_picard_best
     end if
-
-    call timer_stop_add(timer_clock_start, advance_globalized_picard_step_time_s)
 
 end subroutine advance_globalized_picard_step
 
@@ -681,10 +621,7 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
     real(rk), intent(out) :: x(:)
 
     integer :: i, n
-    integer(kind=8) :: timer_clock_start
     real(rk) :: cp(size(rhs)), dp(size(rhs)), denom
-
-    call timer_start(timer_clock_start)
 
     n = size(rhs)
 
@@ -701,8 +638,6 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
     do i = n-1, 1, -1
         x(i) = dp(i) - cp(i) * x(i+1)
     end do
-
-    call timer_stop_add(timer_clock_start, solve_tridiagonal_time_s)
 end subroutine solve_tridiagonal
 
 end module mod_richards
