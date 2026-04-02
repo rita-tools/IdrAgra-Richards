@@ -9,7 +9,7 @@ private
 public :: build_hydraulic_state, build_soil_fluxes, &
           & assemble_modified_picard_system, solve_richards_picard_step, prepare_picard_iteration,            &
           & advance_globalized_picard_step, compute_water_balance_residuals,                                   &
-          & compute_modified_picard_balance_residuals, apply_picard_update,                                    &
+          & compute_modified_picard_balance_residuals, update_psi,                                    &
           & apply_saturated_drainage_linearization
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
@@ -371,7 +371,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
     real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
-    real(rk) :: total_balance_residual_picard_best, omega_max, omega_try
+    real(rk) :: total_balance_residual_picard_best, omega_max, omega
     real(rk) :: candidate_balance_norm, best_balance_norm
     integer :: ls_iter
     logical :: accepted_step, is_best_candidate, is_acceptable
@@ -382,7 +382,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
 
     accepted_step = .false.
     best_balance_norm = huge(1._rk)
-    omega_try = omega_max
+    omega = omega_max
 
     ! Defensive fallback for the rare case every trial state turns invalid
     psi_best(:) = psi_iter(:)
@@ -399,9 +399,11 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     total_balance_residual_best = 0._rk
     total_balance_residual_picard_best = 0._rk
 
+    ! Decides whether to accept psi_trial entirely (omega = 1) or to blend it with psi_old (omega < 1)
     do ls_iter = 1, 8
-        call apply_picard_update(psi_iter, psi_trial, omega_try, psi_new)
 
+        ! Updates soil state 
+        call update_psi(psi_iter, psi_trial, omega, psi_new)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new, cap_new)
 
         call build_soil_fluxes(thickness, z_mid, head_new, k_new, k_sat, h_pond_mean, &
@@ -451,7 +453,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
             exit
         end if
 
-        omega_try = 0.5_rk * omega_try
+        omega = 0.5_rk * omega
     end do
 
     if (.not. accepted_step) then
@@ -472,7 +474,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
 
 end subroutine advance_globalized_picard_step
 
-subroutine apply_picard_update(psi_iter, psi_trial, omega, psi_new)
+subroutine update_psi(psi_iter, psi_trial, omega, psi_new)
 
     real(rk), intent(in) :: psi_iter(:), psi_trial(:), omega
     real(rk), intent(out) :: psi_new(:)
@@ -488,7 +490,7 @@ subroutine apply_picard_update(psi_iter, psi_trial, omega, psi_new)
         psi_new(:) = 0._rk
     end where
 
-end subroutine apply_picard_update
+end subroutine update_psi
 
 subroutine compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_in,  &
                                          & h_e_pond, sink, source, q_face,               &

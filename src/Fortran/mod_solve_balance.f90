@@ -300,6 +300,7 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
                                      & h_pond_mean, h0, h_res,h_source, lyr, h_e_pond, h_pond_after_evap,  &
                                      & pond_time_frac, h_t, h_e_soil_used, h_sink                          )
 
+        ! 
         call prepare_picard_iteration(dt_hr, s_id, psi_old, h0, thickness, z_mid, k_sat, h_pond0, h_pond_sub0, &
                                     & h_pond_mean, h_surf_net, h_e_pond, h_pond_after_evap / dt_hr,            &
                                     &  z_wt, h_source, h_sink, h_iter, head_iter, k_iter, cap_iter,            &
@@ -323,8 +324,8 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
                                          & q_face_step_old, balance_residual_lyr, total_balance_residual, &
                                          & diff_h_lyr, diff_q_lyr, diff_h, diff_p, diff_q, diff_b         )
 
-        if (max(diff_h, max(diff_p, max(diff_q, diff_b))) <= pars%h_converg .and. &
-            all(h_new(:) >= h_res(:) - pars%h_converg)) then
+        ! Decides whether the solution has converged; if so, leaves the loop
+        if (max(diff_h, max(diff_p, max(diff_q,diff_b))) <= pars%h_converg .and. all(h_new(:) >= h_res(:) - pars%h_converg)) then
             is_stable = .true.
             exit
         end if
@@ -348,15 +349,12 @@ subroutine iterate_profile_balance(hr, step, dt_hr, h_surf_net, h_et0,         &
 
     end do
 
-    call write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, &
-                                 & diff_h_lyr, diff_p, diff_q_lyr,                       &
-                                 & balance_residual_lyr, total_balance_residual,         &
-                                 & balance_residual_picard_lyr, total_balance_residual_picard, &
-                                 & track_failure, is_stable)
+    call write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, diff_h_lyr, diff_p,           &
+                                 & diff_q_lyr, balance_residual_lyr, total_balance_residual, balance_residual_picard_lyr, &
+                                 & total_balance_residual_picard, track_failure, is_stable                                )
 
-    call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, &
-                              & h_pond_new, h_e_pond, h_e_soil_used,                     &
-                              & q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour)
+    call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
+                              & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
