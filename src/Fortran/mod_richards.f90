@@ -7,9 +7,10 @@ use mod_soil, only: mvg_state_from_cached, soil_sat_drainage_capacity
 implicit none
 private
 public :: build_hydraulic_state, build_soil_fluxes, &
-          & assemble_modified_picard_system, solve_richards_picard_step, prepare_picard_iteration,            &
-          & advance_globalized_picard_step, compute_water_balance_residuals,                                   &
-          & compute_modified_picard_balance_residuals, update_psi,                                    &
+          & assemble_modified_picard_system, solve_richards,                                   &
+          & evaluate_current_state, damp_richards_solution,                                        &
+          & compute_water_balance_residuals,                                                                &
+          & compute_modified_picard_balance_residuals, update_psi,                                          &
           & apply_saturated_drainage_linearization
 
 real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
@@ -51,8 +52,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
             ! positive pressure grows. This smooths the psi=0 crossing during
             ! drainage events without reintroducing a large hidden pressure
             ! reservoir for strongly pressurized states.
-            c_floor = pars%c_psi_sat + (pars%c_psi_min - pars%c_psi_sat) * &
-                    & max(0._rk, min(1._rk, 1._rk - psi(i) / positive(psi_cap_sat_blend)))
+            c_floor = pars%c_psi_sat + (pars%c_psi_min - pars%c_psi_sat) * max(0._rk,min(1._rk, 1._rk-psi(i)/psi_cap_sat_blend))
             cap_h(i) = thickness(i) * c_floor
         else
             se = (t - soil_db(s_id)%t_res(i)) / positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
@@ -264,7 +264,7 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
 
 end subroutine assemble_modified_picard_system
 
-subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
+subroutine solve_richards(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
                                     & k_node, k_sat, cap_h, h_pond_mean,       &
                                     & q_top_supply, use_head_bottom,                   &
                                     & z_wt, sink, source, psi_trial, omega_max)
@@ -297,13 +297,13 @@ subroutine solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_
                                        & z_wt, sink, source, a, b, c, rhs)
     call solve_tridiagonal(a, b, c, rhs, psi_trial)
 
-end subroutine solve_richards_picard_step
+end subroutine solve_richards
 
-subroutine prepare_picard_iteration(dt_hr, s_id, psi_iter, h0, thickness, z_mid, k_sat, &
-                                  & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, &
-                                  & q_top_supply, use_head_bottom, z_wt, source, sink,        &
-                                  & h_iter, head_iter, k_iter, cap_iter, current_balance_norm, &
-                                  & resid_tol, should_reuse_state)
+subroutine evaluate_current_state(dt_hr, s_id, psi_iter, h0, thickness, z_mid, k_sat, &
+                                          & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net,        &
+                                          & h_e_pond, q_top_supply, use_head_bottom, z_wt,        &
+                                          & source, sink, h_iter, head_iter, k_iter, cap_iter,    &
+                                          & current_balance_norm, resid_tol)
 
     real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
@@ -313,15 +313,14 @@ subroutine prepare_picard_iteration(dt_hr, s_id, psi_iter, h0, thickness, z_mid,
     logical, intent(in) :: use_head_bottom
     real(rk), intent(inout) :: h_iter(:), head_iter(:), k_iter(:), cap_iter(:)
     real(rk), intent(out) :: current_balance_norm, resid_tol
-    logical, intent(in) :: should_reuse_state
     real(rk) :: q_face_rate_iter(size(h_iter)+1), q_face_step_iter(size(h_iter)+1)
     real(rk) :: h_pond_iter, total_balance_residual_iter
     real(rk) :: balance_residual_iter(size(h_iter))
 
-    if (.not. should_reuse_state) then
-        call build_hydraulic_state(s_id, psi_iter, thickness, k_sat, z_mid, h_iter, head_iter, k_iter, cap_iter)
-    end if
-
+    ! Evaluates the current Picard iterate as a full hydraulic state. The face
+    ! fluxes computed here are not passed to the tridiagonal solver; they are
+    ! used only to measure how well the current iterate already satisfies the
+    ! discrete balance, and to update the saturated-drainage linearization.
     call build_soil_fluxes(thickness, z_mid, head_iter, k_iter, k_sat, h_pond_mean, &
                          & q_top_supply, use_head_bottom, z_wt, q_face_rate_iter    )
 
@@ -335,26 +334,26 @@ subroutine prepare_picard_iteration(dt_hr, s_id, psi_iter, h0, thickness, z_mid,
                                        & q_face_step_iter, balance_residual_iter, total_balance_residual_iter  )
 
     current_balance_norm = max(maxval(abs(balance_residual_iter)), abs(total_balance_residual_iter))
-    resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg)
+    resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg) ! small tolerance; has a fixed and an error-dependent component
 
-end subroutine prepare_picard_iteration
+end subroutine evaluate_current_state
 
-subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thickness, z_mid, k_iter, &
-                                        & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,           &
-                                        & h_surf_net, h_e_pond, q_top_supply, use_head_bottom, z_wt,    &
-                                        & sink, source, current_balance_norm, resid_tol,                 &
-                                        & psi_new, h_new, head_new, k_new, cap_new, q_face_step_new,    &
-                                        & h_pond_new, storage_change_picard,                             &
-                                        & balance_residual_picard_lyr, soil_change_picard,              &
-                                        & total_balance_residual_picard, balance_residual_lyr,          &
-                                        & total_balance_residual)
+subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, z_mid, k_iter,       &
+                                 & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,                    &
+                                 & h_surf_net, h_e_pond, q_top_supply, use_head_bottom, z_wt,             &
+                                 & sink, source, psi_trial, omega_max, current_balance_norm, resid_tol,   &
+                                 & psi_new, h_new, head_new, k_new, cap_new, q_face_step_new,             &
+                                 & h_pond_new, storage_change_picard,                                      &
+                                 & balance_residual_picard_lyr, soil_change_picard,                       &
+                                 & total_balance_residual_picard, balance_residual_lyr,                   &
+                                 & total_balance_residual)
 
     real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
     real(rk), intent(in) :: k_iter(:), k_sat(:), cap_iter(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, q_top_supply, z_wt
-    real(rk), intent(in) :: sink(:), source(:), current_balance_norm, resid_tol
+    real(rk), intent(in) :: sink(:), source(:), psi_trial(:), omega_max, current_balance_norm, resid_tol
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), cap_new(:)
     real(rk), intent(out) :: q_face_step_new(:)
@@ -363,7 +362,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     real(rk), intent(out) :: soil_change_picard, total_balance_residual_picard
     real(rk), intent(out) :: balance_residual_lyr(:), total_balance_residual
 
-    real(rk) :: psi_trial(size(psi_iter)), psi_best(size(psi_iter))
+    real(rk) :: psi_best(size(psi_iter))
     real(rk) :: h_best(size(h_iter)), head_best(size(h_iter)), k_best(size(k_iter)), cap_best(size(cap_iter))
     real(rk) :: q_face_rate_new(size(q_face_step_new))
     real(rk) :: q_face_step_best(size(q_face_step_new))
@@ -371,14 +370,10 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
     real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
-    real(rk) :: total_balance_residual_picard_best, omega_max, omega
+    real(rk) :: total_balance_residual_picard_best, omega
     real(rk) :: candidate_balance_norm, best_balance_norm
     integer :: ls_iter
     logical :: accepted_step, is_best_candidate, is_acceptable
-
-    call solve_richards_picard_step(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                  & k_iter, k_sat, cap_iter, h_pond_mean, q_top_supply, &
-                                  & use_head_bottom, z_wt, sink, source, psi_trial, omega_max)
 
     accepted_step = .false.
     best_balance_norm = huge(1._rk)
@@ -472,7 +467,7 @@ subroutine advance_globalized_picard_step(dt_hr, s_id, h0, h_iter, psi_iter, thi
         total_balance_residual_picard = total_balance_residual_picard_best
     end if
 
-end subroutine advance_globalized_picard_step
+end subroutine damp_richards_solution
 
 subroutine update_psi(psi_iter, psi_trial, omega, psi_new)
 

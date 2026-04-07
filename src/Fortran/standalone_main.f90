@@ -11,7 +11,7 @@ use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_comm
 use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
 use mod_soil, only: soil_status, initialize_pressure_head
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
-                    & percent_string
+                    & timer_start, timer_stop_add, percent_string
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use mod_output, only: prepare_output_files, write_balance, write_control_cell_pheno, write_control_cell_moisture, &
@@ -52,6 +52,9 @@ integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
 real(rk) :: exec_time_s
+real(rk) :: initialization_time_s = 0._rk
+real(rk) :: update_crop_status_time_s = 0._rk
+real(rk) :: pass_outputs_time_s = 0._rk
 character(len=1024) :: sim_path
 
 call system_clock(clock_start)
@@ -91,6 +94,7 @@ print *, "      (input files are no longer needed and may be edited freely)     
 print *, "======================================================================="
 print *, ''
 
+initialization_time_s = time_since_start(clock_start)
 call execute_standalone_loop()
 call finalize_standalone()
 
@@ -409,6 +413,7 @@ end subroutine execute_standalone_loop
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
     integer :: c, d
+    integer(kind=8) :: timer_clock_start
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
     character(len=10) :: date
 
@@ -466,8 +471,10 @@ subroutine run_one_day(doy, year)
         call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
                                   & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
 
+        call timer_start(timer_clock_start)
         call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
                                & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
+        call timer_stop_add(timer_clock_start, update_crop_status_time_s)
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c))
 
         call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
@@ -497,7 +504,9 @@ end subroutine run_one_day
 subroutine pass_outputs(d, date)
     integer, intent(in) :: d
     character(len=10), intent(in) :: date
+    integer(kind=8) :: timer_clock_start
 
+    call timer_start(timer_clock_start)
     if (trim(opts%time_step) /= "daily") then
         print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
         call pause_and_stop
@@ -506,6 +515,7 @@ subroutine pass_outputs(d, date)
     call write_balance(d, date, soil(:), w_ts, h_irr_day, cell(:)%soil_id)
     call write_control_cell_pheno(d, date, c_ts)
     call write_control_cell_moisture(d, date, soil(:))
+    call timer_stop_add(timer_clock_start, pass_outputs_time_s)
 end subroutine pass_outputs
 
 subroutine finalize_standalone()
@@ -525,8 +535,11 @@ subroutine finalize_standalone()
     call logi("Simulation complete!")
     call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
+    call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
     call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
     call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
+    call logi("update_crop_status: "//trim(percent_string(update_crop_status_time_s, exec_time_s))//" of total runtime.")
+    call logi("pass_outputs: "//trim(percent_string(pass_outputs_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 
 function time_since_start(clock_initial) result(elapsed_s)
