@@ -4,11 +4,10 @@ use mod_soil, only: soil_layer_status, initialize_pressure_head
 use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
-use mod_et, only: distribute_et, evaporate, get_wet_fraction, &
-                & get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
+use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_richards, only: build_hydraulic_state, evaluate_current_state, &
-                     & apply_saturated_drainage_linearization, solve_richards, damp_richards_solution
+use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope, solve_richards, &
+                      & damp_richards_solution
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
 use mod_decision_tables, only: consult_decision_table
@@ -37,12 +36,12 @@ end type iteration_diagnostics_buffer
 contains
 
 ! solves soil balance for a single cell in a single day
-subroutine solve_cell_balance(h_rain, h_et0, dlh,                        &!<--weather
-                            & c_id, kc_b, lai, cn_pheno,                 &!<--crop
-                            & s_id, h_pond, fw, fe, lyr,                 &!<--soil
+subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--weather
+                            & c_id, kc_b, lai, cn_pheno,                   &!<--crop
+                            & s_id, h_pond, fw, fe, lyr,                   &!<--soil
                             & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
-                            & slope, irr_method, cell_area, wtable_z,    &!<--cell info
-                            & h_irr, date, cell, kc_max, p_raw, dtbl_args)!<--other
+                            & slope, irr_method, cell_area, wtable_z,      &!<--cell info
+                            & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<--other
 
     character(len=10), intent(in) :: date
     real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, wtable_z, dlh
@@ -157,7 +156,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         ! restore start-of-hour state for this attempt
         lyr(:)%h   = h_backup(:)
         lyr(:)%psi = psi_backup(:)
-        h_pond      = pond_backup
+        h_pond     = pond_backup
 
         lyr(:)%h_t_24(hr)    = 0._rk
         lyr(:)%h_perc_24(hr) = 0._rk
@@ -169,8 +168,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         next_hr_fracs = hr_fracs + 1
 
         do step = 1, hr_fracs
-            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,            &
-                                       & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,         &
+            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,        &
+                                       & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,       &
                                        & h_pond, lyr(:), h_e, h_inf, is_stable, step_suggested_hr_fracs)
 
             if (.not. is_stable) then
@@ -180,7 +179,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
                     hr_fracs = min(pars%max_hr_frac, next_hr_fracs)
                     cycle try_fr
                 else
-                    unstable_flag = .true.
+                    unstable_flag = .true. ! Max precision reached: notes that the solution is unstable, but keeps iterating anyway
                 end if
             end if
         end do
@@ -213,7 +212,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     logical :: use_head_bottom, should_refine_early
     type(iteration_diagnostics_buffer) :: diagnostics
 
-    real(rk) :: wtable_mm, z_wt, z_bot_face
+    real(rk) :: z_wt, z_bot_face
     real(rk) :: prev_diff_b, global_residual_old, resid_tolerance
     real(rk) :: diff_p, diff_b
     real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
@@ -226,7 +225,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: psi_old(size(lyr)), psi_richards(size(lyr)), psi_new(size(lyr))
     real(rk) :: head_old(size(lyr)), head_new(size(lyr))
     real(rk) :: k_old(size(lyr)), k_new(size(lyr))
-    real(rk) :: storage_slope_old(size(lyr)), storage_slope_new(size(lyr))
+    real(rk) :: storage_slope_old(size(lyr))
 
     real(rk) :: h_t(size(lyr)), h_sink(size(lyr))
     real(rk) :: q_face_step_old(size(lyr)+1), q_face_step_new(size(lyr)+1)
@@ -237,8 +236,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     call timer_start(timer_clock_start)
 
     nly = size(lyr)
-    wtable_mm = wtable_z * 1000._rk
-    z_wt = -wtable_mm
+    z_wt = -wtable_z * 1000._rk
 
     thickness(:) = soil_db(s_id)%thickness(:)
     h_res(:) = soil_db(s_id)%t_res(:) * thickness(:)
@@ -250,31 +248,27 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     ! Initializes iteration variables
     h_0(:)      = lyr(:)%h
-    h_old(:)   = lyr(:)%h
-    h_mean(:)  = lyr(:)%h
-    psi_old(:) = lyr(:)%psi
-    h_pond_0     = h_pond
-    ! Keep only the pond already present on the surface. Potential infiltration
-    ! enters later as supply and becomes ponding only if the profile rejects it.
+    h_old(:)    = lyr(:)%h
+    h_mean(:)   = lyr(:)%h
+    psi_old(:)  = lyr(:)%psi
+    h_pond_0    = h_pond
     h_pond_sub0 = h_pond_0
     h_pond_old  = h_pond_sub0
     h_pond_mean = h_pond_sub0
 
     q_face_step_old(:) = 0._rk
-
-    is_stable = .false.
     prev_diff_b = huge(1._rk)
-    call initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
+    call initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
     ! Builds the starting hydraulic state for the first Picard iteration.
     ! Later iterations reuse the state accepted at the end of the previous one.
-    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old, storage_slope_old)
+    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old)
 
-    ! Compares the current state ("_old") with a new proposed state ("_richards").
+    ! Each iteration compares the current state ("_old") with a proposed state based on it ("_richards").
     ! Decides on a new state ("_new") that is either the Richards solution or a damped version of it.
     ! The new state can either be:
-    !   accepted as the time-step solution;
+    !   accepted as the solution for the time-step;
     !   or used as a starting point for the next iteration ("_new" --> "_old").
     Picard: do iteration = 1, max(pars%n_iterations, 1)
 
@@ -291,19 +285,20 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                   & use_head_bottom, z_wt, h_sink, q_face_step_old, balance_residual_old,     &
                                   & total_balance_residual_old, global_residual_old, resid_tolerance          )
 
-        call apply_saturated_drainage_linearization(s_id, psi_old, thickness, q_face_step_old, h_sink, storage_slope_old)
+        ! Computes the storage slope term for the current state to use in the Richards solver
+        call compute_storage_slope(s_id, psi_old, thickness, q_face_step_old, h_sink, storage_slope_old)
 
         ! Solves the Richards system, proposing a new state (psi_richards)
         call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,     &
                           & h_pond_mean, h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
-        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,  &
-                                  & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,   &
-                                  & use_head_bottom, z_wt, h_sink, psi_richards, global_residual_old,                     &
-                                  & resid_tolerance, psi_new, h_new, head_new, k_new, storage_slope_new, q_face_step_new, &
-                                  & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,   &
-                                  & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot                     )
+        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, &
+                                  & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,  &
+                                  & use_head_bottom, z_wt, h_sink, psi_richards, global_residual_old,                    &
+                                  & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_step_new,                   &
+                                  & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,  &
+                                  & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot                    )
 
         call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, h_t, h_sink,      &
                                        & storage_change_picard, bal_residual_lyr, balance_residual_picard_lyr,         &
@@ -319,16 +314,16 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         if (should_refine_early) exit
 
         ! Prepares the next iteration
-        prev_diff_b  = diff_b
-        h_old(:)     = h_new(:)
-        psi_old(:)   = psi_new(:)
-        head_old(:) = head_new(:)
-        k_old(:)    = k_new(:)
-        storage_slope_old(:)  = storage_slope_new(:)
-        h_pond_old   = h_pond_new
-        h_pond_mean  = 0.5_rk * (h_pond_sub0 + h_pond_new)
-        h_mean(:)    = 0.5_rk * (h_0(:)      + h_new(:)  )
-        q_face_step_old(:) = q_face_step_new(:)
+        h_old(:)          = h_new(:)
+        h_pond_old        = h_pond_new
+        psi_old(:)        = psi_new(:)
+        head_old(:)       = head_new(:)
+        k_old(:)          = k_new(:)
+        q_face_step_old(:)= q_face_step_new(:)
+
+        h_pond_mean = 0.5_rk * (h_pond_sub0 + h_pond_new)
+        h_mean(:)   = 0.5_rk * (h_0(:)      + h_new(:)  )
+        prev_diff_b = diff_b
 
     end do Picard
 

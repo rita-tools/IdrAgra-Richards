@@ -6,7 +6,7 @@ module mod_soil
     private
     public :: soil_layer_status, soil_status, initialize_pressure_head, &
             & soil_psi_from_se, &
-            & soil_sat_drainage_capacity, mvg_state_from_cached
+            & soil_sat_drainage_capacity, mvg_state_from_cached, get_modif_vg_slope
 
     ! Near-saturation cutoff following SWAP 3.2 section 2.3:
     !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
@@ -135,7 +135,7 @@ pure real(rk) function mvg_se_from_psi(psi, alpha, n, m)
         mvg_se_from_psi = 1._rk
     else
         sc = mvg_sc(alpha, n, m)
-        mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m) / positive(sc)
+        mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m) / sc
     end if
 end function mvg_se_from_psi
 
@@ -147,7 +147,7 @@ pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
         mvg_dtheta_dpsi = 0._rk
     else
         sc = mvg_sc(alpha, n, m)
-        mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / positive(sc)
+        mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / sc
     end if
 end function mvg_dtheta_dpsi
 
@@ -176,6 +176,23 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     y = h00 * y1 + h10 * dx * dy1 + h01 * y2 + h11 * dx * dy2
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
+
+pure subroutine cubic_hermite_value(x, x1, x2, y1, dy1, y2, dy2, y)
+    real(rk), intent(in) :: x, x1, x2, y1, dy1, y2, dy2
+    real(rk), intent(out) :: y
+    real(rk) :: dx, t
+    real(rk) :: h00, h10, h01, h11
+
+    dx = positive(x2 - x1)
+    t = min(1._rk, max(0._rk, (x - x1) / dx))
+
+    h00 =  2._rk*t**3 - 3._rk*t**2 + 1._rk
+    h10 =        t**3 - 2._rk*t**2 + t
+    h01 = -2._rk*t**3 + 3._rk*t**2
+    h11 =        t**3 -       t**2
+
+    y = h00 * y1 + h10 * dx * dy1 + h01 * y2 + h11 * dx * dy2
+end subroutine cubic_hermite_value
 
 pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, theta, c_theta)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
@@ -248,7 +265,7 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta
-    real(rk) :: se, c_dummy
+    real(rk) :: se
     real(rk) :: alpha, n, m, theta_res, theta_sat
     type(richards_constants) :: const
 
@@ -262,22 +279,46 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     if (psi >= psi_spline_high) then
         theta = theta_sat
     else if (psi > psi_spline_low) then
-        ! `const` stores layer-specific precomputed quantities for the spline
-        ! transition, so repeated theta evaluations do not have to rebuild
-        ! theta_lo, c_lo, or the saturation normalization every time.
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
-                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
-                                         & theta, c_dummy)
+        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high,        &
+                               & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
+                               & theta)
     else
         se = mvg_se_from_psi(psi, alpha, n, m)
         theta = theta_res + se * (theta_sat - theta_res)
     end if
 end subroutine mvg_theta_from_cached
 
-pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, c_theta, kr)
+pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
-    real(rk), intent(out) :: theta, c_theta, kr
+    real(rk), intent(out) :: c_theta
+
+    real(rk) :: theta_dummy
+    real(rk) :: alpha, n, m, theta_res, theta_sat
+    type(richards_constants) :: const
+
+    alpha = soil_db(s_id)%vg(lyr_n)%a
+    n = soil_db(s_id)%vg(lyr_n)%n
+    m = soil_db(s_id)%vg(lyr_n)%m
+    theta_res = soil_db(s_id)%t_res(lyr_n)
+    theta_sat = soil_db(s_id)%t_sat(lyr_n)
+    const = soil_db(s_id)%const(lyr_n)
+
+    if (psi >= psi_spline_high) then
+        c_theta = 0._rk
+    else if (psi > psi_spline_low) then
+        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
+                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
+                                         & theta_dummy, c_theta)
+    else
+        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / const%sc
+    end if
+end subroutine get_modif_vg_slope
+
+pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
+    integer, intent(in) :: s_id, lyr_n
+    real(rk), intent(in) :: psi
+    real(rk), intent(out) :: theta, kr
 
     real(rk) :: theta_span, x, x_pow_n, inv_term, inv_pow_m, se_mod, f_se
     real(rk) :: alpha, n, m, l, theta_res, theta_sat
@@ -295,7 +336,6 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, c_theta, kr)
 
     if (psi >= psi_spline_high) then
         theta = theta_sat
-        c_theta = 0._rk
         kr = 1._rk
         return
     end if
@@ -313,13 +353,12 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, c_theta, kr)
     end if
 
     if (psi > psi_spline_low) then
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
-                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
-                                         & theta, c_theta)
+        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high,        &
+                               & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
+                               & theta)
     else
         se_mod = inv_pow_m / const%sc
         theta = theta_res + se_mod * theta_span
-        c_theta = theta_span * m * n * alpha * (x_pow_n / positive(x)) * inv_term**(-m-1._rk) / const%sc
     end if
 
     if (psi >= -psi_air_entry_mm) then
@@ -356,7 +395,7 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
     call mvg_theta_from_cached(s_id, i, psi_spline_low, theta_edge)
-    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / positive(abs(psi_spline_low))
+    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
 end function soil_sat_drainage_capacity
 ! ---------------- ^ van Genuchten / Mualem-vG wrappers ^ ----------------
 

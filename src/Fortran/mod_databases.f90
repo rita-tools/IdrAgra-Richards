@@ -544,7 +544,7 @@ subroutine read_irr_method_file(filename, irr)
     irr%above_canopy = .false.
     irr%fw = 1.0
     irr%trigger = 0.5
-    irr%eff = 0.6
+    irr%eff = 1.0
     irr%h_fixed = 0.0
 
     open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
@@ -926,10 +926,10 @@ pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, cons
     const%sc = (1._rk + (alpha * psi_air_entry_mm)**n)**(-m)
     const%f_sc = 1._rk - (1._rk - const%sc**(1._rk / m))**m
 
-    se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / positive(const%sc)
+    se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / const%sc
     const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)
     const%c_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
-               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk) / positive(const%sc)
+               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk) / const%sc
 end subroutine build_richards_constants
 
 subroutine calc_hydr_soil_group(db)

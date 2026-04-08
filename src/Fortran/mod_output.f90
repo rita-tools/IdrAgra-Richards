@@ -87,7 +87,8 @@ subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_cha
              & '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,' // &
              & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
              & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
+             & '",",F10.4)') &
              & date, hr, step, dt_hr, i, cell, lyr_n, storage_change(lyr_n), &
              & storage_change_picard(lyr_n), face_in(lyr_n), face_out(lyr_n), &
              & sink(lyr_n), layer_residual(lyr_n), &
