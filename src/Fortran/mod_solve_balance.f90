@@ -214,7 +214,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: wtable_mm, z_wt, z_bot_face
-    real(rk) :: prev_diff_b, omega_max, global_residual_old, resid_tolerance
+    real(rk) :: prev_diff_b, global_residual_old, resid_tolerance
     real(rk) :: diff_p, diff_b
     real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
     real(rk) :: bal_residual_tot, total_balance_residual_old, soil_change_picard, total_balance_residual_picard
@@ -264,14 +264,18 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     is_stable = .false.
     prev_diff_b = huge(1._rk)
-
-    ! 2. Builds the hydraulic state corresponding to the starting Picard
-    !    iterate once before entering the nonlinear loop. Later iterations reuse
-    !    the state already accepted at the end of the previous Picard step.
-    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old, storage_slope_old)
-
     call initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
+
+    ! Builds the starting hydraulic state for the first Picard iteration.
+    ! Later iterations reuse the state accepted at the end of the previous one.
+    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old, storage_slope_old)
+
+    ! Compares the current state ("_old") with a new proposed state ("_richards").
+    ! Decides on a new state ("_new") that is either the Richards solution or a damped version of it.
+    ! The new state can either be:
+    !   accepted as the time-step solution;
+    !   or used as a starting point for the next iteration ("_new" --> "_old").
     Picard: do iteration = 1, max(pars%n_iterations, 1)
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
@@ -279,8 +283,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                      & h_pond_sub0, h_pond_mean, h_mean, h_0, h_res, lyr, h_e_pond,      &
                                      & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
 
-        ! Evaluates the psi_old state, computing the residual baseline used later to accept or reject updates
-        ! Asks: how well does the current soil state (psi_old + new sinks) match Darcy's law?
+        ! Evaluates the _old soil state, computing the residual baseline used later to accept or reject updates
+        ! Asks: how well does the current state match Darcy's law?
         !   or: If we were to accept the current state as the solution, how big would the imbalance be?
         call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,    &
                                   & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, &
@@ -290,13 +294,13 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         call apply_saturated_drainage_linearization(s_id, psi_old, thickness, q_face_step_old, h_sink, storage_slope_old)
 
         ! Solves the Richards system, proposing a new state (psi_richards)
-        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, h_pond_mean, &
-                          & h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink, psi_richards, omega_max           )
+        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,     &
+                          & h_pond_mean, h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
         call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,  &
                                   & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,   &
-                                  & use_head_bottom, z_wt, h_sink, psi_richards, omega_max, global_residual_old,          &
+                                  & use_head_bottom, z_wt, h_sink, psi_richards, global_residual_old,                     &
                                   & resid_tolerance, psi_new, h_new, head_new, k_new, storage_slope_new, q_face_step_new, &
                                   & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,   &
                                   & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot                     )

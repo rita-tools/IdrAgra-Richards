@@ -18,28 +18,32 @@ real(rk), parameter :: psi_cap_sat_blend = 20._rk ! [mm] transition band for the
 
 contains
 
-! Gets humidity, head and conductivity at each node from the current psi profile
-subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_node, cap_h)
+! Gets water content and total hydraulic head from psi for each layer.
+! Additionally, computes:
+!  1. Actual hydraulic conductivity
+!  2. Storage slope (dh/dpsi)
+! These two variables are assumed constants (i.e., are "frozen") during this iteration.
+subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_act, storage_slope)
     integer, intent(in) :: s_id
     real(rk), intent(in) :: psi(:), thickness(:), k_sat(:), z_mid(:)
-    real(rk), intent(out) :: h(:), head(:), k_node(:), cap_h(:)
+    real(rk), intent(out) :: h(:)             ! Water content per layer [mm]
+    real(rk), intent(out) :: head(:)          ! Total hydraulic head at layer midpoints [mm] (i.e. pressure + elevation)
+    real(rk), intent(out) :: k_act(:)         ! Actual hydraulic conductivity at layer midpoints [mm/hr]
+    real(rk), intent(out) :: storage_slope(:) ! Amount of water storage change per unit change in psi [mm/mm] (i.e. dh/dpsi)
+                                                ! Below saturation, this is basically the tangent of the van Genuchten curve at this point
+                                                ! At saturation, this is mostly a numerical regularization trick (in reality h should no longer change with psi)
 
     integer :: i, nly
     real(rk) :: t, c_theta, kr, se, c_floor
 
-
     nly = size(psi)
-
     do i = 1, nly
 
         ! Evaluates constitutive relations once per node and reuse the results
         call mvg_state_from_cached(s_id, i, psi(i), t, c_theta, kr)
-        k_node(i) = k_sat(i) * kr
 
-        ! Convert volumetric water content to layer water storage [mm]
         h(i) = t * thickness(i)
-
-        ! Total hydraulic head at layer midpoint [mm]
+        k_act(i) = k_sat(i) * kr
         head(i) = z_mid(i) + psi(i)
 
         ! Convert dtheta/dpsi [1/mm] to dh/dpsi [mm/mm].
@@ -53,7 +57,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
             ! drainage events without reintroducing a large hidden pressure
             ! reservoir for strongly pressurized states.
             c_floor = pars%c_psi_sat + (pars%c_psi_min - pars%c_psi_sat) * max(0._rk,min(1._rk, 1._rk-psi(i)/psi_cap_sat_blend))
-            cap_h(i) = thickness(i) * c_floor
+            storage_slope(i) = thickness(i) * c_floor
         else
             se = (t - soil_db(s_id)%t_res(i)) / positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
             se = min(1._rk, max(0._rk, se))
@@ -64,7 +68,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
             ! make evaporation-driven steps converge very slowly. Taper it off
             ! away from saturation instead of applying it everywhere.
             c_floor = pars%c_psi_min * max(0._rk, min(1._rk, (se - 0.9_rk) / 0.1_rk))
-            cap_h(i) = thickness(i) * max(c_theta, c_floor)
+            storage_slope(i) = thickness(i) * max(c_theta, c_floor)
         end if
 
     end do
@@ -99,10 +103,10 @@ subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, 
 
 end subroutine apply_saturated_drainage_linearization
 
-subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean, q_top_supply, use_head_bottom, z_wt, q_face)
+subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean, h_inf_pot, use_head_bottom, z_wt, q_face)
 
     real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:), k_sat(:)
-    real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
+    real(rk), intent(in) :: h_pond_mean, h_inf_pot, z_wt
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: q_face(:)
 
@@ -117,10 +121,10 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean,
     !   q_face(i+1)   -> outflow from layer i into layer i+1
     !   q_face(nly+1) -> bottom boundary out of the profile
 
-    if (q_top_supply > 0._rk) then
+    if (h_inf_pot > 0._rk) then
         psi_top = head(1) - z_mid(1)
         call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1),   &
-                                  & h_pond_mean, q_top_supply, lambda_up, grav_up, q_face(1))
+                                  & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_face(1))
     else
         q_face(1) = 0._rk
     end if
@@ -257,35 +261,20 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
 
 end subroutine assemble_modified_picard_system
 
-subroutine solve_richards(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope,    &
-                        & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, psi_ricards, omega_max)
-
-    real(rk), intent(in) :: dt_hr
+! Solves for psi by keeping conductivity and storage slope terms constant
+subroutine solve_richards(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
+                        & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, psi_ricards)
+    real(rk), intent(in) :: dt_hr, h_pond_mean, h_inf_pot, z_wt
     real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:)
-    real(rk), intent(in) :: h_pond_mean, h_inf_pot, z_wt
-    real(rk), intent(in) :: sink(:)
+    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:), sink(:)
     logical, intent(in) :: use_head_bottom
-    real(rk), intent(out) :: psi_ricards(:), omega_max
+    real(rk), intent(out) :: psi_ricards(:)
 
-    integer :: nly
     real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
 
-    nly = size(h0)
-    omega_max = min(1._rk, max(0.05_rk, pars%psi_relax))
+    call assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
+                                       & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs          )
 
-    ! Drying / redistribution without ponding is usually only mildly nonlinear.
-    ! In that regime a fixed strong under-relaxation can slow Picard convergence
-    ! so much that we exhaust the iteration budget even though the iterates are
-    ! moving monotonically toward the solution. Keep the user-configured damping
-    ! as the maximum step for ponded or pressurized states, but allow a full
-    ! trial step for fully unpressurized profiles.
-    if (h_pond_mean <= 0._rk .and. h_inf_pot <= 0._rk .and. maxval(psi_old(:)) <= 0._rk) omega_max = 1._rk
-
-    call assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, &
-                                       & k_node, k_sat, storage_slope, h_pond_mean,         &
-                                       & h_inf_pot, use_head_bottom,                      &
-                                       & z_wt, sink, a, b, c, rhs)
     call solve_tridiagonal(a, b, c, rhs, psi_ricards)
 
 end subroutine solve_richards
@@ -321,7 +310,7 @@ end subroutine evaluate_current_state
 subroutine damp_richards_solution(dt_hr, s_id, h0, h_old, psi_old, thickness, z_mid, k_iter,       &
                                  & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,                    &
                                  & h_inf_pot, h_e_pond, q_top_supply, use_head_bottom, z_wt,             &
-                                 & sink, psi_richards, omega_max, current_balance_norm, resid_tol,           &
+                                 & sink, psi_richards, current_balance_norm, resid_tol,                     &
                                  & psi_new, h_new, head_new, k_new, cap_new, q_face_step_new,             &
                                  & h_pond_new, storage_change_picard,                                      &
                                  & balance_residual_picard_lyr, soil_change_picard,                       &
@@ -333,7 +322,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_old, psi_old, thickness, z_
     real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
     real(rk), intent(in) :: k_iter(:), k_sat(:), cap_iter(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
-    real(rk), intent(in) :: sink(:), psi_richards(:), omega_max, current_balance_norm, resid_tol
+    real(rk), intent(in) :: sink(:), psi_richards(:), current_balance_norm, resid_tol
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), cap_new(:)
     real(rk), intent(out) :: q_face_step_new(:)
@@ -349,13 +338,24 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_old, psi_old, thickness, z_
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
     real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
-    real(rk) :: total_balance_residual_picard_best, omega
+    real(rk) :: total_balance_residual_picard_best, omega, omega_max
     real(rk) :: candidate_balance_norm, best_balance_norm, candidate_resid_tol
     integer :: ls_iter
     logical :: accepted_step, is_best_candidate, is_acceptable
 
     accepted_step = .false.
     best_balance_norm = huge(1._rk)
+
+    omega_max = min(1._rk, max(0.05_rk, pars%psi_relax))
+
+    ! Drying / redistribution without ponding is usually only mildly nonlinear.
+    ! In that regime a fixed strong under-relaxation can slow Picard convergence
+    ! so much that we exhaust the iteration budget even though the iterates are
+    ! moving monotonically toward the solution. Keep the user-configured damping
+    ! as the maximum step for ponded or pressurized states, but allow a full
+    ! trial step for fully unpressurized profiles.
+    if (h_pond_mean <= 0._rk .and. h_inf_pot <= 0._rk .and. maxval(psi_old(:)) <= 0._rk) omega_max = 1._rk
+
     omega = omega_max
 
     ! Defensive fallback for the rare case every trial state turns invalid
