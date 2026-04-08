@@ -488,7 +488,7 @@ subroutine run_one_day(doy, year)
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )
 
         call solve_cell_balance(h_rain(c), et0(c), dlh,                                                               &
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c), c_ts%root_z(d,c), &
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                   &
                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &
                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &
                                & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &

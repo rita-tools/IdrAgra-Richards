@@ -26,9 +26,8 @@ type soil_layer_status
     real(rk) :: psi                      ! current pressure head in the layer (mm)
     real(rk) :: k_expl                   ! fraction of the layer's thickness that is explored by roots
     real(rk) :: et_frac                  ! fraction of the total ET0 for the day that should be extracted from this layer
-    real(rk), dimension(24) :: h_t_24    ! transpiration out of the layer in the last 24 hours ! todo: eventually move all fluxes (h_t, h_e, h_inf, h_perc, h_capil, h_runoff) somewhere else
+    real(rk), dimension(24) :: h_t_24    ! transpiration out of the layer in the last 24 hours ! todo: eventually move all fluxes (h_t, h_e, h_inf, h_perc, h_runoff) somewhere else
     real(rk), dimension(24) :: h_perc_24 ! percolation out of the layer in the last 24 hours
-    real(rk), dimension(24) :: h_capil_24  ! layer's capillary uptake in the last 24 hours
 end type
 type soil_status
     real(rk) :: h_pond                  ! ponding height (mm)
@@ -357,8 +356,7 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
     call mvg_theta_from_cached(s_id, i, psi_spline_low, theta_edge)
-    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / &
-                               & positive(abs(psi_spline_low))
+    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / positive(abs(psi_spline_low))
 end function soil_sat_drainage_capacity
 ! ---------------- ^ van Genuchten / Mualem-vG wrappers ^ ----------------
 

@@ -8,20 +8,12 @@ use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
-          & soil_properties_database, fill_missing_soil_params, liu_capillary_params, van_genuchten_params, &
+          & soil_properties_database, fill_missing_soil_params, van_genuchten_params, &
           & richards_constants, soil_profile_geometry
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
 
-type liu_capillary_params ! See Liu et al. (2006)
-    real(rk) :: a3 = -1.3_rk
-    real(rk) :: a4 = 4.6_rk
-    real(rk) :: b1 = -0.17_rk
-    real(rk) :: b2 = -0.27_rk
-    real(rk) :: b3 = 6.6_rk
-    real(rk) :: b4 = -0.65_rk
-end type
 type van_genuchten_params
     real(rk) :: n
     real(rk) :: m
@@ -48,7 +40,6 @@ type soil_properties_database
     real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point.
     real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-).
     real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations.
-    type(liu_capillary_params) :: liu                ! parameters used in the Liu's capillary rise equations.
     type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters.
     type(richards_constants), allocatable :: const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
     type(soil_profile_geometry) :: geom              ! cached static layer geometry for the Richards solver

@@ -71,11 +71,11 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
 
 end subroutine build_hydraulic_state
 
-subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, source, sink, cap_h)
+subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, sink, storage_slope)
 
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: psi(:), thickness(:), q_face(:), source(:), sink(:)
-    real(rk), intent(inout) :: cap_h(:)
+    real(rk), intent(in) :: psi(:), thickness(:), q_face(:), sink(:)
+    real(rk), intent(inout) :: storage_slope(:)
 
     integer :: i, nly
     real(rk) :: net_layer_in, c_drain
@@ -90,16 +90,16 @@ subroutine apply_saturated_drainage_linearization(s_id, psi, thickness, q_face, 
     do i = 1, nly
         if (psi(i) < 0._rk) cycle
 
-        net_layer_in = q_face(i) - q_face(i+1) + source(i) - sink(i)
+        net_layer_in = q_face(i) - q_face(i+1) - sink(i)
         if (net_layer_in >= -pars%h_converg) cycle
 
         c_drain = soil_sat_drainage_capacity(s_id, i)
-        cap_h(i) = max(cap_h(i), thickness(i) * c_drain)
+        storage_slope(i) = max(storage_slope(i), thickness(i) * c_drain)
     end do
 
 end subroutine apply_saturated_drainage_linearization
 
-subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat,h_pond_mean, q_top_supply, use_head_bottom, z_wt, q_face)
+subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean, q_top_supply, use_head_bottom, z_wt, q_face)
 
     real(rk), intent(in) :: thickness(:), z_mid(:), head(:), k_node(:), k_sat(:)
     real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
@@ -117,7 +117,7 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat,h_pond_mean, 
     !   q_face(i+1)   -> outflow from layer i into layer i+1
     !   q_face(nly+1) -> bottom boundary out of the profile
 
-    if (h_pond_mean > 0._rk) then
+    if (q_top_supply > 0._rk) then
         psi_top = head(1) - z_mid(1)
         call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1),   &
                                   & h_pond_mean, q_top_supply, lambda_up, grav_up, q_face(1))
@@ -145,23 +145,16 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat,h_pond_mean, 
 
 end subroutine build_soil_fluxes
 
-subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid,  &
-                                         & k_node, k_sat, cap_h, h_pond_mean,         &
-                                         & q_top_supply, use_head_bottom,                      &
-                                         & z_wt, sink, source, a, b, c, rhs)
-
-    real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), k_sat(:), cap_h(:)
-    real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
-    real(rk), intent(in) :: sink(:), source(:)
+subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
+                                         & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs          )
+    real(rk), intent(in) :: dt_hr, h_pond_mean, h_inf_pot, z_wt
+    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:), sink(:)
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: a(:), b(:), c(:), rhs(:)
 
     integer :: i, nly
-    real(rk) :: lambda_up, lambda_dn, grav_up, grav_dn
-    real(rk) :: delta_z_up, delta_z_dn, dist_bot, head_top_iter, w_press
-    real(rk) :: k_top_face
+    real(rk) :: delta_z_up, delta_z_dn, dist_bot, head_top_iter, w_press, k_top_face, lambda_up, lambda_dn, grav_up, grav_dn
 
     nly = size(h0)
 
@@ -171,12 +164,12 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
     rhs(:) = 0._rk
 
     if (nly == 1) then
-        head_top_iter = z_mid(1) + psi_iter(1)
+        head_top_iter = z_mid(1) + psi_old(1)
 
-        if (h_pond_mean > 0._rk) then
-            call surface_boundary_terms(thickness(1), z_mid(1), psi_iter(1),      &
+        if (h_inf_pot > 0._rk) then
+            call surface_boundary_terms(thickness(1), z_mid(1), psi_old(1),      &
                                       & k_node(1), k_sat(1), h_pond_mean,         &
-                                      & q_top_supply, lambda_up, grav_up, k_top_face)
+                                      & h_inf_pot, lambda_up, grav_up, k_top_face)
         else
             lambda_up = 0._rk
             grav_up = 0._rk
@@ -188,13 +181,13 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
             grav_dn = lambda_dn * (z_mid(1) - z_wt)
         else
             dist_bot = 0.5_rk * thickness(1)
-            w_press = sat_transition_weight(psi_iter(1))
+            w_press = sat_transition_weight(psi_old(1))
             lambda_dn = w_press * k_node(1) / positive(dist_bot)
             grav_dn = k_node(1)
         end if
 
-        b(1) = cap_h(1) + dt_hr * (lambda_up + lambda_dn)
-        rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) + source(1) - sink(1) + &
+        b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
+        rhs(1) = h0(1) - h_old(1) + storage_slope(1) * psi_old(1) - sink(1) + &
                  dt_hr * (grav_up - grav_dn)
         return
     end if
@@ -202,22 +195,22 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
     ! top row
     delta_z_dn = abs(z_mid(1) - z_mid(2))
     lambda_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
-                          & psi_iter(1), psi_iter(2)) / positive(delta_z_dn)
+                          & psi_old(1), psi_old(2)) / positive(delta_z_dn)
     grav_dn = lambda_dn * (z_mid(1) - z_mid(2))
 
-    head_top_iter = z_mid(1) + psi_iter(1)
-    if (h_pond_mean > 0._rk) then
-        call surface_boundary_terms(thickness(1), z_mid(1), psi_iter(1),          &
+    head_top_iter = z_mid(1) + psi_old(1)
+    if (h_inf_pot > 0._rk) then
+        call surface_boundary_terms(thickness(1), z_mid(1), psi_old(1),          &
                                   & k_node(1), k_sat(1), h_pond_mean,             &
-                                  & q_top_supply, lambda_up, grav_up, k_top_face)
+                                  & h_inf_pot, lambda_up, grav_up, k_top_face)
     else
         lambda_up = 0._rk
         grav_up = 0._rk
     end if
 
-    b(1) = cap_h(1) + dt_hr * (lambda_up + lambda_dn)
+    b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
     c(1) = -dt_hr * lambda_dn
-    rhs(1) = h0(1) - h_iter(1) + cap_h(1) * psi_iter(1) + source(1) - sink(1) + &
+    rhs(1) = h0(1) - h_old(1) + storage_slope(1) * psi_old(1) - sink(1) + &
              dt_hr * (grav_up - grav_dn)
 
     ! interior rows
@@ -226,24 +219,24 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
         delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
 
         lambda_up = interface_k(k_node(i-1), k_node(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
-                              & psi_iter(i-1), psi_iter(i)) / positive(delta_z_up)
+                              & psi_old(i-1), psi_old(i)) / positive(delta_z_up)
         lambda_dn = interface_k(k_node(i),   k_node(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
-                              & psi_iter(i), psi_iter(i+1)) / positive(delta_z_dn)
+                              & psi_old(i), psi_old(i+1)) / positive(delta_z_dn)
 
         grav_up = lambda_up * (z_mid(i-1) - z_mid(i))
         grav_dn = lambda_dn * (z_mid(i) - z_mid(i+1))
 
         a(i) = -dt_hr * lambda_up
-        b(i) =  cap_h(i) + dt_hr * (lambda_up + lambda_dn)
+        b(i) =  storage_slope(i) + dt_hr * (lambda_up + lambda_dn)
         c(i) = -dt_hr * lambda_dn
-        rhs(i) = h0(i) - h_iter(i) + cap_h(i) * psi_iter(i) + source(i) - sink(i) + &
+        rhs(i) = h0(i) - h_old(i) + storage_slope(i) * psi_old(i) - sink(i) + &
                  dt_hr * (grav_up - grav_dn)
     end do
 
     ! bottom row
     delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
     lambda_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
-                          & psi_iter(nly-1), psi_iter(nly)) / positive(delta_z_up)
+                          & psi_old(nly-1), psi_old(nly)) / positive(delta_z_up)
     grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
 
     if (use_head_bottom) then
@@ -252,30 +245,28 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thicknes
         grav_dn = lambda_dn * (z_mid(nly) - z_wt)
     else
         dist_bot = 0.5_rk * thickness(nly)
-        w_press = sat_transition_weight(psi_iter(nly))
+        w_press = sat_transition_weight(psi_old(nly))
         lambda_dn = w_press * k_node(nly) / positive(dist_bot)
         grav_dn = k_node(nly)
     end if
 
     a(nly) = -dt_hr * lambda_up
-    b(nly) = cap_h(nly) + dt_hr * (lambda_up + lambda_dn)
-    rhs(nly) = h0(nly) - h_iter(nly) + cap_h(nly) * psi_iter(nly) + source(nly) - sink(nly) + &
+    b(nly) = storage_slope(nly) + dt_hr * (lambda_up + lambda_dn)
+    rhs(nly) = h0(nly) - h_old(nly) + storage_slope(nly) * psi_old(nly) - sink(nly) + &
                dt_hr * (grav_up - grav_dn)
 
 end subroutine assemble_modified_picard_system
 
-subroutine solve_richards(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                    & k_node, k_sat, cap_h, h_pond_mean,       &
-                                    & q_top_supply, use_head_bottom,                   &
-                                    & z_wt, sink, source, psi_trial, omega_max)
+subroutine solve_richards(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope,    &
+                        & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, psi_ricards, omega_max)
 
     real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), k_sat(:), cap_h(:)
-    real(rk), intent(in) :: h_pond_mean, q_top_supply, z_wt
-    real(rk), intent(in) :: sink(:), source(:)
+    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:)
+    real(rk), intent(in) :: h_pond_mean, h_inf_pot, z_wt
+    real(rk), intent(in) :: sink(:)
     logical, intent(in) :: use_head_bottom
-    real(rk), intent(out) :: psi_trial(:), omega_max
+    real(rk), intent(out) :: psi_ricards(:), omega_max
 
     integer :: nly
     real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
@@ -289,59 +280,48 @@ subroutine solve_richards(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
     ! moving monotonically toward the solution. Keep the user-configured damping
     ! as the maximum step for ponded or pressurized states, but allow a full
     ! trial step for fully unpressurized profiles.
-    if (h_pond_mean <= 0._rk .and. maxval(psi_iter(:)) <= 0._rk) omega_max = 1._rk
+    if (h_pond_mean <= 0._rk .and. h_inf_pot <= 0._rk .and. maxval(psi_old(:)) <= 0._rk) omega_max = 1._rk
 
-    call assemble_modified_picard_system(dt_hr, h0, h_iter, psi_iter, thickness, z_mid, &
-                                       & k_node, k_sat, cap_h, h_pond_mean,         &
-                                       & q_top_supply, use_head_bottom,                      &
-                                       & z_wt, sink, source, a, b, c, rhs)
-    call solve_tridiagonal(a, b, c, rhs, psi_trial)
+    call assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, &
+                                       & k_node, k_sat, storage_slope, h_pond_mean,         &
+                                       & h_inf_pot, use_head_bottom,                      &
+                                       & z_wt, sink, a, b, c, rhs)
+    call solve_tridiagonal(a, b, c, rhs, psi_ricards)
 
 end subroutine solve_richards
 
-subroutine evaluate_current_state(dt_hr, s_id, psi_iter, h0, thickness, z_mid, k_sat, &
-                                          & h_pond0, h_pond_sub0, h_pond_mean, h_surf_net,        &
-                                          & h_e_pond, q_top_supply, use_head_bottom, z_wt,        &
-                                          & source, sink, h_iter, head_iter, k_iter, cap_iter,    &
-                                          & current_balance_norm, resid_tol)
+subroutine evaluate_current_state(dt_hr, h0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0, &
+                                & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,               &
+                                & use_head_bottom, z_wt, sink, q_face_step, balance_residual_lyr,            &
+                                & total_balance_residual, global_residual, resid_tolerance                   )
 
-    real(rk), intent(in) :: dt_hr
-    integer, intent(in) :: s_id
-    real(rk), intent(in) :: psi_iter(:), h0(:), thickness(:), z_mid(:), k_sat(:)
-    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, q_top_supply, z_wt
-    real(rk), intent(in) :: source(:), sink(:)
+    real(rk), intent(in) :: dt_hr, h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: h0(:), h_state(:), thickness(:), z_mid(:), head_state(:), k_state(:), k_sat(:), sink(:)
     logical, intent(in) :: use_head_bottom
-    real(rk), intent(inout) :: h_iter(:), head_iter(:), k_iter(:), cap_iter(:)
-    real(rk), intent(out) :: current_balance_norm, resid_tol
-    real(rk) :: q_face_rate_iter(size(h_iter)+1), q_face_step_iter(size(h_iter)+1)
-    real(rk) :: h_pond_iter, total_balance_residual_iter
-    real(rk) :: balance_residual_iter(size(h_iter))
+    real(rk), intent(out) :: q_face_step(:), balance_residual_lyr(:), total_balance_residual
+    real(rk), intent(out) :: global_residual, resid_tolerance
+    real(rk) :: q_face_rate(size(q_face_step)), h_pond_state
 
-    ! Evaluates the current Picard iterate as a full hydraulic state. The face
-    ! fluxes computed here are not passed to the tridiagonal solver; they are
-    ! used only to measure how well the current iterate already satisfies the
-    ! discrete balance, and to update the saturated-drainage linearization.
-    call build_soil_fluxes(thickness, z_mid, head_iter, k_iter, k_sat, h_pond_mean, &
-                         & q_top_supply, use_head_bottom, z_wt, q_face_rate_iter    )
+    ! Evaluates a hydraulic state as a full physical balance candidate
+    call build_soil_fluxes(thickness, z_mid, head_state, k_state, k_sat, h_pond_mean, &
+                         & q_top_supply, use_head_bottom, z_wt, q_face_rate           )
 
-    q_face_step_iter(:) = q_face_rate_iter(:) * dt_hr
-    q_face_step_iter(1) = max(0._rk, q_face_step_iter(1))
-    h_pond_iter = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_iter(1))
+    q_face_step(:) = q_face_rate(:) * dt_hr
+    q_face_step(1) = max(0._rk, q_face_step(1))
+    h_pond_state = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step(1))
 
-    call apply_saturated_drainage_linearization(s_id, psi_iter, thickness, q_face_step_iter, source, sink, cap_iter)
+    call compute_water_balance_residuals(h0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink,  &
+                                       & q_face_step, balance_residual_lyr, total_balance_residual)
 
-    call compute_water_balance_residuals(h0, h_iter, h_pond0, h_pond_iter, h_surf_net, h_e_pond, sink, source, &
-                                       & q_face_step_iter, balance_residual_iter, total_balance_residual_iter  )
-
-    current_balance_norm = max(maxval(abs(balance_residual_iter)), abs(total_balance_residual_iter))
-    resid_tol = 1.e-6_rk + 1.e-3_rk * max(current_balance_norm, pars%h_converg) ! small tolerance; has a fixed and an error-dependent component
+    global_residual = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
+    resid_tolerance = 1.e-6_rk + 1.e-3_rk * max(global_residual, pars%h_converg)
 
 end subroutine evaluate_current_state
 
-subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, z_mid, k_iter,       &
+subroutine damp_richards_solution(dt_hr, s_id, h0, h_old, psi_old, thickness, z_mid, k_iter,       &
                                  & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,                    &
-                                 & h_surf_net, h_e_pond, q_top_supply, use_head_bottom, z_wt,             &
-                                 & sink, source, psi_trial, omega_max, current_balance_norm, resid_tol,   &
+                                 & h_inf_pot, h_e_pond, q_top_supply, use_head_bottom, z_wt,             &
+                                 & sink, psi_richards, omega_max, current_balance_norm, resid_tol,           &
                                  & psi_new, h_new, head_new, k_new, cap_new, q_face_step_new,             &
                                  & h_pond_new, storage_change_picard,                                      &
                                  & balance_residual_picard_lyr, soil_change_picard,                       &
@@ -350,10 +330,10 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, 
 
     real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
     real(rk), intent(in) :: k_iter(:), k_sat(:), cap_iter(:)
-    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_surf_net, h_e_pond, q_top_supply, z_wt
-    real(rk), intent(in) :: sink(:), source(:), psi_trial(:), omega_max, current_balance_norm, resid_tol
+    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: sink(:), psi_richards(:), omega_max, current_balance_norm, resid_tol
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), cap_new(:)
     real(rk), intent(out) :: q_face_step_new(:)
@@ -362,16 +342,15 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, 
     real(rk), intent(out) :: soil_change_picard, total_balance_residual_picard
     real(rk), intent(out) :: balance_residual_lyr(:), total_balance_residual
 
-    real(rk) :: psi_best(size(psi_iter))
-    real(rk) :: h_best(size(h_iter)), head_best(size(h_iter)), k_best(size(k_iter)), cap_best(size(cap_iter))
-    real(rk) :: q_face_rate_new(size(q_face_step_new))
+    real(rk) :: psi_best(size(psi_old))
+    real(rk) :: h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_iter)), cap_best(size(cap_iter))
     real(rk) :: q_face_step_best(size(q_face_step_new))
     real(rk) :: storage_change_picard_best(size(storage_change_picard))
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
     real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
     real(rk) :: total_balance_residual_picard_best, omega
-    real(rk) :: candidate_balance_norm, best_balance_norm
+    real(rk) :: candidate_balance_norm, best_balance_norm, candidate_resid_tol
     integer :: ls_iter
     logical :: accepted_step, is_best_candidate, is_acceptable
 
@@ -380,13 +359,13 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, 
     omega = omega_max
 
     ! Defensive fallback for the rare case every trial state turns invalid
-    psi_best(:) = psi_iter(:)
-    h_best(:) = h_iter(:)
-    head_best(:) = z_mid(:) + psi_iter(:)
+    psi_best(:) = psi_old(:)
+    h_best(:) = h_old(:)
+    head_best(:) = z_mid(:) + psi_old(:)
     k_best(:) = k_iter(:)
     cap_best(:) = cap_iter(:)
     q_face_step_best(:) = 0._rk
-    h_pond_best = max(0._rk, h_pond_sub0 - h_e_pond)
+    h_pond_best = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
     storage_change_picard_best(:) = 0._rk
     balance_residual_best(:) = 0._rk
     balance_residual_picard_best(:) = 0._rk
@@ -394,32 +373,25 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, 
     total_balance_residual_best = 0._rk
     total_balance_residual_picard_best = 0._rk
 
-    ! Decides whether to accept psi_trial entirely (omega = 1) or to blend it with psi_old (omega < 1)
+    ! Decides whether to accept psi_richards entirely (omega = 1) or to blend it with psi_old (omega < 1)
     do ls_iter = 1, 8
 
-        ! Updates soil state 
-        call update_psi(psi_iter, psi_trial, omega, psi_new)
+        ! Blends psi_old and psi_richards (according to omega) to get psi_new
+        call update_psi(psi_old, psi_richards, omega, psi_new)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new, cap_new)
-
-        call build_soil_fluxes(thickness, z_mid, head_new, k_new, k_sat, h_pond_mean, &
-                             & q_top_supply, use_head_bottom, z_wt, q_face_rate_new   )
-
-        q_face_step_new(:) = q_face_rate_new(:) * dt_hr
-        q_face_step_new(1) = max(0._rk, q_face_step_new(1))
-        h_pond_new = max(0._rk, h_pond_sub0 - h_e_pond - q_face_step_new(1))
-
-        call compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_net, h_e_pond, sink, source, &
-                                           & q_face_step_new, balance_residual_lyr, total_balance_residual       )
-
-        candidate_balance_norm = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
+        call evaluate_current_state(dt_hr, h0, h_new, thickness, z_mid, head_new, k_new, k_sat,            &
+                                  & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
+                                  & use_head_bottom, z_wt, sink, q_face_step_new, balance_residual_lyr,   &
+                                  & total_balance_residual, candidate_balance_norm, candidate_resid_tol)
+        h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
         is_best_candidate = (candidate_balance_norm < best_balance_norm)
         is_acceptable = (candidate_balance_norm <= current_balance_norm + resid_tol .or. &
                          candidate_balance_norm <= pars%h_converg)
 
         if (is_best_candidate .or. is_acceptable) then
-            call compute_modified_picard_balance_residuals(h0, h_iter, psi_iter, psi_new, cap_iter, &
-                                                         & h_pond0, h_pond_new, h_surf_net, h_e_pond, &
-                                                         & sink, source, q_face_step_new,              &
+            call compute_modified_picard_balance_residuals(h0, h_old, psi_old, psi_new, cap_iter, &
+                                                         & h_pond0, h_pond_new, h_inf_pot, h_e_pond, &
+                                                         & sink, q_face_step_new,                      &
                                                          & storage_change_picard,                      &
                                                          & balance_residual_picard_lyr,                &
                                                          & soil_change_picard,                         &
@@ -469,80 +441,77 @@ subroutine damp_richards_solution(dt_hr, s_id, h0, h_iter, psi_iter, thickness, 
 
 end subroutine damp_richards_solution
 
-subroutine update_psi(psi_iter, psi_trial, omega, psi_new)
+subroutine update_psi(psi_old, psi_richards, omega, psi_new)
 
-    real(rk), intent(in) :: psi_iter(:), psi_trial(:), omega
+    real(rk), intent(in) :: psi_old(:), psi_richards(:), omega
     real(rk), intent(out) :: psi_new(:)
 
-    psi_new(:) = psi_iter(:) + omega * (psi_trial(:) - psi_iter(:))
+    psi_new(:) = psi_old(:) + omega * (psi_richards(:) - psi_old(:))
 
     ! The storage law has a kink at psi = 0: above saturation storage is fixed at
     ! h_sat, below saturation it follows the retention curve. Letting a single
     ! Picard update jump straight across that kink can produce a large physical
     ! storage drop that the linearized storage term did not predict. Stop such
     ! crossings only when the iterate is still on the pressurized side.
-    where (psi_iter(:) > 0._rk .and. psi_new(:) < 0._rk)
+    where (psi_old(:) > 0._rk .and. psi_new(:) < 0._rk)
         psi_new(:) = 0._rk
     end where
 
 end subroutine update_psi
 
-subroutine compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_surf_in,  &
-                                         & h_e_pond, sink, source, q_face,               &
-                                         & layer_residual, total_residual)
+subroutine compute_water_balance_residuals(h0, h_new, h_pond0, h_pond_new, h_inf_pot, h_e_pond, sink, &
+                                         & q_face, layer_residual, total_residual                     )
 
-    real(rk), intent(in) :: h0(:), h_new(:), h_pond0, h_pond_new, h_surf_in, h_e_pond
-    real(rk), intent(in) :: sink(:), source(:), q_face(:)
+    real(rk), intent(in) :: h0(:), h_new(:), h_pond0, h_pond_new, h_inf_pot, h_e_pond
+    real(rk), intent(in) :: sink(:), q_face(:)
     real(rk), intent(out) :: layer_residual(:), total_residual
 
     integer :: i, nly
-    real(rk) :: soil_change, pond_change, source_total, sink_total, bottom_out
+    real(rk) :: soil_change, pond_change, sink_total, bottom_out
 
     nly = size(h0)
 
     do i = 1, nly
-        layer_residual(i) = (h_new(i) - h0(i)) - (q_face(i) - q_face(i+1) + source(i) - sink(i))
+        layer_residual(i) = (h_new(i) - h0(i)) - (q_face(i) - q_face(i+1) - sink(i))
     end do
 
     soil_change = sum(h_new(:) - h0(:))
     pond_change = h_pond_new - h_pond0
-    source_total = sum(source(:))
     sink_total = sum(sink(:)) + h_e_pond
     bottom_out = q_face(nly+1)
 
-    total_residual = (soil_change + pond_change) - (h_surf_in + source_total - sink_total - bottom_out)
+    total_residual = (soil_change + pond_change) - (h_inf_pot - sink_total - bottom_out)
 
 end subroutine compute_water_balance_residuals
 
-subroutine compute_modified_picard_balance_residuals(h0, h_iter, psi_iter, psi_new, cap_h, &
-                                                   & h_pond0, h_pond_new, h_surf_in,       &
-                                                   & h_e_pond, sink, source, q_face,       &
+subroutine compute_modified_picard_balance_residuals(h0, h_old, psi_old, psi_new, cap_h, &
+                                                   & h_pond0, h_pond_new, h_inf_pot,       &
+                                                   & h_e_pond, sink, q_face,               &
                                                    & storage_change, layer_residual,       &
                                                    & soil_change, total_residual)
 
-    real(rk), intent(in) :: h0(:), h_iter(:), psi_iter(:), psi_new(:), cap_h(:)
-    real(rk), intent(in) :: h_pond0, h_pond_new, h_surf_in, h_e_pond
-    real(rk), intent(in) :: sink(:), source(:), q_face(:)
+    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), psi_new(:), cap_h(:)
+    real(rk), intent(in) :: h_pond0, h_pond_new, h_inf_pot, h_e_pond
+    real(rk), intent(in) :: sink(:), q_face(:)
     real(rk), intent(out) :: storage_change(:), layer_residual(:)
     real(rk), intent(out) :: soil_change, total_residual
 
     integer :: i, nly
-    real(rk) :: pond_change, source_total, sink_total, bottom_out
+    real(rk) :: pond_change, sink_total, bottom_out
 
     nly = size(h0)
 
     do i = 1, nly
-        storage_change(i) = (h_iter(i) - h0(i)) + cap_h(i) * (psi_new(i) - psi_iter(i))
-        layer_residual(i) = storage_change(i) - (q_face(i) - q_face(i+1) + source(i) - sink(i))
+        storage_change(i) = (h_old(i) - h0(i)) + cap_h(i) * (psi_new(i) - psi_old(i))
+        layer_residual(i) = storage_change(i) - (q_face(i) - q_face(i+1) - sink(i))
     end do
 
     soil_change = sum(storage_change(:))
     pond_change = h_pond_new - h_pond0
-    source_total = sum(source(:))
     sink_total = sum(sink(:)) + h_e_pond
     bottom_out = q_face(nly+1)
 
-    total_residual = (soil_change + pond_change) - (h_surf_in + source_total - sink_total - bottom_out)
+    total_residual = (soil_change + pond_change) - (h_inf_pot - sink_total - bottom_out)
 
 end subroutine compute_modified_picard_balance_residuals
 
@@ -559,7 +528,7 @@ end function geometric_k
 pure real(rk) function surface_face_k(k_sat_top, k_node_top)
     real(rk), intent(in) :: k_sat_top, k_node_top
 
-    ! Pragmatic ponded-boundary choice:
+    ! Pragmatic surface-boundary choice:
     ! make infiltration at the soil surface depend more on the layer's Ksat than
     ! on the dry-node conductivity alone. This is intentionally more permissive
     ! than the internal-face conductivity treatment.
@@ -572,18 +541,20 @@ subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top,
     real(rk), intent(in) :: h_pond_mean, q_top_supply
     real(rk), intent(out) :: lambda_up, grav_up, q_top
 
-    real(rk) :: dist_top, head_top, k_face, q_demand
+    real(rk) :: dist_top, head_top, k_face, q_demand, surface_head
 
     lambda_up = 0._rk
     grav_up = 0._rk
     q_top = 0._rk
 
-    if (h_pond_mean <= 0._rk .or. q_top_supply <= 0._rk) return
+    if (q_top_supply <= 0._rk) return
+
+    surface_head = max(0._rk, h_pond_mean)
 
     dist_top = 0.5_rk * thickness_top
     head_top = z_mid_top + psi_top
     k_face = surface_face_k(k_sat_top, k_node_top)
-    q_demand = max(0._rk, k_face * (h_pond_mean - head_top) / positive(dist_top))
+    q_demand = max(0._rk, k_face * (surface_head - head_top) / positive(dist_top))
 
     if (q_demand > q_top_supply) then
         q_top = q_top_supply
@@ -591,7 +562,7 @@ subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top,
     else
         q_top = q_demand
         lambda_up = k_face / positive(dist_top)
-        grav_up = lambda_up * (h_pond_mean - z_mid_top)
+        grav_up = lambda_up * (surface_head - z_mid_top)
     end if
 end subroutine surface_boundary_terms
 

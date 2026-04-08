@@ -152,7 +152,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
         ! Solves the balance for the current cell (c) on the current day (d)
         call solve_cell_balance(h_rain(c), et0(c), dlh,                                                               &!<-- weather
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c), c_ts%root_z(d,c), &!<-- crop
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                   &!<-- crop
                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &!<-- soil
                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &!<-- fluxes
                                & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &!<-- cell info
@@ -183,13 +183,13 @@ subroutine pass_outputs(d, date, soil_id)
     call write_control_cell_moisture(d, date, soil(:))
 end subroutine pass_outputs
 
-subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e, p_h_capr) bind(C, name="get_results")
+subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e) bind(C, name="get_results")
     integer(c_int), value :: tot_cells                                 ! by value input
     type(c_ptr),  value   :: p_mask                                    ! -> int(c_int)[tot_cells] or NULL
-    type(c_ptr),  value   :: p_h_irr, p_h_perc, p_h_t, p_h_e, p_h_capr ! -> double[tot_cells] or NULL
+    type(c_ptr),  value   :: p_h_irr, p_h_perc, p_h_t, p_h_e           ! -> double[tot_cells] or NULL
 
     integer(c_int), pointer :: mask(:) => null()
-    real(c_double), pointer :: h_irr(:) => null(), h_perc(:) => null(), h_t(:) => null(), h_e(:) => null(), h_capr(:) => null()
+    real(c_double), pointer :: h_irr(:) => null(), h_perc(:) => null(), h_t(:) => null(), h_e(:) => null()
 
     integer :: c, last_lyr, l
     logical :: return_c
@@ -199,14 +199,12 @@ subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e, p_h_c
     if (c_associated(p_h_perc))  call c_f_pointer(p_h_perc,h_perc, [tot_cells])
     if (c_associated(p_h_t))     call c_f_pointer(p_h_t,   h_t,    [tot_cells])
     if (c_associated(p_h_e))     call c_f_pointer(p_h_e,   h_e,    [tot_cells])
-    if (c_associated(p_h_capr))  call c_f_pointer(p_h_capr,h_capr, [tot_cells])
 
     ! Initialize to sentinel (optional)
     if (associated(h_irr))  h_irr  = no_value
     if (associated(h_perc)) h_perc = no_value
     if (associated(h_t))    h_t    = no_value
     if (associated(h_e))    h_e    = no_value
-    if (associated(h_capr)) h_capr = no_value
 
     do c = 1, tot_cells
         return_c = .true.
@@ -218,7 +216,6 @@ subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e, p_h_c
         if (associated(h_perc)) h_perc(c) = sum(soil(c)%lyr(last_lyr)%h_perc_24(:))
         if (associated(h_t))    h_t(c)    = sum([ ( sum(soil(c)%lyr(l)%h_t_24), l=1, size(soil(c)%lyr) ) ])
         if (associated(h_e))    h_e(c)    = sum(soil(c)%h_e_24)
-        if (associated(h_capr)) h_capr(c) = sum([ ( sum(soil(c)%lyr(l)%h_capil_24), l=1, size(soil(c)%lyr) ) ])
 
         end if
     end do

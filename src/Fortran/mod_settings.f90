@@ -81,7 +81,6 @@ type simulation_options
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
     logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
     logical :: wtable_is_measured = .false. ! if .true., water table depth is read from input files instead of being provided by MODFLOW.
-    logical :: cap_rise_is_enabled = .false.! if .true., will calculate capillary rise from the water table (needs water table depth data, calculated by modflow or given as input)
     character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' - which cell balance files to print
     logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
 
@@ -247,8 +246,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%needs_modflow_sim)
             case('use_measured_wtable')
                 call assign_value(val, opt%wtable_is_measured)
-            case('enable_cap_rise', 'capillary_rise', 'cap_rise', 'cap_rise_is_enabled', 'capillaryflag')
-                call assign_value(val, opts%cap_rise_is_enabled)
             case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string)

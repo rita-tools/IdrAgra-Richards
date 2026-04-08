@@ -26,7 +26,6 @@ Mode = 2
 
 use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated Modflow simulation
 use_measured_wtable = F  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
-enable_cap_rise = F 	 # If T, capillary rise is simulated. Needs either a modflow simulation or water table level input data.
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01

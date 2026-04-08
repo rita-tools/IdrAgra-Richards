@@ -63,8 +63,8 @@ subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h0
 end subroutine print_iterations_log
 
 subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_change, &
-                                   & storage_change_picard, face_in, face_out, source, &
-                                   & sink, layer_residual, layer_residual_picard,       &
+                                   & storage_change_picard, face_in, face_out, sink,    &
+                                   & layer_residual, layer_residual_picard,             &
                                    & soil_change, soil_change_picard, pond_change,      &
                                    & surface_in, pond_evap, soil_evap, bottom_flux,     &
                                    & total_residual, total_residual_picard)
@@ -72,7 +72,7 @@ subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_cha
     integer, intent(in) :: hr, step, i, cell
     real(rk), intent(in) :: dt_hr
     real(rk), intent(in) :: storage_change(:), storage_change_picard(:)
-    real(rk), intent(in) :: face_in(:), face_out(:), source(:), sink(:)
+    real(rk), intent(in) :: face_in(:), face_out(:), sink(:)
     real(rk), intent(in) :: layer_residual(:), layer_residual_picard(:)
     real(rk), intent(in) :: soil_change, soil_change_picard, pond_change, surface_in
     real(rk), intent(in) :: pond_evap, soil_evap, bottom_flux
@@ -87,11 +87,10 @@ subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_cha
              & '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,' // &
              & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
              & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
-             & '",",F10.4,",",F10.4)') &
+             & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4)') &
              & date, hr, step, dt_hr, i, cell, lyr_n, storage_change(lyr_n), &
              & storage_change_picard(lyr_n), face_in(lyr_n), face_out(lyr_n), &
-             & source(lyr_n), sink(lyr_n), layer_residual(lyr_n), &
+             & sink(lyr_n), layer_residual(lyr_n), &
              & layer_residual_picard(lyr_n), soil_change, soil_change_picard, &
              & pond_change, surface_in, pond_evap, soil_evap, bottom_flux, &
              & total_residual, total_residual_picard
@@ -196,7 +195,6 @@ subroutine gather_output_info(cell_i, files_list)
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
-            cols = [character(len=32) :: cols, 'Capil.'//itoa(j)//'(mm)']
         end do
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
@@ -214,7 +212,7 @@ subroutine gather_output_info(cell_i, files_list)
     name = 'balance_diag.txt'
     cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
            &                     'Layer', 'dStorage', 'dStoragePicard', 'FaceIn',        &
-           &                     'FaceOut', 'Source', 'Sink', 'LayerResidual',           &
+           &                     'FaceOut', 'Sink', 'LayerResidual',                      &
            &                     'LayerResidualPicard', 'SoilChange', 'SoilChangePicard',&
            &                     'PondChange', 'SurfaceIn', 'PondEvap', 'SoilEvap',      &
            &                     'BottomFlux', 'TotalResidual', 'TotalResidualPicard'    ]
@@ -248,7 +246,6 @@ subroutine gather_output_info(cell_i, files_list)
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
-            cols = [character(len=32) :: cols, 'Capil.'//itoa(j)//'(mm)']
         end do
         if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
             call append_output_file_info(files_list, name, cols, is_essential=.true.)
@@ -407,7 +404,6 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             val = add_to_array(val, soil(cell)%lyr(lyr_n)%h)             ! water content in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_capil_24))! capillary rise into layer
         end do
         if (is_output_enabled('full_balance.csv', files)) call write_row('full_balance.csv', val)
         if (is_output_enabled('balance_'//itoa(cell)//'.csv', files)) then
