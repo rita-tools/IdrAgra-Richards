@@ -123,11 +123,11 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean,
 
 end subroutine build_soil_fluxes
 
-subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
-                                         & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs          )
+subroutine assemble_modified_picard_system(dt_hr, h0, h, psi, thickness, z_mid, k, k_sat, storage_slope,    &
+                                         & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs)
     real(rk), intent(in) :: dt_hr, h_pond_mean, h_inf_pot, z_wt
-    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:), sink(:)
+    real(rk), intent(in) :: h0(:), h(:), psi(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k(:), k_sat(:), storage_slope(:), sink(:)
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: a(:), b(:), c(:), rhs(:)
 
@@ -142,11 +142,11 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
     rhs(:) = 0._rk
 
     if (nly == 1) then
-        head_top_iter = z_mid(1) + psi_old(1)
+        head_top_iter = z_mid(1) + psi(1)
 
         if (h_inf_pot > 0._rk) then
-            call surface_boundary_terms(thickness(1), z_mid(1), psi_old(1),      &
-                                      & k_node(1), k_sat(1), h_pond_mean,         &
+            call surface_boundary_terms(thickness(1), z_mid(1), psi(1),      &
+                                      & k(1), k_sat(1), h_pond_mean,         &
                                       & h_inf_pot, lambda_up, grav_up, k_top_face)
         else
             lambda_up = 0._rk
@@ -155,31 +155,31 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
 
         if (use_head_bottom) then
             dist_bot = abs(z_mid(1) - z_wt)
-            lambda_dn = k_node(1) / positive(dist_bot)
+            lambda_dn = k(1) / positive(dist_bot)
             grav_dn = lambda_dn * (z_mid(1) - z_wt)
         else
             dist_bot = 0.5_rk * thickness(1)
-            w_press = sat_transition_weight(psi_old(1))
-            lambda_dn = w_press * k_node(1) / dist_bot
-            grav_dn = k_node(1)
+            w_press = sat_transition_weight(psi(1))
+            lambda_dn = w_press * k(1) / dist_bot
+            grav_dn = k(1)
         end if
 
         b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
-        rhs(1) = h0(1) - h_old(1) + storage_slope(1) * psi_old(1) - sink(1) + &
+        rhs(1) = h0(1) - h(1) + storage_slope(1) * psi(1) - sink(1) + &
                  dt_hr * (grav_up - grav_dn)
         return
     end if
 
     ! top row
     delta_z_dn = abs(z_mid(1) - z_mid(2))
-    lambda_dn = interface_k(k_node(1), k_node(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
-                          & psi_old(1), psi_old(2)) / delta_z_dn
+    lambda_dn = interface_k(k(1), k(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), &
+                          & psi(1), psi(2)) / delta_z_dn
     grav_dn = lambda_dn * (z_mid(1) - z_mid(2))
 
-    head_top_iter = z_mid(1) + psi_old(1)
+    head_top_iter = z_mid(1) + psi(1)
     if (h_inf_pot > 0._rk) then
-        call surface_boundary_terms(thickness(1), z_mid(1), psi_old(1),          &
-                                  & k_node(1), k_sat(1), h_pond_mean,             &
+        call surface_boundary_terms(thickness(1), z_mid(1), psi(1),          &
+                                  & k(1), k_sat(1), h_pond_mean,             &
                                   & h_inf_pot, lambda_up, grav_up, k_top_face)
     else
         lambda_up = 0._rk
@@ -188,7 +188,7 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
 
     b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
     c(1) = -dt_hr * lambda_dn
-    rhs(1) = h0(1) - h_old(1) + storage_slope(1) * psi_old(1) - sink(1) + &
+    rhs(1) = h0(1) - h(1) + storage_slope(1) * psi(1) - sink(1) + &
              dt_hr * (grav_up - grav_dn)
 
     ! interior rows
@@ -196,10 +196,10 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
         delta_z_up = abs(z_mid(i-1) - z_mid(i))
         delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
 
-        lambda_up = interface_k(k_node(i-1), k_node(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
-                              & psi_old(i-1), psi_old(i)) / delta_z_up
-        lambda_dn = interface_k(k_node(i),   k_node(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
-                              & psi_old(i), psi_old(i+1)) / delta_z_dn
+        lambda_up = interface_k(k(i-1), k(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i), &
+                              & psi(i-1), psi(i)) / delta_z_up
+        lambda_dn = interface_k(k(i),   k(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), &
+                              & psi(i), psi(i+1)) / delta_z_dn
 
         grav_up = lambda_up * (z_mid(i-1) - z_mid(i))
         grav_dn = lambda_dn * (z_mid(i) - z_mid(i+1))
@@ -207,47 +207,47 @@ subroutine assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness,
         a(i) = -dt_hr * lambda_up
         b(i) =  storage_slope(i) + dt_hr * (lambda_up + lambda_dn)
         c(i) = -dt_hr * lambda_dn
-        rhs(i) = h0(i) - h_old(i) + storage_slope(i) * psi_old(i) - sink(i) + &
+        rhs(i) = h0(i) - h(i) + storage_slope(i) * psi(i) - sink(i) + &
                  dt_hr * (grav_up - grav_dn)
     end do
 
     ! bottom row
     delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
-    lambda_up = interface_k(k_node(nly-1), k_node(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
-                          & psi_old(nly-1), psi_old(nly)) / delta_z_up
+    lambda_up = interface_k(k(nly-1), k(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
+                          & psi(nly-1), psi(nly)) / delta_z_up
     grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
 
     if (use_head_bottom) then
         dist_bot = abs(z_mid(nly) - z_wt)
-        lambda_dn = k_node(nly) / positive(dist_bot)
+        lambda_dn = k(nly) / positive(dist_bot)
         grav_dn = lambda_dn * (z_mid(nly) - z_wt)
     else
         dist_bot = 0.5_rk * thickness(nly)
-        w_press = sat_transition_weight(psi_old(nly))
-        lambda_dn = w_press * k_node(nly) / dist_bot
-        grav_dn = k_node(nly)
+        w_press = sat_transition_weight(psi(nly))
+        lambda_dn = w_press * k(nly) / dist_bot
+        grav_dn = k(nly)
     end if
 
     a(nly) = -dt_hr * lambda_up
     b(nly) = storage_slope(nly) + dt_hr * (lambda_up + lambda_dn)
-    rhs(nly) = h0(nly) - h_old(nly) + storage_slope(nly) * psi_old(nly) - sink(nly) + &
+    rhs(nly) = h0(nly) - h(nly) + storage_slope(nly) * psi(nly) - sink(nly) + &
                dt_hr * (grav_up - grav_dn)
 
 end subroutine assemble_modified_picard_system
 
 ! Solves for psi by keeping conductivity and storage slope terms constant
-subroutine solve_richards(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
+subroutine solve_richards(dt_hr, h0, h, psi, thickness, z_mid, k, k_sat, storage_slope,   &
                         & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, psi_ricards)
     real(rk), intent(in) :: dt_hr, h_pond_mean, h_inf_pot, z_wt
-    real(rk), intent(in) :: h0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_node(:), k_sat(:), storage_slope(:), sink(:)
+    real(rk), intent(in) :: h0(:), h(:), psi(:), thickness(:), z_mid(:)
+    real(rk), intent(in) :: k(:), k_sat(:), storage_slope(:), sink(:)
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_ricards(:)
 
     real(rk) :: a(size(h0)), b(size(h0)), c(size(h0)), rhs(size(h0))
 
-    call assemble_modified_picard_system(dt_hr, h0, h_old, psi_old, thickness, z_mid, k_node, k_sat, storage_slope, &
-                                       & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs          )
+    call assemble_modified_picard_system(dt_hr, h0, h, psi, thickness, z_mid, k, k_sat, storage_slope,    &
+                                       & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs)
 
     call solve_tridiagonal(a, b, c, rhs, psi_ricards)
 

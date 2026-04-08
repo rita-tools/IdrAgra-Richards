@@ -231,7 +231,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: q_face_step_old(size(lyr)+1), q_face_step_new(size(lyr)+1)
     real(rk) :: balance_residual_old(size(lyr)), bal_residual_lyr(size(lyr))
     real(rk) :: storage_change_picard(size(lyr)), balance_residual_picard_lyr(size(lyr))
-    real(rk) :: diff_h_lyr(size(lyr)), diff_q_lyr(size(lyr))
+    real(rk) :: diff_h_lyr(size(lyr))
 
     call timer_start(timer_clock_start)
 
@@ -256,6 +256,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     h_pond_old  = h_pond_sub0
     h_pond_mean = h_pond_sub0
 
+    suggested_hr_fracs = hr_fracs
     q_face_step_old(:) = 0._rk
     prev_diff_b = huge(1._rk)
 
@@ -305,8 +306,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                        & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard, &
                                        & bal_residual_tot, total_balance_residual_picard                               )
 
-        call evaluate_stable_state(h_new, h_old, h_res, h_pond_new, h_pond_old, q_face_step_new, q_face_step_old,       &
-                                 & bal_residual_lyr, bal_residual_tot, diff_h_lyr, diff_q_lyr, diff_p, diff_b, is_stable)
+        call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, &
+                                 & diff_h_lyr, diff_p, diff_b, is_stable                   )
         if (is_stable) exit
 
         ! Refines the time-step before reaching pars%n_iterations if the solution isn't converging fast enough
@@ -328,8 +329,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     end do Picard
 
     call write_failure_diagnostics(date, hr, step, dt_hr, cell, min(iteration, pars%n_iterations), h_0, diagnostics, &
-                                 & diff_h_lyr, diff_p, diff_q_lyr, bal_residual_lyr, bal_residual_tot,               &
-                                 & balance_residual_picard_lyr, total_balance_residual_picard, is_stable             )
+                                 & diff_h_lyr, diff_p, bal_residual_tot, total_balance_residual_picard, h_new, h_res, is_stable)
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
@@ -390,7 +390,7 @@ subroutine initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
     ! Enable diagnostics only for control cells, verbose mode, and at the finest time-step
     diagnostics%is_enabled = (is_control_cell(cell) .and. arg%verbose .and. hr_fracs == pars%max_hr_frac)
     diagnostics%sample_count = 0
-    diagnostics%max_samples = 2 + max(pars%n_iterations, 1) / 5
+    diagnostics%max_samples = 1
 
     if (.not. diagnostics%is_enabled) return
 
@@ -436,16 +436,11 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
     real(rk), intent(in) :: soil_change_picard, total_balance_residual, total_balance_residual_picard
 
     integer :: sample_idx
-    logical :: should_sample
 
     if (.not. diagnostics%is_enabled) return
 
-    should_sample = (iteration == 1 .or. mod(iteration, 5) == 0 .or. iteration == max(pars%n_iterations, 1))
-    if (.not. should_sample) return
-    if (diagnostics%sample_count >= diagnostics%max_samples) return
-
-    sample_idx = diagnostics%sample_count + 1
-    diagnostics%sample_count = sample_idx
+    sample_idx = 1
+    diagnostics%sample_count = 1
 
     diagnostics%iteration(sample_idx) = iteration
     diagnostics%h_new(:, sample_idx) = h_new
@@ -475,16 +470,13 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
 end subroutine store_iteration_diagnostics
 
 subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, &
-                                   & diff_h_lyr, diff_p, diff_q_lyr,                       &
-                                   & balance_residual_lyr, total_balance_residual,         &
-                                   & balance_residual_picard_lyr, total_balance_residual_picard, &
-                                   & is_stable)
+                                   & diff_h_lyr, diff_p, total_balance_residual, total_balance_residual_picard, &
+                                   & h_new, h_res, is_stable)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, cell, iter_last
-    real(rk), intent(in) :: dt_hr, h0(:), diff_h_lyr(:), diff_p, diff_q_lyr(:)
-    real(rk), intent(in) :: balance_residual_lyr(:), total_balance_residual
-    real(rk), intent(in) :: balance_residual_picard_lyr(:), total_balance_residual_picard
+    real(rk), intent(in) :: dt_hr, h0(:), diff_h_lyr(:), diff_p, total_balance_residual
+    real(rk), intent(in) :: total_balance_residual_picard, h_new(:), h_res(:)
     type(iteration_diagnostics_buffer), intent(in) :: diagnostics
     logical, intent(in) :: is_stable
     integer :: sample_idx
@@ -512,33 +504,24 @@ subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0,
     end do
 
     call print_failure_tracker(date, hr, step, dt_hr, iter_last, cell, diff_h_lyr, diff_p, &
-                             & diff_q_lyr, balance_residual_lyr, total_balance_residual,     &
-                             & balance_residual_picard_lyr, total_balance_residual_picard,   &
+                             & total_balance_residual, total_balance_residual_picard,       &
+                             & minval(h_new - h_res), findloc(h_new - h_res, minval(h_new - h_res), dim=1), &
                              & pars%h_converg)
 
 end subroutine write_failure_diagnostics
 
-subroutine evaluate_stable_state(h_new, h_old, h_res, h_pond_new, h_pond_old, q_face_step_new,        &
-                                   & q_face_step_old, balance_residual_lyr, total_balance_residual,        &
-                                   & diff_h_lyr, diff_q_lyr, diff_p, diff_b, is_stable                    )
-    real(rk), intent(in) :: h_new(:), h_old(:), h_res(:), h_pond_new, h_pond_old
-    real(rk), intent(in) :: q_face_step_new(:), q_face_step_old(:)
-    real(rk), intent(in) :: balance_residual_lyr(:), total_balance_residual
-    real(rk), intent(out) :: diff_h_lyr(:), diff_q_lyr(:), diff_p, diff_b
+subroutine evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, total_balance_residual, &
+                               & diff_h_lyr, diff_p, diff_b, is_stable                         )
+    real(rk), intent(in) :: h_new(:), h_old(:), h_pond_new, h_pond_old
+    real(rk), intent(in) :: total_balance_residual
+    real(rk), intent(out) :: diff_h_lyr(:), diff_p, diff_b
     logical, intent(out) :: is_stable
 
-    integer :: i
-
     diff_h_lyr(:) = abs(h_new - h_old)
-    do i = 1, size(diff_h_lyr)
-        diff_q_lyr(i) = max(abs(q_face_step_new(i) - q_face_step_old(i)), &
-                            abs(q_face_step_new(i+1) - q_face_step_old(i+1)))
-    end do
-
     diff_p = abs(h_pond_new - h_pond_old)
-    diff_b = max(maxval(abs(balance_residual_lyr)), abs(total_balance_residual))
-    is_stable = max(maxval(diff_h_lyr), max(diff_p, max(maxval(diff_q_lyr), diff_b))) <= pars%h_converg .and. &
-              & all(h_new(:) >= h_res(:) - pars%h_converg)
+    diff_b = abs(total_balance_residual)
+
+    is_stable = max(maxval(diff_h_lyr), max(diff_p, diff_b)) <= pars%h_converg
 
 end subroutine evaluate_stable_state
 

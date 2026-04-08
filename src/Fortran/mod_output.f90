@@ -98,23 +98,28 @@ subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_cha
     end do
 end subroutine print_balance_diagnostics
 
-subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p, diff_q, &
-                               & balance_residual, total_residual,                      &
-                               & balance_residual_picard, total_residual_picard,       &
-                               & h_converg)
+subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p, total_residual, &
+                               & total_residual_picard, min_h_margin, min_h_margin_layer, h_converg)
     character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, i, cell
+    integer, intent(in) :: hr, step, i, cell, min_h_margin_layer
     real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: diff_h(:), diff_p, diff_q(:)
-    real(rk), intent(in) :: balance_residual(:), total_residual
-    real(rk), intent(in) :: balance_residual_picard(:), total_residual_picard, h_converg
-    integer :: unit, lyr_n
-    real(rk) :: report_tol
+    real(rk), intent(in) :: diff_h(:), diff_p, total_residual, total_residual_picard
+    real(rk), intent(in) :: min_h_margin, h_converg
+    integer :: unit, max_diff_h_layer
+    real(rk) :: report_tol, max_diff_h
 
     if (.not. any(files%name == 'failure_tracker.txt' .and. files%is_enabled)) return
 
     unit = get_unit_by_filename('failure_tracker.txt', files)
     report_tol = max(1.e-3_rk, 10._rk * h_converg)
+
+    max_diff_h = maxval(diff_h)
+    max_diff_h_layer = findloc(diff_h, max_diff_h, dim=1)
+
+    if (max_diff_h - h_converg > report_tol) then
+        write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, max_diff_h_layer, 'diff_h_max', max_diff_h, max_diff_h - h_converg
+    end if
 
     if (diff_p - h_converg > report_tol) then
         write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
@@ -133,26 +138,10 @@ subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p,
              & abs(total_residual_picard) - h_converg
     end if
 
-    do lyr_n = 1, size(diff_h)
-        if (diff_h(lyr_n) - h_converg > report_tol) then
-            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, step, dt_hr, i, cell, lyr_n, 'diff_h', diff_h(lyr_n), diff_h(lyr_n) - h_converg
-        end if
-        if (diff_q(lyr_n) - h_converg > report_tol) then
-            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, step, dt_hr, i, cell, lyr_n, 'diff_q', diff_q(lyr_n), diff_q(lyr_n) - h_converg
-        end if
-        if (abs(balance_residual(lyr_n)) - h_converg > report_tol) then
-            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, step, dt_hr, i, cell, lyr_n, 'layer_balance', abs(balance_residual(lyr_n)), &
-                 & abs(balance_residual(lyr_n)) - h_converg
-        end if
-        if (abs(balance_residual_picard(lyr_n)) - h_converg > report_tol) then
-            write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
-                 & date, hr, step, dt_hr, i, cell, lyr_n, 'layer_balance_picard', &
-                 & abs(balance_residual_picard(lyr_n)), abs(balance_residual_picard(lyr_n)) - h_converg
-        end if
-    end do
+    if (-min_h_margin - h_converg > report_tol) then
+        write(unit, '(A,",",I0,",",I0,",",F8.4,",",I0,",",I0,",",I0,",",A,",",F10.4,",",F10.4)') &
+             & date, hr, step, dt_hr, i, cell, min_h_margin_layer, 'below_h_res', -min_h_margin, -min_h_margin - h_converg
+    end if
 end subroutine print_failure_tracker
 
 subroutine prepare_output_files(cell_i)
