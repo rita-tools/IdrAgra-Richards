@@ -266,8 +266,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     ! Later iterations reuse the state accepted at the end of the previous one.
     call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old)
 
-    ! Each iteration compares the current state ("_old") with a proposed state based on it ("_richards").
-    ! Decides on a new state ("_new") that is either the Richards solution or a damped version of it.
+    ! Each iteration compares the current state ("_old") with a proposed state based on it ("_richards"),
+    ! , and decides on a new state ("_new") that is either the Richards solution or a damped version of it.
     ! The new state can either be:
     !   accepted as the solution for the time-step;
     !   or used as a starting point for the next iteration ("_new" --> "_old").
@@ -306,6 +306,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                        & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard, &
                                        & bal_residual_tot, total_balance_residual_picard                               )
 
+        ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, &
                                  & diff_h_lyr, diff_p, diff_b, is_stable                   )
         if (is_stable) exit
@@ -328,7 +329,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     end do Picard
 
-    call write_failure_diagnostics(date, hr, step, dt_hr, cell, min(iteration, pars%n_iterations), h_0, diagnostics, &
+    call write_failure_diagnostics(date, hr, step, dt_hr, cell, min(iteration, pars%n_iterations), h_0, diagnostics,           &
                                  & diff_h_lyr, diff_p, bal_residual_tot, total_balance_residual_picard, h_new, h_res, is_stable)
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
@@ -339,14 +340,14 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 end subroutine iterate_profile_balance
 
 subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                   & h_pond_sub0, h_pond_mean, h_eval, h0, h_res, lyr, h_e_pond,       &
+                                   & h_pond_sub0, h_pond_mean, h_eval, h_0, h_res, lyr, h_e_pond,       &
                                    & h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink          )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_et0, kc_b, kc_max, p_raw, few
-    real(rk), intent(in) :: h_inf_pot, h_pond_sub0, h_pond_mean, h_eval(:), h0(:), h_res(:)
+    real(rk), intent(in) :: h_inf_pot, h_pond_sub0, h_pond_mean, h_eval(:), h_0(:), h_res(:)
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
     real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
@@ -363,7 +364,7 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
     h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_eval(1), few, s_id, kc_max, h_et0)
 
     ! --- Transpiration ---
-    do i = 1, size(h0)
+    do i = 1, size(h_0)
         if (lyr(i)%k_expl > 0._rk) then
             k_stress = calculate_stress(h_eval(i), lyr(i)%k_expl, s_id, i, p_raw)
             h_t(i) = h_et0 * lyr(i)%et_frac * k_stress * kc_b
@@ -375,10 +376,10 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
     h_sink(:) = h_t(:)
     h_sink(1) = h_sink(1) + h_e_soil
 
-    ! Theoretically the combined effect of transpiration and evaporation could bring h below h_res
-    if (any(h_sink(:) > h0(:) - h_res(:))) then
+    ! Theoretically the combined effect of transpiration and evaporation COULD bring h below h_res
+    if (any(h_sink(:) > h_0(:) - h_res(:))) then
         call loge("potential transpiration exceeds available water in at least one layer.", date, cell, hour=hr)
-        h_sink(:) = min(h_sink(:), h0(:) - h_res(:))
+        h_sink(:) = min(h_sink(:), h_0(:) - h_res(:))
     end if
 
 end subroutine update_substep_sink_terms
@@ -421,7 +422,7 @@ subroutine initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
 end subroutine initialize_iteration_diagnostics
 
-subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0, q_face_step_new, &
+subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, &
                                      & h_t, h_sink, storage_change_picard,                        &
                                      & balance_residual_lyr, balance_residual_picard_lyr,         &
                                      & h_e_pond, h_e_soil_used, h_inf_pot, h_pond0, h_pond_new, &
@@ -430,7 +431,7 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
 
     type(iteration_diagnostics_buffer), intent(inout) :: diagnostics
     integer, intent(in) :: iteration
-    real(rk), intent(in) :: h_new(:), h_old(:), h0(:), q_face_step_new(:), h_t(:), h_sink(:)
+    real(rk), intent(in) :: h_new(:), h_old(:), h_0(:), q_face_step_new(:), h_t(:), h_sink(:)
     real(rk), intent(in) :: storage_change_picard(:), balance_residual_lyr(:), balance_residual_picard_lyr(:)
     real(rk), intent(in) :: h_e_pond, h_e_soil_used, h_inf_pot, h_pond0, h_pond_new
     real(rk), intent(in) :: soil_change_picard, total_balance_residual, total_balance_residual_picard
@@ -447,7 +448,7 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
     diagnostics%h_old(:, sample_idx) = h_old
     diagnostics%q_perc(:, sample_idx) = q_face_step_new(2:)
     diagnostics%h_t(:, sample_idx) = h_t
-    diagnostics%storage(:, sample_idx) = h_new - h0
+    diagnostics%storage(:, sample_idx) = h_new - h_0
     diagnostics%storage_picard(:, sample_idx) = storage_change_picard
     diagnostics%face_in(:, sample_idx) = q_face_step_new(1:size(h_new))
     diagnostics%face_out(:, sample_idx) = q_face_step_new(2:size(h_new)+1)
@@ -457,7 +458,7 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
     diagnostics%h_e(sample_idx) = h_e_pond + h_e_soil_used
     diagnostics%h_inf(sample_idx) = q_face_step_new(1)
     diagnostics%h_rain(sample_idx) = h_inf_pot
-    diagnostics%soil_change(sample_idx) = sum(h_new - h0)
+    diagnostics%soil_change(sample_idx) = sum(h_new - h_0)
     diagnostics%soil_change_picard(sample_idx) = soil_change_picard
     diagnostics%pond_change(sample_idx) = h_pond_new - h_pond0
     diagnostics%surface_in(sample_idx) = h_inf_pot
@@ -469,13 +470,13 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h0,
 
 end subroutine store_iteration_diagnostics
 
-subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0, diagnostics, &
+subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h_0, diagnostics, &
                                    & diff_h_lyr, diff_p, total_balance_residual, total_balance_residual_picard, &
                                    & h_new, h_res, is_stable)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, cell, iter_last
-    real(rk), intent(in) :: dt_hr, h0(:), diff_h_lyr(:), diff_p, total_balance_residual
+    real(rk), intent(in) :: dt_hr, h_0(:), diff_h_lyr(:), diff_p, total_balance_residual
     real(rk), intent(in) :: total_balance_residual_picard, h_new(:), h_res(:)
     type(iteration_diagnostics_buffer), intent(in) :: diagnostics
     logical, intent(in) :: is_stable
@@ -486,7 +487,7 @@ subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h0,
     do sample_idx = 1, diagnostics%sample_count
         call print_iterations_log(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
                                 & diagnostics%h_new(:, sample_idx), diagnostics%h_old(:, sample_idx), &
-                                & h0,                                                                     &
+                                & h_0,                                                                     &
                                 & diagnostics%q_perc(:, sample_idx), diagnostics%h_t(:, sample_idx), &
                                 & diagnostics%h_e(sample_idx), diagnostics%h_inf(sample_idx),         &
                                 & diagnostics%h_rain(sample_idx))

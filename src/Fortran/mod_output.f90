@@ -40,12 +40,12 @@ type(output_file), allocatable :: files(:) ! accessible throughout the module
 
 contains
 
-subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h0, h_perc, &
+subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h_0, h_perc, &
                               & h_t, h_e, h_inf_pond, h_rain)
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, i, cell
     real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: h_new(:), h_old(:), h0(:), h_perc(:), h_t(:)
+    real(rk), intent(in) :: h_new(:), h_old(:), h_0(:), h_perc(:), h_t(:)
     real(rk), intent(in) :: h_e, h_inf_pond, h_rain
     integer :: unit, lyr_n
 
@@ -58,7 +58,7 @@ subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h0
              & '",",F10.4,",",F10.4,",",F10.4,",",F10.4,",",F10.4,' // &
              & '",",F10.4,",",F10.4)') &
              & date, hr, step, dt_hr, i, cell, lyr_n, h_new(lyr_n), h_old(lyr_n), &
-             & h0(lyr_n), h_perc(lyr_n), h_t(lyr_n), h_e, h_inf_pond, h_rain
+             & h_0(lyr_n), h_perc(lyr_n), h_t(lyr_n), h_e, h_inf_pond, h_rain
     end do
 end subroutine print_iterations_log
 
@@ -190,7 +190,7 @@ subroutine gather_output_info(cell_i, files_list)
 
     name = 'iterations_log.txt'
     cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
-           &                     'Layer', 'h_new', 'h_old', 'h0', 'h_perc', 'h_t',       &
+           &                     'Layer', 'h_new', 'h_old', 'h_0', 'h_perc', 'h_t',       &
            &                     'h_e', 'h_inf_pond', 'h_rain'                            ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
