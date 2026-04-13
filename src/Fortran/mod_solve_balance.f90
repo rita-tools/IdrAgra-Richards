@@ -307,8 +307,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                        & bal_residual_tot, total_balance_residual_picard                               )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
-        call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, &
-                                 & diff_h_lyr, diff_p, diff_b, is_stable                   )
+        call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, diff_h_lyr, diff_p, diff_b, is_stable)
         if (is_stable) exit
 
         ! Refines the time-step before reaching pars%n_iterations if the solution isn't converging fast enough

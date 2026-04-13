@@ -21,7 +21,8 @@ integer, parameter :: rk = c_double ! former 'kind(1.0D0)'
 real(rk), parameter :: no_value = -9999._rk ! useful in merge() statements when arguments "must be the same type and kind"
 integer, parameter :: no_value_i = -9999
 real(rk), parameter :: pi = acos(-1._rk)
-real(rk), parameter :: tiny_rk = tiny(1._rk) ! smallest positive number of the rk kind, used to avoid division by zero
+real(rk), parameter :: tiny_rk = tiny(1._rk) * 10000._rk ! Arbitrarily small positive number of the rk kind, used to avoid division by zero
+                                                         ! (Simply using tiny(1._rk) can cause overflow, e.g. 100/tiny(1._rk) gives an overflow error (it produces a number larger than huge(1._rk). By using 10000 we are safe up to 10000/tiny(1._rk))
 
 ! Ensures the value is a positive number. Replaces it with tiny if it's zero or negative. Useful to avoid division by zero.
 interface positive
