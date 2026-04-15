@@ -101,7 +101,7 @@ call finalize_standalone()
 contains
 
 subroutine initialize_standalone()
-    character(len=32) :: options_file
+    character(len=64) :: options_file
 
     print *, ''
     print *, "======================================================================="

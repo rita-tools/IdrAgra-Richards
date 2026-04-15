@@ -37,26 +37,26 @@ type file_paths
     character(len=128) :: land_fold  ! Path to the land use input folder   (from wd)
     character(len=128) :: weath_fold ! Path to the weather input folder    (from wd)
 
-    character(len=32) :: hum_max  ! max humidity filename (located in weath_fold)
-    character(len=32) :: hum_min  ! min humidity filename (located in weath_fold)
-    character(len=32) :: rad      ! radiation filename (located in weath_fold)
-    character(len=32) :: rain     ! precipitation filename (located in weath_fold)
-    character(len=32) :: temp_max ! max temperature filename (located in weath_fold)
-    character(len=32) :: temp_min ! min temperature filename (located in weath_fold)
-    character(len=32) :: wind     ! wind speed filename (located in weath_fold)
+    character(len=64) :: hum_max  ! max humidity filename (located in weath_fold)
+    character(len=64) :: hum_min  ! min humidity filename (located in weath_fold)
+    character(len=64) :: rad      ! radiation filename (located in weath_fold)
+    character(len=64) :: rain     ! precipitation filename (located in weath_fold)
+    character(len=64) :: temp_max ! max temperature filename (located in weath_fold)
+    character(len=64) :: temp_min ! min temperature filename (located in weath_fold)
+    character(len=64) :: wind     ! wind speed filename (located in weath_fold)
 
-    character(len=32) :: soil_db  ! Name of the soil profiles database file (located in soil_fold)
-    character(len=32) :: land_db  ! Name of the landuse database file (located in land_fold)
-    character(len=32) :: cell_info! Name of the file in which information for each simulation cell is found (located in the wd)
-    character(len=32) :: dtbls    ! Name of the decision tables file (located in wd)
+    character(len=64) :: soil_db  ! Name of the soil profiles database file (located in soil_fold)
+    character(len=64) :: land_db  ! Name of the landuse database file (located in land_fold)
+    character(len=64) :: cell_info! Name of the file in which information for each simulation cell is found (located in the wd)
+    character(len=64) :: dtbls    ! Name of the decision tables file (located in wd)
 
-    character(len=32) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
-    character(len=32) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
-    character(len=32) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
-    character(len=32) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
+    character(len=64) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
+    character(len=64) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
+    character(len=64) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
+    character(len=64) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
 
     character(len=128) :: wtab_fold ! Path to the water table input folder (from wd)
-    character(len=32) :: wtable     ! Name of the water table depth file (located in wtab_fold)
+    character(len=64) :: wtable     ! Name of the water table depth file (located in wtab_fold)
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
@@ -68,7 +68,7 @@ end type
 
 type simulation_options
     ! read in input
-    character(len=32) :: proj_name = ''     ! name of the project
+    character(len=64) :: proj_name = ''     ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     type(date) :: start_date, end_date      ! simulation start and end dates
     type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
@@ -100,7 +100,7 @@ type command_line_arguments
     logical :: preview         ! Prints all parameters on screen after finishing initialization
     logical :: reckless        ! Overwrites output directory without asking the user for confirmation
     logical :: custom_filename ! Reads arg%options_file instead of "idragra_parameters.txt"
-    character(len=32) :: options_file
+    character(len=64) :: options_file
 end type
 type(command_line_arguments) :: arg !GLOBAL VARIABLE!
 
@@ -109,7 +109,7 @@ contains
 ! Reads command-line arguments
 subroutine look_for_command_arguments()
     integer :: i = 0, ios = 0
-    character(len=32) :: argument
+    character(len=64) :: argument
 
     ! Assumes that there are no arguments by default
     arg%verbose = .false.; arg%succint = .false.; arg%reckless = .false.
@@ -209,7 +209,7 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
 
     character(len=512) :: line, full_path
     character(len=256) :: val, comment
-    character(len=32) :: label, main_folder_name
+    character(len=64) :: label, main_folder_name
     character(len=10) :: date_string
     integer :: ios, line_n = 0, unit, n_contr_cells
 
