@@ -214,8 +214,8 @@ subroutine gather_output_info(cell_i, files_list)
         if (is_control_cell(c)) then
 
             name = ('pheno_' // itoa(c) // '.csv')
-            cols = [character(len=32) :: 'DoS', 'date', 'is_growing', 'crop id', 'GDD', 'height (m)', &
-                &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                           ]
+            cols = [character(len=32) :: 'DoS', 'date', 'ET0 (mm)', 'is_growing', 'crop id', 'GDD', 'height (m)', &
+                &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                                       ]
             call append_output_file_info(files_list, name, cols)
 
             name = ('moisture_' // itoa(c) // '.csv')
@@ -402,10 +402,11 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
     end do
 end subroutine write_balance
 
-subroutine write_control_cell_pheno(dos, date, crop_ts)
+subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(in) :: crop_ts
+    real(rk), intent(in) :: et0_day(:)
     integer :: cell, i
     character(len=32), allocatable :: val(:)
     do i = 1, size(opts%control_cells)
@@ -413,6 +414,7 @@ subroutine write_control_cell_pheno(dos, date, crop_ts)
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                           ! day of simulation
         val = add_to_array(val, date)                          ! date
+        val = add_to_array(val, et0_day(cell))                 ! daily reference ET
         val = add_to_array(val, crop_ts%is_growing(dos, cell)) ! is the crop growing?
         val = add_to_array(val, crop_ts%id(dos, cell))         ! crop id
         val = add_to_array(val, crop_ts%gdd(dos, cell))        ! growing degree days

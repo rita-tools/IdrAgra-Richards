@@ -513,7 +513,7 @@ subroutine pass_outputs(d, date)
     end if
 
     call write_balance(d, date, soil(:), w_ts, h_irr_day, cell(:)%soil_id)
-    call write_control_cell_pheno(d, date, c_ts)
+    call write_control_cell_pheno(d, date, c_ts, et0)
     call write_control_cell_moisture(d, date, soil(:))
     call timer_stop_add(timer_clock_start, pass_outputs_time_s)
 end subroutine pass_outputs

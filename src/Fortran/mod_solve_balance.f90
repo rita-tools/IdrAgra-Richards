@@ -608,7 +608,7 @@ subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff
 end subroutine update_smart_refine_suggestion
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
-                          & h_e_pond, h_pond_after_evap, pond_time_frac)
+                          & h_e_pond, h_pond_after_evap, pond_time_frac     )
 
     real(rk), intent(in) :: h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
@@ -635,7 +635,7 @@ end subroutine update_pond_evap
 !       The first one should be called at the beginning of the day; the second at the end or during the hourly loop
 !       But: decision table weir height should be able to affect the max pond height used in the second part... so maybe keeping them together is better after all
 subroutine drain_pond(slope, cell_area, h_pond, h_drain,                            &!<--actual input/outputs
-                     & dtbl_args, cell, date, c_id, s_id, irr_method, et_frac, p_raw)!<--needed for consult_decision_table()
+                    & dtbl_args, cell, date, c_id, s_id, irr_method, et_frac, p_raw)!<--needed for consult_decision_table()
     real(rk), intent(in) :: slope, p_raw, cell_area, dtbl_args(:)
     integer, intent(in) :: cell, c_id, s_id, irr_method
     real(rk), dimension(:), intent(in) :: et_frac
@@ -651,13 +651,13 @@ subroutine drain_pond(slope, cell_area, h_pond, h_drain,                        
     h_pond_max = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, irr_db(irr_method)%h_pond_max /= no_value)
 
     call consult_decision_table('drain_pond', dtbl_args, cell, date,                                     &
-                                weir_is_open, out1=weir_height, out2=h_drain_cap,                        &
-                                c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
+                              & weir_is_open, out1=weir_height, out2=h_drain_cap,                        &
+                              & c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
 
     if (weir_is_open) then
         if (weir_height < 0._rk .or. weir_height == no_value .or. weir_height > h_pond_max) then
             call loge("Weir height specified in decision table ("//ftop(weir_height)//" mm) is invalid."//&
-                     & "It must be between 0 and "//ftop(h_pond_max)//" mm. Double-check your decision table.", date, cell)
+                    & "It must be between 0 and "//ftop(h_pond_max)//" mm. Double-check your decision table.", date, cell)
         end if
         h_pond_max = weir_height
     end if

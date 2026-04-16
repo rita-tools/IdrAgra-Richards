@@ -143,20 +143,20 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
-        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                             &!<-- weather
+        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &!<-- weather
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &!<-- crop
-                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,            &!<-- soil
+                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &!<-- soil
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &!<-- soil
                                   & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &!<-- misc.
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs
 
         ! Solves the balance for the current cell (c) on the current day (d)
-        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                               &!<-- weather
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                   &!<-- crop
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &!<-- soil
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &!<-- fluxes
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &!<-- cell info
-                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                    )!<-- misc.
+        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                   &!<-- weather
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),         &!<-- crop
+                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,    &!<-- soil
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept, &!<-- fluxes
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,    &!<-- cell info
+                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                          )!<-- misc.
 
     end do cell_by_cell
 
@@ -179,7 +179,7 @@ subroutine pass_outputs(d, date, soil_id)
     end if
 
     call write_balance(d, date, soil(:), w_ts, h_irr_day, soil_id)
-    call write_control_cell_pheno(d, date, c_ts)
+    call write_control_cell_pheno(d, date, c_ts, et0)
     call write_control_cell_moisture(d, date, soil(:))
 end subroutine pass_outputs
 
