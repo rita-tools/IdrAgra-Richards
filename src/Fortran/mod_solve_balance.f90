@@ -335,12 +335,48 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     call write_failure_diagnostics(date, hr, step, dt_hr, cell, min(iteration, pars%n_iterations), h_0, diagnostics,           &
                                  & diff_h_lyr, diff_p, bal_residual_tot, total_balance_residual_picard, h_new, h_res, is_stable)
 
+    if (.not. is_stable) then
+        ! Saturated layers can keep extreme pressure heads without changing water content.
+        ! If we must carry an unstable substep forward, re-anchor psi to h before storing fluxes/state.
+        call stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                    &
+                                            & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,       &
+                                            & h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink,      &
+                                            & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new,  &
+                                            & bal_residual_lyr, bal_residual_tot                             )
+    end if
+
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
 end subroutine iterate_profile_balance
+
+subroutine stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                  &
+                                          & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,      &
+                                          & q_top_supply, use_head_bottom, z_wt, h_sink,                  &
+                                          & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new, &
+                                          & balance_residual_lyr, total_balance_residual                  )
+
+    real(rk), intent(in) :: dt_hr, thickness(:), z_mid(:), k_sat(:), h_0(:)
+    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: h_sink(:)
+    integer, intent(in) :: s_id
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(inout) :: h_new(:), psi_new(:), head_new(:), k_new(:), q_face_step_new(:), h_pond_new
+    real(rk), intent(inout) :: balance_residual_lyr(:), total_balance_residual
+
+    real(rk) :: global_residual_dummy, resid_tolerance_dummy
+
+    call initialize_pressure_head(s_id, h_new, thickness, psi_new)
+    call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
+    call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat,           &
+                              & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
+                              & use_head_bottom, z_wt, h_sink, q_face_step_new, balance_residual_lyr, &
+                              & total_balance_residual, global_residual_dummy, resid_tolerance_dummy  )
+    h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
+
+end subroutine stabilize_unstable_substep_state
 
 subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
                                    & h_pond_sub0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr,           &
