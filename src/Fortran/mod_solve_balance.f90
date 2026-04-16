@@ -38,7 +38,7 @@ contains
 ! solves soil balance for a single cell in a single day
 subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--weather
                             & c_id, kc_b, lai, cn_pheno,                   &!<--crop
-                            & s_id, h_pond, fw, fe, lyr,                   &!<--soil
+                            & s_id, h_pond, fw, fe, h_de, lyr,             &!<--soil
                             & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
                             & slope, irr_method, cell_area, wtable_z,      &!<--cell info
                             & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<--other
@@ -46,7 +46,7 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     character(len=10), intent(in) :: date
     real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, wtable_z, dlh
     integer, intent(in) :: c_id, s_id, irr_method, cell
-    real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr
+    real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr, h_de
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24
     real(rk), intent(out) :: h_runoff, h_intercept_day
@@ -106,6 +106,8 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
                                        ! (the drainage is assumed to happen right at the start of the day; after draining, rain/irrigation can infiltrate/runoff as usual)
                                        ! future: this kinda works for rice paddies, but maybe not for a very steep slope with fast drainage, where an hourly approach would be better
 
+    call update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, lyr(1)%h_t_24, lyr(1)%h_perc_24)
+
     ! Spreads daily values into hourly ones
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
     h_rain_24 = to_hourly_rain(h_rain_net)
@@ -115,20 +117,21 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
     hour_by_hour: do hr = 1, 24
 
-        call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b, &
-                                 & kc_max, p_raw, few, wtable_z, h_pond, lyr(:), h_e_24(hr), h_inf_24(hr)  )
+        call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,     &
+                                 & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr))
 
     end do hour_by_hour
 
 end subroutine solve_cell_balance
 
-subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,        &
-                               & kc_max, p_raw, few, wtable_z, h_pond, lyr, h_e, h_inf)
+subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,              &
+                               & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr, h_e, h_inf)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell, s_id
     real(rk), intent(in) :: h_inf_pot, h_et0, kc_b, kc_max, p_raw, few, wtable_z
     real(rk), intent(inout) :: h_pond
+    real(rk), intent(in) :: h_de
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(out) :: h_e, h_inf
 
@@ -168,9 +171,9 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         next_hr_fracs = hr_fracs + 1
 
         do step = 1, hr_fracs
-            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,        &
-                                       & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,       &
-                                       & h_pond, lyr(:), h_e, h_inf, is_stable, step_suggested_hr_fracs)
+            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,              &
+                                       & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,             &
+                                       & h_pond, h_de, lyr(:), h_e, h_inf, is_stable, step_suggested_hr_fracs)
 
             if (.not. is_stable) then
                 if (hr_fracs < pars%max_hr_frac) then
@@ -195,15 +198,16 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
 end subroutine solve_profile_balance
 
-subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,          &
-                                 & h_inf_pot, h_et0, kc_b, kc_max, p_raw, few,                     &
-                                 & h_pond, lyr, h_e_hour, h_inf_hour, is_stable, suggested_hr_fracs)
+subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,                &
+                                 & h_inf_pot, h_et0, kc_b, kc_max, p_raw, few,                           &
+                                 & h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable, suggested_hr_fracs)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, step, hr_fracs, s_id
     real(rk), intent(in) :: dt_hr, wtable_z, h_inf_pot, h_et0, kc_b, kc_max, p_raw, few
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour
+    real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
     integer, intent(out) :: suggested_hr_fracs
 
@@ -274,9 +278,9 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     Picard: do iteration = 1, max(pars%n_iterations, 1)
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
-        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                     & h_pond_sub0, h_pond_mean, h_mean, h_0, h_res, lyr, h_e_pond,      &
-                                     & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
+        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot,      &
+                                     & h_pond_sub0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr,               &
+                                     & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink)
 
         ! Evaluates the _old soil state, computing the residual baseline used later to accept or reject updates
         ! Asks: how well does the current state match Darcy's law?
@@ -339,28 +343,29 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 end subroutine iterate_profile_balance
 
 subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                   & h_pond_sub0, h_pond_mean, h_eval, h_0, h_res, lyr, h_e_pond,       &
-                                   & h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink          )
+                                   & h_pond_sub0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr,           &
+                                   & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_et0, kc_b, kc_max, p_raw, few
-    real(rk), intent(in) :: h_inf_pot, h_pond_sub0, h_pond_mean, h_eval(:), h_0(:), h_res(:)
+    real(rk), intent(in) :: h_inf_pot, h_pond_sub0, h_pond_mean, h_de, h_eval(:), h_0(:), h_res(:)
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
     real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
 
     integer :: i
-    real(rk) :: k_stress
+    real(rk) :: k_stress, h_de_eval
 
     ! --- Evaporation ---
     call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
-    
+
     ! Infiltration joins the residual pond storage only after pond evaporation has been accounted for (to not overestimate evaporation)
     ! We let Richards decide whether to infiltrate it fully or partially, without having to switch between two different regimes (i.e. infiltration with or without ponding)
     h_pond_after_evap = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
-    h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_eval(1), few, s_id, kc_max, h_et0)
+    h_de_eval = h_de
+    h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_de_eval, few, s_id, kc_max, h_et0)
 
     ! --- Transpiration ---
     do i = 1, size(h_0)
@@ -567,6 +572,17 @@ subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new,
 
 end subroutine finalize_substep_state
 
+subroutine update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, h_t_24, h_perc_24)
+    real(rk), intent(inout) :: h_de
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: h_e_24(24), h_inf_24(24), h_t_24(24), h_perc_24(24)
+    real(rk) :: h_perc_out
+
+    h_perc_out = sum(max(h_perc_24, 0._rk))
+    h_de = h_de + sum(h_e_24) + sum(h_t_24) + h_perc_out - sum(h_inf_24)
+    h_de = min(soil_db(s_id)%tew, max(0._rk, h_de))
+end subroutine update_evap_depletion
+
 subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
     integer, intent(in) :: iteration, hr_fracs
     real(rk), intent(in) :: prev_diff_b, diff_b
@@ -598,7 +614,7 @@ subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff
 
     if ((rho_iter >= 0.995_rk .and. diff_b > 2._rk * pars%h_converg) .or. &
         predicted_iterations > remaining_iterations + 2._rk) then
-        refine_ratio = max(2._rk, sqrt(diff_b / max(pars%h_converg, tiny(1._rk))))
+        refine_ratio = max(2._rk, sqrt(diff_b / pars%h_converg))
         suggested_hr_fracs = min(pars%max_hr_frac,                          &
                                & max(suggested_hr_fracs + 1,               &
                                & ceiling(suggested_hr_fracs * refine_ratio)))

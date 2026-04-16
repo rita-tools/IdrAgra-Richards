@@ -269,8 +269,6 @@ subroutine set_initial_moisture_condition()
     c = 0
     do while (c < opts%tot_cells)
         c = c + 1
-        soil(c)%h_pond = 0.0
-        soil(c)%fw = 1.0_rk
 
         if (opts%needs_warmup .or. trim(paths%init_condition) == '') then
             if (first_iteration) then
@@ -480,19 +478,19 @@ subroutine run_one_day(doy, year)
         call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
         call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average)
 
-        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                             &
+        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &
-                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,            &
+                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &
                                   & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &
                                   & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )
 
-        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                               &
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                   &
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,              &
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,          &
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,              &
-                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                    )
+        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                    &
+                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,               &
+                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )
     end do
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date)

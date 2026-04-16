@@ -78,29 +78,21 @@ pure function get_exposed_fraction(kc_max, kc_b, h) result(f_exposed)
     f_exposed = 1._rk - f_covered ! todo: in Allen et al. (2005) it is stated that f_exposed should, "for numerical stability, have limits of [0.01–1]". Implement? Same for wet fraction.
 end function get_exposed_fraction
 
-! todo: review everything
-pure function evaporate(kc_b, h_lyr, few, id, kc_max, h_et0) result(h_e)
-    real(rk), intent(in) :: kc_b, h_lyr, kc_max, h_et0, few
+pure function evaporate(kc_b, h_de, few, id, kc_max, h_et0) result(h_e)
+    real(rk), intent(in) :: kc_b, h_de, kc_max, h_et0, few
     integer, intent(in) :: id
-    real(rk) :: h_e, kr, t_fc, t_res, thickness, ke, tew, rew, h_de, h_fc
-    ! REW and TEW follow FAO 56 definition. Unlike in v2, they DO NOT represent the total water content at a certain humidity.
-    ! To avoid confusion, here the "h_" prefix is omitted (as in FAO56), although in both cases the unit is mm of water.
-    thickness = soil_db(id)%thickness(1)
-    t_fc = soil_db(id)%t_fc(1)
-    t_res = soil_db(id)%t_res(1)
-    tew = (t_fc - t_res) * thickness ! v2 used 0.5*t_wp instead of t_res (following FAO's approach, but that's just because FAO56 assumes we don't have t_res) (FAO56 eq. 73)
-                                     ! if t_res>0.5*t_wp, using t_res ensures evaporation doesn't happen below residual water content.
-    rew = tew * 0.4                                   ! IdrAgra_v2 approach. todo? doublecheck
-!    rew = -0.0108 * TEW ** 2 + 0.9227 * TEW - 4.4699 ! IdrAgraTools approach. Source? Consider implementing.
-    h_fc = t_fc * thickness
+    real(rk) :: h_e, kr, ke, tew, rew, h_de_eff
 
-    if (h_lyr >= h_fc - rew) then
-        kr = 1.0
-    else if (h_lyr > h_fc - tew) then
-        h_de = h_fc - h_lyr ! depletion from field capacity
-        kr = (tew - h_de)/(tew - rew) ! FAO 56 eq. 74
+    tew = soil_db(id)%tew
+    rew = soil_db(id)%rew
+    h_de_eff = min(tew, max(0._rk, h_de))
+
+    if (h_de_eff <= rew) then
+        kr = 1._rk
+    else if (h_de_eff < tew) then
+        kr = (tew - h_de_eff)/(tew - rew) ! FAO 56 eq. 74
     else ! tew completely depleted
-        kr = 0.0
+        kr = 0._rk
     end if
 
 !    ke = min(kr * (kc_max - kcb), few * kc_max) ! FAO56 eq. 71.

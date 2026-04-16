@@ -33,6 +33,8 @@ type soil_properties_database
     integer :: id
     integer :: num_layers                            ! number of layers in the profile.
     integer :: cn_group                              ! used in CN table. A=1, B=2, C=3, D=4.
+    real(rk) :: tew = 0._rk                         ! total evaporable water in the first layer (mm)
+    real(rk) :: rew = 0._rk                         ! readily evaporable water in the first layer (mm)
     real(rk), allocatable :: thickness(:)            ! thickness of the layer (mm).
     real(rk), allocatable :: k_sat(:)                ! saturated hydraulic conductivity (mm/h).
     real(rk), allocatable :: t_sat(:)                ! volumetric water content (-) at saturation.
@@ -821,7 +823,7 @@ end subroutine read_crop_file
 ! Fills missing (i.e. not provided in input) van Genuchten n, m and alpha parameters.
 subroutine fill_missing_soil_params(db)
     type(soil_properties_database), intent(inout) :: db(:)
-    real(rk) :: k_sat, t_sat, t_fc, t_res
+    real(rk) :: k_sat, t_sat, t_fc, t_wp, t_res
     real(rk) :: se_fc, psi_fc_mm
     integer  :: p, ly, n_done, m_done, a_done, l_done
     real(rk), parameter :: g_mps2 = 9.80665_rk
@@ -838,6 +840,7 @@ subroutine fill_missing_soil_params(db)
             k_sat = db(p)%k_sat(ly)
             t_sat = db(p)%t_sat(ly)
             t_fc  = db(p)%t_fc(ly)
+            t_wp  = db(p)%t_wp(ly)
             t_res = db(p)%t_res(ly)
 
             ! n is basically needed; here we just assign a reference value which is better than nothing but not recommended
@@ -865,6 +868,9 @@ subroutine fill_missing_soil_params(db)
                 l_done = l_done + 1
             end if
         end do
+
+        db(p)%tew = max(0._rk, (db(p)%t_fc(1) - max(0.5_rk * db(p)%t_wp(1), db(p)%t_res(1))) * db(p)%thickness(1))
+        db(p)%rew = db(p)%tew * 0.4_rk
     end do
 
     if (arg%verbose) then

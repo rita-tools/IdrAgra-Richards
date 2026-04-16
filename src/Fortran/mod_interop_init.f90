@@ -160,8 +160,6 @@ subroutine set_initial_moisture_condition(soil_stat, cell_info)
     c = 0
     do while (c < opts%tot_cells) ! alternative to do c=1, options%tot_cells to allow c=c-1 within loop
         c = c + 1
-        soil_stat(c)%h_pond = 0.0
-        soil_stat(c)%fw = 1 ! todo: it seems that setting a low value here reduces evaporation throughout the simulation. Investigate!
 
         if (opts%needs_warmup .or. trim(paths%init_condition) == '') then ! <-- default condition
 

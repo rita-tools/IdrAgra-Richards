@@ -151,12 +151,12 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
                                   & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs
 
         ! Solves the balance for the current cell (c) on the current day (d)
-        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                   &!<-- weather
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),         &!<-- crop
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%lyr,    &!<-- soil
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept, &!<-- fluxes
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,    &!<-- cell info
-                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                          )!<-- misc.
+        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &!<-- weather
+                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                    &!<-- crop
+                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &!<-- soil
+                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &!<-- fluxes
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,               &!<-- cell info
+                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )!<-- misc.
 
     end do cell_by_cell
 

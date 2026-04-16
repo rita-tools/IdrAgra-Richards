@@ -93,10 +93,10 @@
 
       // Build with: make standalone debug=1
       "program": "${workspaceFolder}/idragra_standalone.exe",
-      "cwd": "${workspaceFolder}",
+      "cwd": "C:/Users/Soffi/Desktop/risaia_v3", // "C:/Users/Soffi/Desktop/risaia_v3" "${workspaceFolder}"
       "args": ["-r", "-v"],
       "stopAtEntry": false,
-      "externalConsole": false,
+      "externalConsole": true,
 
       "environment": [
         { "name": "CHERE_INVOKING", "value": "1" },
