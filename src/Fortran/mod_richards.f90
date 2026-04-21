@@ -2,18 +2,15 @@ module mod_richards
 use mod_settings, only: pars
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
-use mod_logger, only: loge
+use mod_logger, only: loge, logw, logi
 use mod_soil, only: mvg_state_from_cached, get_modif_vg_slope, soil_sat_drainage_capacity
 implicit none
 private
-public :: build_hydraulic_state, build_soil_fluxes, &
-          & assemble_linear_system, solve_richards,                                   &
-          & evaluate_current_state, damp_richards_solution,                                        &
-          & compute_water_balance_residuals,                                                                &
-          & compute_modified_picard_balance_residuals, update_psi,                                          &
-          & compute_storage_slope
+public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
+        & damp_richards_solution, compute_water_balance_residuals, compute_modified_picard_balance_residuals, update_psi, &
+        & compute_storage_slope
 
-real(rk), parameter :: psi_iface_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
+real(rk), parameter :: psi_face_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
 
 contains
 
@@ -88,8 +85,8 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean,
     real(rk), intent(out) :: q_face(:)
 
     integer :: i, nly
-    real(rk) :: delta_z, dist_bot, k_face, psi_bot, w_press
-    real(rk) :: psi_top, lambda_up, grav_up
+    real(rk) :: delta_z, k_face, psi_bot
+    real(rk) :: psi_top, lambda_up, lambda_dn, grav_up, grav_dn
 
     nly = size(head)
 
@@ -111,15 +108,9 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean,
     end do
 
     ! q_face(nly+1): from layer nly to bottom boundary (out of the profile)
-    if (use_head_bottom) then
-        dist_bot = abs(z_mid(nly) - z_wt)
-        q_face(nly+1) = k_node(nly) * (head(nly) - z_wt) / positive(dist_bot)
-    else
-        dist_bot = 0.5_rk * thickness(nly)
-        psi_bot = head(nly) - z_mid(nly)
-        w_press = sat_transition_weight(psi_bot)
-        q_face(nly+1) = k_node(nly) + w_press * k_node(nly) * psi_bot / dist_bot
-    end if
+    psi_bot = head(nly) - z_mid(nly)
+    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi_bot, k_node(nly), k_sat(nly), &
+                             & use_head_bottom, z_wt, lambda_dn, grav_dn, q_face(nly+1))
 
 end subroutine build_soil_fluxes
 
@@ -152,13 +143,61 @@ subroutine solve_richards(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, storag
     real(rk) :: a(size(h_0)), b(size(h_0)), c(size(h_0)), rhs(size(h_0))
 
     ! Obtains the a, b, c and rhs coefficients of the system
-    call assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, storage_slope,    &
+    call assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, storage_slope,   &
                               & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs)
 
     ! Solves the system to get the new state
+    call ensure_system_is_solvable(a, b, c, rhs, psi)
     call solve_tridiagonal(a, b, c, rhs, psi_richards)
 
 end subroutine solve_richards
+
+subroutine ensure_system_is_solvable(a, b, c, rhs, psi_ref)
+    real(rk), intent(inout) :: a(:), b(:), c(:), rhs(:)
+    real(rk), intent(in) :: psi_ref(:)
+
+    integer :: i, n
+    real(rk) :: scale, tol
+    logical :: is_gauge_singular
+
+    n = size(b)
+    scale = max(1._rk, maxval(abs(a) + abs(b) + abs(c)))
+    tol = sqrt(epsilon(1._rk)) * scale
+
+    ! If every row sum is ~0, the matrix behaves like a pure conductance
+    ! Laplacian with no Dirichlet-like anchor: only head differences are
+    ! determined, so the absolute psi level has a constant-offset nullspace.
+    is_gauge_singular = .true.
+
+    if (n == 1) then
+        is_gauge_singular = abs(b(1)) <= tol
+    else
+        if (abs(b(1) + c(1)) > tol) is_gauge_singular = .false.
+
+        do i = 2, n-1
+            if (abs(a(i) + b(i) + c(i)) > tol) then
+                is_gauge_singular = .false.
+                exit
+            end if
+        end do
+
+        if (is_gauge_singular) then
+            if (abs(a(n) + b(n)) > tol) is_gauge_singular = .false.
+        end if
+    end if
+
+    if (.not. is_gauge_singular) return
+
+    ! Fix the gauge by pinning the first node to the previous iterate. This
+    ! removes the nullspace without altering the physically relevant head
+    ! differences in the fully saturated / zero-capacity corner case.
+    call logw("Richards solver detected a fully saturated zero-storage state with no fixed head reference. &
+             &To prevent numerical failure, the first layer's pressure head is fixed to its previous value for this iteration.")
+    a(1) = 0._rk
+    b(1) = 1._rk
+    c(1) = 0._rk
+    rhs(1) = psi_ref(1)
+end subroutine ensure_system_is_solvable
 
 subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, storage_slope,    &
                                 & h_pond_mean, h_inf_pot, use_head_bottom, z_wt, sink, a, b, c, rhs)
@@ -174,7 +213,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
                                     ! Can be thought of as the unbalance in the water balance that we are trying to correct by updating psi.
                                     ! It is known, i.e. it doesn't depend on the unknown new state (psi_richards)
     integer :: i, nly
-    real(rk) :: delta_z_up, delta_z_dn, dist_bot, head_top_iter, w_press, k_top_face
+    real(rk) :: delta_z_up, delta_z_dn, head_top_iter, k_top_face
     real(rk) :: lambda_up, lambda_dn ! [/hr] Conductances in the top and bottom interfaces of a layer.
                                      ! They quantify how strongly the fluxes through those interfaces depend on head gradients.
     real(rk) :: grav_up, grav_dn ! Pressure-independent contributions to the fluxes in the top and bottom interfaces of a layer.
@@ -194,16 +233,8 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
             grav_up = 0._rk
         end if
 
-        if (use_head_bottom) then
-            dist_bot = abs(z_mid(1) - z_wt)
-            lambda_dn = k(1) / positive(dist_bot)
-            grav_dn = lambda_dn * (z_mid(1) - z_wt)
-        else
-            dist_bot = 0.5_rk * thickness(1)
-            w_press = sat_transition_weight(psi(1))
-            lambda_dn = w_press * k(1) / dist_bot
-            grav_dn = k(1)
-        end if
+        call bottom_boundary_terms(thickness(1), z_mid(1), psi(1), k(1), k_sat(1), &
+                                 & use_head_bottom, z_wt, lambda_dn, grav_dn)
 
         b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
         rhs(1) = h_0(1) - h(1) + storage_slope(1) * psi(1) - sink(1) + dt_hr * (grav_up - grav_dn)
@@ -252,16 +283,8 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
                           & psi(nly-1), psi(nly)) / delta_z_up
     grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
 
-    if (use_head_bottom) then
-        dist_bot = abs(z_mid(nly) - z_wt)
-        lambda_dn = k(nly) / positive(dist_bot)
-        grav_dn = lambda_dn * (z_mid(nly) - z_wt)
-    else
-        dist_bot = 0.5_rk * thickness(nly)
-        w_press = sat_transition_weight(psi(nly))
-        lambda_dn = w_press * k(nly) / dist_bot
-        grav_dn = k(nly)
-    end if
+    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi(nly), k(nly), k_sat(nly), &
+                             & use_head_bottom, z_wt, lambda_dn, grav_dn)
 
     a(nly) = -dt_hr * lambda_up
     b(nly) = storage_slope(nly) + dt_hr * (lambda_up + lambda_dn)
@@ -361,7 +384,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     accepted_step = .false.
     best_balance_norm = huge(1._rk)
 
-    omega_max = min(1._rk, max(0.05_rk, pars%psi_relax))
+    omega_max = pars%psi_relax
 
     ! Drying / redistribution without ponding is usually only mildly nonlinear.
     ! In that regime a fixed strong under-relaxation can slow Picard convergence
@@ -523,16 +546,6 @@ subroutine compute_modified_picard_balance_residuals(h_0, h_old, psi_old, psi_ne
 
 end subroutine compute_modified_picard_balance_residuals
 
-pure real(rk) function harmonic_k(k1, k2, d1, d2)
-    real(rk), intent(in) :: k1, k2, d1, d2
-    harmonic_k = (d1 + d2) / ( d1 / positive(k1) + d2 / positive(k2) )
-end function harmonic_k
-
-pure real(rk) function geometric_k(k1, k2)
-    real(rk), intent(in) :: k1, k2
-    geometric_k = sqrt(max(0._rk, k1) * max(0._rk, k2))
-end function geometric_k
-
 subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top, k_sat_top, &
                                 & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_top)
     real(rk), intent(in) :: thickness_top, z_mid_top, psi_top, k_node_top, k_sat_top
@@ -570,23 +583,69 @@ subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top,
     end if
 end subroutine surface_boundary_terms
 
-pure real(rk) function sat_transition_weight(psi)
-    real(rk), intent(in) :: psi
+! computes:
+! - lambda_dn and grav_dn (used in richards assembly)
+! - q_bot (used when calculating balance residuals)
+! todo: since each caller only needs one of these outputs, consider splitting this into two separate subroutines.
+subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, k_sat_bot, &
+                               & use_head_bottom, z_wt, lambda_dn, grav_dn, q_bot)
+    real(rk), intent(in) :: thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, k_sat_bot, z_wt
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(out) :: lambda_dn, grav_dn
+    real(rk), intent(out), optional :: q_bot
 
-    sat_transition_weight = min(1._rk, max(0._rk, 0.5_rk * (1._rk + psi / psi_iface_blend)))
-end function sat_transition_weight
+    real(rk) :: dist_bot, z_bot_face, psi_bot_face, head_bot, k_face_bot
 
-! todo: is this really needed?
+    if (use_head_bottom) then
+        ! When the prescribed water table is within the profile, apply the corresponding
+        ! total head at the bottom face instead of connecting the last node directly to z_wt.
+        z_bot_face = z_mid_bot - 0.5_rk * thickness_bot
+        head_bot = z_wt
+        psi_bot_face = head_bot - z_bot_face
+        dist_bot = abs(z_mid_bot - z_bot_face)
+
+        k_face_bot = interface_k(k_node_bot, k_sat_bot, 0.5_rk * thickness_bot, 0._rk, psi_bot_node, psi_bot_face)
+
+        lambda_dn = k_face_bot / positive(dist_bot)
+        grav_dn = lambda_dn * (z_mid_bot - head_bot)
+    else
+        ! Free drainage: assumes unitary gradient at the bottom boundary, making flow equal to the conductivity of the last node.
+        ! Note: while allowing positive pressure to increase flow may sound reasonable, this is the most agnostic choice in terms of what lies below the profile
+        !       (i.e., we assume the profile extends further down with the same properties (--> same pressure) as the last layer).
+        !       Additionally, by not using a dist_bot term, we ensure behaviour is the same regardless of the last layer's thickness.
+        lambda_dn = 0._rk
+        grav_dn = k_node_bot
+    end if
+
+    if (present(q_bot)) then
+        q_bot = grav_dn + lambda_dn * psi_bot_node
+    end if
+end subroutine bottom_boundary_terms
+
 pure real(rk) function interface_k(k1, k2, d1, d2, psi1, psi2)
     real(rk), intent(in) :: k1, k2, d1, d2, psi1, psi2
     real(rk) :: w_sat
 
-    ! A hard switch at psi = 0 can make face conductivities jump from one
-    ! iterate to the next when layers hover around saturation. Blend the
-    ! saturated layered-flow harmonic mean with the unsaturated geometric mean
-    ! smoothly across a narrow band around zero pressure head.
+    ! Conductivities have a hard switch at psi = 0 (k stops increasing when psi >= 0).
+    ! This can make the solver struggle to converge when a layer transitions between saturated and unsaturated states (fluxes through its faces might keep oscillating).
+    ! Here, we...
     w_sat = sat_transition_weight(psi1) * sat_transition_weight(psi2)
-    interface_k = w_sat * harmonic_k(k1, k2, d1, d2) + (1._rk - w_sat) * geometric_k(k1, k2)
+
+!    interface_k = w_sat           * (d1 + d2) / (d1/k1 + d2/k2) + & !<-- harmonic mean (dominates when both layers are saturated)
+!                & (1._rk - w_sat) * sqrt(k1*k2)                     !<-- geometric mean (dominates when both layers are dry)
+
+    ! ONLY HARMONIC VERSION:
+    interface_k = (d1 + d2) / (d1/k1 + d2/k2)
 end function interface_k
+
+! Depending on layer state, returns a weight of:
+! 0 when unsaturated;
+! 1 when saturated;
+! between 0 and 1 when in a near-saturation band (-psi_face_blend < psi < psi_face_blend).
+pure real(rk) function sat_transition_weight(psi)
+    real(rk), intent(in) :: psi
+
+    sat_transition_weight = min(1._rk, max(0._rk, 0.5_rk * (1._rk + psi / psi_face_blend)))
+end function sat_transition_weight
 
 end module mod_richards

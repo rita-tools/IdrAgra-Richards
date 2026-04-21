@@ -80,6 +80,7 @@ end subroutine initialize_pressure_head
 ! ---------------- van Genuchten / Mualem-vG wrappers ----------------
 ! `mvg_` denotes the modified van Genuchten form used near saturation, with
 ! the SWAP-style air-entry normalization/splice described above.
+
 pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     real(rk), intent(in) :: psi, alpha, n, m
     real(rk) :: x
@@ -122,32 +123,22 @@ pure real(rk) function vg_psi_from_se(se, alpha, n, m)
     end if
 end function vg_psi_from_se
 
-pure real(rk) function mvg_sc(alpha, n, m)
-    real(rk), intent(in) :: alpha, n, m
-
-    mvg_sc = (1._rk + (alpha * psi_air_entry_mm)**n)**(-m)
-end function mvg_sc
-
-pure real(rk) function mvg_se_from_psi(psi, alpha, n, m)
-    real(rk), intent(in) :: psi, alpha, n, m
-    real(rk) :: sc
+pure real(rk) function mvg_se_from_psi(psi, alpha, n, m, sc)
+    real(rk), intent(in) :: psi, alpha, n, m, sc
 
     if (psi >= -psi_air_entry_mm) then
         mvg_se_from_psi = 1._rk
     else
-        sc = mvg_sc(alpha, n, m)
         mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m) / sc
     end if
 end function mvg_se_from_psi
 
-pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
-    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
-    real(rk) :: sc
+pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, sc)
+    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat, sc
 
     if (psi >= -psi_air_entry_mm) then
         mvg_dtheta_dpsi = 0._rk
     else
-        sc = mvg_sc(alpha, n, m)
         mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / sc
     end if
 end function mvg_dtheta_dpsi
@@ -195,11 +186,11 @@ pure subroutine cubic_hermite_value(x, x1, x2, y1, dy1, y2, dy2, y)
     y = h00 * y1 + h10 * dx * dy1 + h01 * y2 + h11 * dx * dy2
 end subroutine cubic_hermite_value
 
-pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, theta, c_theta)
+pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
+    type(richards_constants), intent(in) :: rc
     real(rk), intent(out) :: theta, c_theta
     real(rk) :: se
-    real(rk) :: theta_lo, c_lo
 
     if (psi >= psi_spline_high) then
         theta = theta_sat
@@ -207,24 +198,20 @@ pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_s
     else if (psi > psi_spline_low) then
         ! SWAP replaces the hard air-entry kink with a short splice band. We keep the modified van Genuchten curve
         ! below the band, the saturated limit above it, and bridge the two with a cubic Hermite interpolant.
-        se = mvg_se_from_psi(psi_spline_low, alpha, n, m)
-        theta_lo = theta_res + se * (theta_sat - theta_res)
-        c_lo = mvg_dtheta_dpsi(psi_spline_low, alpha, n, m, theta_res, theta_sat)
-
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
-                                         & theta_lo, c_lo, theta_sat, 0._rk,      &
-                                         & theta, c_theta)
+        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
+                                         & rc%c_lo, theta_sat, 0._rk, theta, c_theta          )
     else
-        se = mvg_se_from_psi(psi, alpha, n, m)
+        se = mvg_se_from_psi(psi, alpha, n, m, rc%sc)
         theta = theta_res + se * (theta_sat - theta_res)
-        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, rc%sc)
     end if
 end subroutine mvg_theta_capacity_from_psi
 
-pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat)
+pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat, rc)
     real(rk), intent(in) :: theta, alpha, n, m, theta_res, theta_sat
-    real(rk) :: theta_target, theta_lo, c_lo, theta_mid, c_mid
-    real(rk) :: se_mod, sc, psi_lo, psi_hi, psi_mid
+    type(richards_constants), intent(in) :: rc
+    real(rk) :: theta_target, theta_mid, c_mid
+    real(rk) :: se_mod, psi_lo, psi_hi, psi_mid
     integer :: iter
 
     theta_target = min(theta_sat, max(theta_res, theta))
@@ -234,18 +221,13 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
         return
     end if
 
-    call mvg_theta_capacity_from_psi(psi_spline_low, alpha, n, m,           &
-                                   & theta_res, theta_sat, theta_lo, c_lo)
-
-    if (theta_target >= theta_lo) then
+    if (theta_target >= rc%theta_lo) then
         psi_lo = psi_spline_low
         psi_hi = psi_spline_high
 
         do iter = 1, 40
             psi_mid = 0.5_rk * (psi_lo + psi_hi)
-            call mvg_theta_capacity_from_psi(psi_mid, alpha, n, m,          &
-                                           & theta_res, theta_sat,          &
-                                           & theta_mid, c_mid)
+            call mvg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, c_mid)
             if (theta_mid < theta_target) then
                 psi_lo = psi_mid
             else
@@ -255,10 +237,9 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
 
         mvg_psi_from_theta = 0.5_rk * (psi_lo + psi_hi)
     else
-        sc = mvg_sc(alpha, n, m)
         se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
         se_mod = min(1._rk, max(tiny(1._rk), se_mod))
-        mvg_psi_from_theta = vg_psi_from_se(se_mod * sc, alpha, n, m)
+        mvg_psi_from_theta = vg_psi_from_se(se_mod * rc%sc, alpha, n, m)
     end if
 end function mvg_psi_from_theta
 
@@ -268,23 +249,21 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     real(rk), intent(out) :: theta
     real(rk) :: se
     real(rk) :: alpha, n, m, theta_res, theta_sat
-    type(richards_constants) :: const
+    type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(i)%a
     n = soil_db(s_id)%vg(i)%n
     m = soil_db(s_id)%vg(i)%m
     theta_res = soil_db(s_id)%t_res(i)
     theta_sat = soil_db(s_id)%t_sat(i)
-    const = soil_db(s_id)%const(i)
+    rc = soil_db(s_id)%rich_const(i)
 
     if (psi >= psi_spline_high) then
         theta = theta_sat
     else if (psi > psi_spline_low) then
-        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high,        &
-                               & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
-                               & theta)
+        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high, rc%theta_lo, rc%c_lo, theta_sat, 0._rk, theta)
     else
-        se = mvg_se_from_psi(psi, alpha, n, m)
+        se = mvg_se_from_psi(psi, alpha, n, m, rc%sc)
         theta = theta_res + se * (theta_sat - theta_res)
     end if
 end subroutine mvg_theta_from_cached
@@ -296,23 +275,22 @@ pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
 
     real(rk) :: theta_dummy
     real(rk) :: alpha, n, m, theta_res, theta_sat
-    type(richards_constants) :: const
+    type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
     n = soil_db(s_id)%vg(lyr_n)%n
     m = soil_db(s_id)%vg(lyr_n)%m
     theta_res = soil_db(s_id)%t_res(lyr_n)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
-    const = soil_db(s_id)%const(lyr_n)
+    rc = soil_db(s_id)%rich_const(lyr_n)
 
     if (psi >= psi_spline_high) then
         c_theta = 0._rk
     else if (psi > psi_spline_low) then
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, &
-                                         & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
-                                         & theta_dummy, c_theta)
+        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
+                                         & rc%c_lo, theta_sat, 0._rk, theta_dummy, c_theta    )
     else
-        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / const%sc
+        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, rc%sc)
     end if
 end subroutine get_modif_vg_slope
 
@@ -323,7 +301,7 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
 
     real(rk) :: theta_span, x, x_pow_n, inv_term, inv_pow_m, se_mod, f_se
     real(rk) :: alpha, n, m, l, theta_res, theta_sat
-    type(richards_constants) :: const
+    type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
     n = soil_db(s_id)%vg(lyr_n)%n
@@ -331,7 +309,7 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     l = pars%mualem_l
     theta_res = soil_db(s_id)%t_res(lyr_n)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
-    const = soil_db(s_id)%const(lyr_n)
+    rc = soil_db(s_id)%rich_const(lyr_n)
 
     theta_span = theta_sat - theta_res
 
@@ -354,20 +332,18 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     end if
 
     if (psi > psi_spline_low) then
-        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high,        &
-                               & const%theta_lo, const%c_lo, theta_sat, 0._rk, &
-                               & theta)
+        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high, rc%theta_lo, rc%c_lo, theta_sat, 0._rk, theta)
     else
-        se_mod = inv_pow_m / const%sc
+        se_mod = inv_pow_m / rc%sc
         theta = theta_res + se_mod * theta_span
     end if
 
     if (psi >= -psi_air_entry_mm) then
         kr = 1._rk
     else
-        se_mod = inv_pow_m / const%sc
+        se_mod = inv_pow_m / rc%sc
         f_se = 1._rk - (x_pow_n / inv_term)**m
-        kr = se_mod**l * (f_se / const%f_sc)**2
+        kr = se_mod**l * (f_se / rc%f_sc)**2
     end if
 end subroutine mvg_state_from_cached
 
@@ -377,12 +353,8 @@ pure real(rk) function soil_psi_from_se(s_id, i, se)
     real(rk) :: theta
 
     theta = soil_db(s_id)%t_res(i) + se * (soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
-    soil_psi_from_se = mvg_psi_from_theta(theta,              &
-                                        & soil_db(s_id)%vg(i)%a,   &
-                                        & soil_db(s_id)%vg(i)%n,   &
-                                        & soil_db(s_id)%vg(i)%m,   &
-                                        & soil_db(s_id)%t_res(i),  &
-                                        & soil_db(s_id)%t_sat(i))
+    soil_psi_from_se = mvg_psi_from_theta(theta, soil_db(s_id)%vg(i)%a, soil_db(s_id)%vg(i)%n, soil_db(s_id)%vg(i)%m, &
+                                        & soil_db(s_id)%t_res(i), soil_db(s_id)%t_sat(i), soil_db(s_id)%rich_const(i) )
 end function soil_psi_from_se
 
 pure real(rk) function soil_sat_drainage_capacity(s_id, i)
@@ -398,6 +370,7 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     call mvg_theta_from_cached(s_id, i, psi_spline_low, theta_edge)
     soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
 end function soil_sat_drainage_capacity
+
 ! ---------------- ^ van Genuchten / Mualem-vG wrappers ^ ----------------
 
 end module mod_soil

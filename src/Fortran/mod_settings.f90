@@ -23,7 +23,7 @@ type parameters
     real(rk) :: c_psi_min = 1.0e-7_rk ! [1/mm] minimum numerical dtheta/dpsi used to stabilize near-saturated iterations
     real(rk) :: c_psi_sat = 1.0e-9_rk ! [1/mm] numerical storage used only for psi >= 0; keep small so saturated layers can leave saturation promptly
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
-    real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0<psi_relax<=1)
+    real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1)
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
 logical :: smart_refine_enabled = .false. ! GLOBAL VARIABLE: enables predictive timestep refinement on intermediate timestep levels

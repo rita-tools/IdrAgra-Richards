@@ -119,6 +119,8 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     ! Ensures h_et0 is positive
     h_et0 = positive(h_et0)
 
+    h_et0 = 0._rk ! todo: remove after testing
+
 end function ET_reference
 
 subroutine calc_canopy_res(canopy_res)

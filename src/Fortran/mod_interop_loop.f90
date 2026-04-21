@@ -180,7 +180,7 @@ subroutine pass_outputs(d, date, soil_id)
 
     call write_balance(d, date, soil(:), w_ts, h_irr_day, soil_id)
     call write_control_cell_pheno(d, date, c_ts, et0)
-    call write_control_cell_moisture(d, date, soil(:))
+    call write_control_cell_moisture(d, date, soil(:), soil_id)
 end subroutine pass_outputs
 
 subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e) bind(C, name="get_results")

@@ -43,7 +43,7 @@ type soil_properties_database
     real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-).
     real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations.
     type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters.
-    type(richards_constants), allocatable :: const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
+    type(richards_constants), allocatable :: rich_const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
     type(soil_profile_geometry) :: geom              ! cached static layer geometry for the Richards solver
 end type
 
@@ -914,12 +914,12 @@ subroutine initialize_richards_constants_cache(db)
     do p = 1, size(db)
         if (db(p)%id == 0) cycle
 
-        if (allocated(db(p)%const)) deallocate(db(p)%const)
-        allocate(db(p)%const(db(p)%num_layers))
+        if (allocated(db(p)%rich_const)) deallocate(db(p)%rich_const)
+        allocate(db(p)%rich_const(db(p)%num_layers))
 
         do ly = 1, db(p)%num_layers
             call build_richards_constants(db(p)%vg(ly)%a, db(p)%vg(ly)%n, db(p)%vg(ly)%m, &
-                                        & db(p)%t_res(ly), db(p)%t_sat(ly), db(p)%const(ly))
+                                        & db(p)%t_res(ly), db(p)%t_sat(ly), db(p)%rich_const(ly))
         end do
     end do
 end subroutine initialize_richards_constants_cache

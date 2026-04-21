@@ -96,18 +96,14 @@ end function itop
 pure function ftoa(value) result(string)
     real(rk), intent(in) :: value
     character(len=:), allocatable :: string
-    character(len=32) :: dummy
-    write(dummy, '(G10.4)') value
-    string = trim(adjustl(dummy))
+    string = compact_real_string(value)
 end function ftoa
 
 ! real (F) to pretty string (P) conversion - like ftoa, but also adds spaces for handy console printing
 pure function ftop(value) result(string)
     real(rk), intent(in) :: value
     character(len=:), allocatable :: string
-    character(len=32) :: dummy
-    write(dummy, '(G10.4)') value
-    string = ' ' // trim(adjustl(dummy)) // ' '
+    string = ' ' // compact_real_string(value) // ' '
 end function ftop
 
 ! logical (B) to string (A) conversion
@@ -1437,8 +1433,35 @@ function add_real_to_array(val, x) result(newval)
     n = size(val)
     allocate(newval(n+1))
     if (n > 0) newval(1:n) = val
-    write(newval(n+1), '(F10.4)') x
+    newval(n+1) = compact_real_string(x)
 end function
+
+pure function compact_real_string(value) result(string)
+    real(rk), intent(in) :: value
+    character(len=:), allocatable :: string
+    character(len=32) :: dummy
+    real(rk) :: abs_value
+
+    abs_value = abs(value)
+
+    if (abs_value /= 0._rk .and. (abs_value < 1.e-3_rk .or. abs_value >= 1.e4_rk)) then
+        write(dummy, '(ES10.3E2)') value
+    else
+        write(dummy, '(F0.4)') value
+    end if
+
+    string = trim(adjustl(dummy))
+
+    if (len(string) >= 2) then
+        if (string(1:2) == '-.') then
+            string = '-0' // string(2:)
+        else if (string(1:1) == '.') then
+            string = '0' // string
+        end if
+    else if (len(string) == 1) then
+        if (string(1:1) == '.') string = '0.'
+    end if
+end function compact_real_string
 
 function add_string_to_array(val, x) result(newval)
     character(len=*), allocatable, intent(in) :: val(:)

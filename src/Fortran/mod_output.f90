@@ -183,6 +183,7 @@ subroutine gather_output_info(cell_i, files_list)
         do j = 1, maxval(soil_db(:)%num_layers)
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Phead'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
@@ -234,6 +235,7 @@ subroutine gather_output_info(cell_i, files_list)
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Phead'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
@@ -391,7 +393,8 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         do lyr_n = 1, size(soil(cell)%lyr)
             val = add_to_array(val, &
                 & soil(cell)%lyr(lyr_n)%h / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h)             ! water content in layer
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h)              ! water content in layer
+            val = add_to_array(val, soil(cell)%lyr(lyr_n)%psi)            ! pressure head in layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
