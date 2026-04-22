@@ -221,7 +221,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     integer :: iteration, nly, line_search_iter_selected
     integer(kind=8) :: timer_clock_start
-    logical :: use_head_bottom, should_refine_early, used_best_fallback
+    logical :: use_head_bottom, should_refine_early, used_best_fallback, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt, z_bot_face
@@ -237,6 +237,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     real(rk) :: h_0(size(lyr)), h_old(size(lyr)), h_new(size(lyr)), h_mean(size(lyr))
     real(rk) :: psi_old(size(lyr)), psi_richards(size(lyr)), psi_new(size(lyr))
+    real(rk) :: prev_picard_correction(size(lyr)), prev_omega
     real(rk) :: head_old(size(lyr)), head_new(size(lyr))
     real(rk) :: k_old(size(lyr)), k_new(size(lyr))
     real(rk) :: storage_slope_old(size(lyr))
@@ -273,6 +274,9 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     suggested_hr_fracs = hr_fracs
     q_face_step_old(:) = 0._rk
     prev_diff_b = huge(1._rk)
+    prev_picard_correction(:) = 0._rk
+    prev_omega = 0._rk
+    has_aitken_history = .false.
 
     call initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
@@ -310,8 +314,9 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
         call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, &
                                   & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,  &
-                                  & use_head_bottom, z_wt, h_sink, psi_richards, global_residual_old,                    &
-                                  & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_step_new,                   &
+                                  & use_head_bottom, z_wt, h_sink, psi_richards, prev_picard_correction, prev_omega,     &
+                                  & has_aitken_history, global_residual_old, resid_tolerance, psi_new, h_new,            &
+                                  & head_new, k_new, q_face_step_new,                                                     &
                                   & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,  &
                                   & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot,                 &
                                   & omega_selected, line_search_iter_selected, used_best_fallback, selected_balance_norm,&

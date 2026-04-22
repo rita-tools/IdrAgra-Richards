@@ -11,6 +11,7 @@ public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solv
         & compute_storage_slope
 
 real(rk), parameter :: psi_face_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
+real(rk), parameter :: omega_aitken_min = 0.05_rk ! [-] lower bound for adaptive damping seeds
 
 contains
 
@@ -350,9 +351,63 @@ subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_st
 
 end subroutine evaluate_current_state
 
+subroutine choose_relaxation_seed(h_pond_mean, h_inf_pot, psi_old, picard_correction, prev_picard_correction, prev_omega, &
+                                & has_aitken_history, omega_seed                                                  )
+    real(rk), intent(in) :: h_pond_mean, h_inf_pot, psi_old(:), picard_correction(:), prev_picard_correction(:)
+    real(rk), intent(in) :: prev_omega
+    logical, intent(in) :: has_aitken_history
+    real(rk), intent(out) :: omega_seed
+
+    real(rk) :: omega_fallback
+
+    omega_fallback = base_relaxation_seed(h_pond_mean, h_inf_pot, psi_old)
+    omega_seed = omega_fallback
+
+    if (.not. has_aitken_history) return
+    if (size(prev_picard_correction) /= size(picard_correction)) return
+
+    omega_seed = aitken_relaxation_seed(prev_picard_correction, picard_correction, prev_omega, omega_fallback)
+end subroutine choose_relaxation_seed
+
+real(rk) function base_relaxation_seed(h_pond_mean, h_inf_pot, psi_old)
+    real(rk), intent(in) :: h_pond_mean, h_inf_pot, psi_old(:)
+
+    base_relaxation_seed = pars%psi_relax
+
+    ! Drying / redistribution without ponding is usually only mildly nonlinear.
+    ! In that regime a fixed strong under-relaxation can slow Picard convergence
+    ! so much that we exhaust the iteration budget even though the iterates are
+    ! moving monotonically toward the solution. Keep the user-configured damping
+    ! as the initial seed for ponded or pressurized states, but allow a full
+    ! trial step for fully unpressurized profiles.
+    if (h_pond_mean <= 0._rk .and. h_inf_pot <= 0._rk .and. maxval(psi_old(:)) <= 0._rk) base_relaxation_seed = 1._rk
+end function base_relaxation_seed
+
+real(rk) function aitken_relaxation_seed(prev_picard_correction, picard_correction, prev_omega, omega_fallback)
+    real(rk), intent(in) :: prev_picard_correction(:), picard_correction(:), prev_omega, omega_fallback
+
+    real(rk) :: correction_delta(size(picard_correction))
+    real(rk) :: denom, omega_candidate
+
+    aitken_relaxation_seed = omega_fallback
+    if (prev_omega <= 0._rk) return
+
+    correction_delta(:) = picard_correction(:) - prev_picard_correction(:)
+    denom = dot_product(correction_delta(:), correction_delta(:))
+    if (denom <= tiny(1._rk)) return
+
+    omega_candidate = -prev_omega * dot_product(prev_picard_correction(:), correction_delta(:)) / denom
+    if (omega_candidate /= omega_candidate) return
+
+    ! Dynamic Aitken relaxation updates only the scalar damping factor while
+    ! keeping the Picard/Richards search direction unchanged.
+    aitken_relaxation_seed = min(1._rk, max(omega_aitken_min, omega_candidate))
+end function aitken_relaxation_seed
+
 subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,          &
                                  & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, use_head_bottom, z_wt, &
-                                 & sink, psi_richards, current_balance_norm, resid_tol, psi_new, h_new, head_new, k_new,        &
+                                 & sink, psi_richards, prev_picard_correction, prev_omega, has_aitken_history,                   &
+                                 & current_balance_norm, resid_tol, psi_new, h_new, head_new, k_new,                             &
                                  & q_face_step_new, h_pond_new, storage_change_pic, balance_residual_picard_lyr, soil_change_pic,&
                                  & total_balance_residual_pic, balance_residual_lyr, total_balance_residual,                    &
                                  & omega_selected, line_search_iter_selected, used_best_fallback, selected_balance_norm,         &
@@ -365,6 +420,8 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: sink(:), psi_richards(:), current_balance_norm, resid_tol
     logical, intent(in) :: use_head_bottom
+    real(rk), intent(inout) :: prev_picard_correction(:), prev_omega
+    logical, intent(inout) :: has_aitken_history
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:)
     real(rk), intent(out) :: q_face_step_new(:)
     real(rk), intent(out) :: h_pond_new
@@ -383,8 +440,9 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
     real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
-    real(rk) :: total_balance_residual_picard_best, omega, omega_max, omega_best
+    real(rk) :: total_balance_residual_picard_best, omega, omega_seed, omega_best
     real(rk) :: candidate_balance_norm, best_balance_norm, candidate_resid_tol
+    real(rk) :: picard_correction(size(psi_old))
     integer :: ls_iter, ls_iter_best
     logical :: accepted_step, is_best_candidate, is_acceptable
 
@@ -396,20 +454,13 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     line_search_iter_selected = 0
     used_best_fallback = .false.
     selected_balance_norm = huge(1._rk)
-    max_dpsi_raw = maxval(abs(psi_richards(:) - psi_old(:)))
+    picard_correction(:) = psi_richards(:) - psi_old(:)
+    max_dpsi_raw = maxval(abs(picard_correction(:)))
     max_dpsi_selected = 0._rk
 
-    omega_max = pars%psi_relax
-
-    ! Drying / redistribution without ponding is usually only mildly nonlinear.
-    ! In that regime a fixed strong under-relaxation can slow Picard convergence
-    ! so much that we exhaust the iteration budget even though the iterates are
-    ! moving monotonically toward the solution. Keep the user-configured damping
-    ! as the maximum step for ponded or pressurized states, but allow a full
-    ! trial step for fully unpressurized profiles.
-    if (h_pond_mean <= 0._rk .and. h_inf_pot <= 0._rk .and. maxval(psi_old(:)) <= 0._rk) omega_max = 1._rk
-
-    omega = omega_max
+    call choose_relaxation_seed(h_pond_mean, h_inf_pot, psi_old, picard_correction, prev_picard_correction, prev_omega, &
+                              & has_aitken_history, omega_seed                                                 )
+    omega = omega_seed
 
     ! Defensive fallback for the rare case every trial state turns invalid
     psi_best(:) = psi_old(:)
@@ -500,6 +551,9 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
 
     best_balance_norm_out = best_balance_norm
     max_dpsi_selected = maxval(abs(psi_new(:) - psi_old(:)))
+    prev_picard_correction(:) = picard_correction(:)
+    prev_omega = omega_selected
+    has_aitken_history = .true.
 
 end subroutine damp_richards_solution
 
