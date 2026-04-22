@@ -21,7 +21,6 @@ type van_genuchten_params
 end type
 type richards_constants
     real(rk) :: sc = 1._rk
-    real(rk) :: f_sc = 1._rk
     real(rk) :: theta_lo = 0._rk
     real(rk) :: c_lo = 0._rk
 end type
@@ -930,7 +929,6 @@ pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, cons
     real(rk) :: se_lo
 
     const%sc = (1._rk + (alpha * psi_air_entry_mm)**n)**(-m)
-    const%f_sc = 1._rk - (1._rk - const%sc**(1._rk / m))**m
 
     se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / const%sc
     const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)

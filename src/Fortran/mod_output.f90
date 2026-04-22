@@ -13,7 +13,7 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_iterations_log, print_balance_diagnostics, &
-        & print_substep_bottom_diagnostics, print_hourly_storage_diagnostics,     &
+        & print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics,     &
         & prepare_output_files, write_balance, write_control_cell_pheno,          &
         & write_control_cell_moisture, print_failure_tracker, close_output_files
 
@@ -221,6 +221,47 @@ subroutine print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, layer, psi
     write(unit, '(A)') trim(line)
 end subroutine print_hourly_storage_diagnostics
 
+subroutine print_solver_trace(date, hr, step, dt_hr, i, cell, ls_iter, used_fallback, omega, &
+                            & old_res_norm, selected_res_norm, best_res_norm,                 &
+                            & diff_h_max, diff_p, diff_b, max_layer_res, max_layer_res_picard,&
+                            & max_dpsi_raw, max_dpsi_used)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, step, i, cell, ls_iter, used_fallback
+    real(rk), intent(in) :: dt_hr, omega, old_res_norm, selected_res_norm, best_res_norm
+    real(rk), intent(in) :: diff_h_max, diff_p, diff_b, max_layer_res, max_layer_res_picard
+    real(rk), intent(in) :: max_dpsi_raw, max_dpsi_used
+    integer :: unit
+    real(rk) :: residual_ratio
+    character(len=:), allocatable :: line
+
+    if (.not. any(files%name == 'solver_trace.txt' .and. files%is_enabled)) return
+
+    unit = get_unit_by_filename('solver_trace.txt', files)
+    residual_ratio = selected_res_norm / max(old_res_norm, tiny(1._rk))
+
+    call append_output_field(line, text_output_field(date))
+    call append_output_field(line, int_output_field(hr))
+    call append_output_field(line, int_output_field(step))
+    call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
+    call append_output_field(line, int_output_field(i))
+    call append_output_field(line, int_output_field(cell))
+    call append_output_field(line, int_output_field(ls_iter))
+    call append_output_field(line, int_output_field(used_fallback))
+    call append_output_field(line, real_output_field(omega, '(F8.4)'))
+    call append_output_field(line, real_output_field(old_res_norm, '(ES14.6)'))
+    call append_output_field(line, real_output_field(selected_res_norm, '(ES14.6)'))
+    call append_output_field(line, real_output_field(best_res_norm, '(ES14.6)'))
+    call append_output_field(line, real_output_field(residual_ratio, '(F10.4)'))
+    call append_output_field(line, real_output_field(diff_h_max, '(ES14.6)'))
+    call append_output_field(line, real_output_field(diff_p, '(ES14.6)'))
+    call append_output_field(line, real_output_field(diff_b, '(ES14.6)'))
+    call append_output_field(line, real_output_field(max_layer_res, '(ES14.6)'))
+    call append_output_field(line, real_output_field(max_layer_res_picard, '(ES14.6)'))
+    call append_output_field(line, real_output_field(max_dpsi_raw, '(ES14.6)'))
+    call append_output_field(line, real_output_field(max_dpsi_used, '(ES14.6)'))
+    write(unit, '(A)') trim(line)
+end subroutine print_solver_trace
+
 subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p, total_residual, &
                                & total_residual_picard, min_h_margin, min_h_margin_layer, h_converg)
     character(len=10), intent(in) :: date
@@ -370,6 +411,14 @@ subroutine gather_output_info(cell_i, files_list)
     name = 'failure_tracker.txt'
     cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', &
            &                     'Cell', 'Layer', 'Reason', 'diff', 'exceedance'  ]
+    call append_output_file_info(files_list, name, cols, is_debug=.true.)
+
+    name = 'solver_trace.txt'
+    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell',        &
+           &                     'LineSearchIter', 'UsedFallback', 'Omega', 'OldResNorm',        &
+           &                     'SelectedResNorm', 'BestResNorm', 'ResidualRatio', 'DiffHMax',  &
+           &                     'DiffP', 'DiffB', 'MaxLayerRes', 'MaxLayerResPicard',           &
+           &                     'MaxDPsiRaw', 'MaxDPsiUsed'                                      ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     name = 'balance_diag.txt'

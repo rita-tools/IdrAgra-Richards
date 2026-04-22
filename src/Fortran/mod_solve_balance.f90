@@ -10,7 +10,7 @@ use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_s
                       & damp_richards_solution
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker, &
-                    & print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
+                    & print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
 use mod_decision_tables, only: consult_decision_table
 use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
@@ -22,6 +22,7 @@ type iteration_diagnostics_buffer
     integer :: sample_count = 0
     integer :: max_samples = 0
     integer, allocatable :: iteration(:)
+    integer, allocatable :: ls_iter(:), used_fallback(:)
     real(rk), allocatable :: h_new(:,:), h_old(:,:), q_perc(:,:), h_t(:,:)
     real(rk), allocatable :: storage(:,:), storage_picard(:,:)
     real(rk), allocatable :: face_in(:,:), face_out(:,:)
@@ -32,6 +33,10 @@ type iteration_diagnostics_buffer
     real(rk), allocatable :: pond_change(:), surface_in(:)
     real(rk), allocatable :: pond_evap(:), soil_evap(:), bottom_flux(:)
     real(rk), allocatable :: total_res(:), total_res_picard(:)
+    real(rk), allocatable :: omega(:), old_res_norm(:), selected_res_norm(:), best_res_norm(:)
+    real(rk), allocatable :: diff_h_max(:), diff_p(:), diff_b(:)
+    real(rk), allocatable :: max_layer_res(:), max_layer_res_picard(:)
+    real(rk), allocatable :: max_dpsi_raw(:), max_dpsi_used(:)
 end type iteration_diagnostics_buffer
 
 contains
@@ -214,14 +219,16 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     logical, intent(out) :: is_stable
     integer, intent(out) :: suggested_hr_fracs
 
-    integer :: iteration, nly
+    integer :: iteration, nly, line_search_iter_selected
     integer(kind=8) :: timer_clock_start
-    logical :: use_head_bottom, should_refine_early
+    logical :: use_head_bottom, should_refine_early, used_best_fallback
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt, z_bot_face
     real(rk) :: prev_diff_b, global_residual_old, resid_tolerance
     real(rk) :: diff_p, diff_b
+    real(rk) :: omega_selected, selected_balance_norm, best_balance_norm
+    real(rk) :: max_dpsi_raw, max_dpsi_selected
     real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
     real(rk) :: bal_residual_tot, total_balance_residual_old, soil_change_picard, total_balance_residual_picard
     real(rk) :: h_pond_0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
@@ -306,15 +313,19 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                   & use_head_bottom, z_wt, h_sink, psi_richards, global_residual_old,                    &
                                   & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_step_new,                   &
                                   & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,  &
-                                  & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot                    )
-
-        call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, h_t, h_sink,      &
-                                       & storage_change_picard, bal_residual_lyr, balance_residual_picard_lyr,         &
-                                       & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard, &
-                                       & bal_residual_tot, total_balance_residual_picard                               )
+                                  & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot,                 &
+                                  & omega_selected, line_search_iter_selected, used_best_fallback, selected_balance_norm,&
+                                  & best_balance_norm, max_dpsi_raw, max_dpsi_selected                                  )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, diff_h_lyr, diff_p, diff_b, is_stable)
+        call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, h_t, h_sink,      &
+                                       & storage_change_picard, bal_residual_lyr, balance_residual_picard_lyr,         &
+                                       & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard, &
+                                       & bal_residual_tot, total_balance_residual_picard, diff_h_lyr, diff_p, diff_b,  &
+                                       & global_residual_old, omega_selected, line_search_iter_selected,                &
+                                       & used_best_fallback, selected_balance_norm, best_balance_norm,                  &
+                                       & max_dpsi_raw, max_dpsi_selected                                                )
         if (is_stable) exit
 
         ! Refines the time-step before reaching pars%n_iterations if the solution isn't converging fast enough
@@ -501,11 +512,13 @@ subroutine initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
     ! Enable diagnostics only for control cells, verbose mode, and at the finest time-step
     diagnostics%is_enabled = (is_control_cell(cell) .and. arg%verbose .and. hr_fracs == pars%max_hr_frac)
     diagnostics%sample_count = 0
-    diagnostics%max_samples = 1
+    diagnostics%max_samples = max(pars%n_iterations, 1)
 
     if (.not. diagnostics%is_enabled) return
 
     allocate(diagnostics%iteration(diagnostics%max_samples))
+    allocate(diagnostics%ls_iter(diagnostics%max_samples))
+    allocate(diagnostics%used_fallback(diagnostics%max_samples))
     allocate(diagnostics%h_new(nly, diagnostics%max_samples))
     allocate(diagnostics%h_old(nly, diagnostics%max_samples))
     allocate(diagnostics%q_perc(nly, diagnostics%max_samples))
@@ -529,6 +542,17 @@ subroutine initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
     allocate(diagnostics%bottom_flux(diagnostics%max_samples))
     allocate(diagnostics%total_res(diagnostics%max_samples))
     allocate(diagnostics%total_res_picard(diagnostics%max_samples))
+    allocate(diagnostics%omega(diagnostics%max_samples))
+    allocate(diagnostics%old_res_norm(diagnostics%max_samples))
+    allocate(diagnostics%selected_res_norm(diagnostics%max_samples))
+    allocate(diagnostics%best_res_norm(diagnostics%max_samples))
+    allocate(diagnostics%diff_h_max(diagnostics%max_samples))
+    allocate(diagnostics%diff_p(diagnostics%max_samples))
+    allocate(diagnostics%diff_b(diagnostics%max_samples))
+    allocate(diagnostics%max_layer_res(diagnostics%max_samples))
+    allocate(diagnostics%max_layer_res_picard(diagnostics%max_samples))
+    allocate(diagnostics%max_dpsi_raw(diagnostics%max_samples))
+    allocate(diagnostics%max_dpsi_used(diagnostics%max_samples))
 
 end subroutine initialize_iteration_diagnostics
 
@@ -537,7 +561,11 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0
                                      & balance_residual_lyr, balance_residual_picard_lyr,         &
                                      & h_e_pond, h_e_soil_used, h_inf_pot, h_pond0, h_pond_new, &
                                      & soil_change_picard, total_balance_residual,                &
-                                     & total_balance_residual_picard)
+                                     & total_balance_residual_picard, diff_h_lyr, diff_p, diff_b,&
+                                     & global_residual_old, omega_selected,                       &
+                                     & line_search_iter_selected, used_best_fallback,             &
+                                     & selected_balance_norm, best_balance_norm,                  &
+                                     & max_dpsi_raw, max_dpsi_selected)
 
     type(iteration_diagnostics_buffer), intent(inout) :: diagnostics
     integer, intent(in) :: iteration
@@ -545,15 +573,22 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0
     real(rk), intent(in) :: storage_change_picard(:), balance_residual_lyr(:), balance_residual_picard_lyr(:)
     real(rk), intent(in) :: h_e_pond, h_e_soil_used, h_inf_pot, h_pond0, h_pond_new
     real(rk), intent(in) :: soil_change_picard, total_balance_residual, total_balance_residual_picard
+    real(rk), intent(in) :: diff_h_lyr(:), diff_p, diff_b, global_residual_old
+    real(rk), intent(in) :: omega_selected, selected_balance_norm, best_balance_norm
+    real(rk), intent(in) :: max_dpsi_raw, max_dpsi_selected
+    integer, intent(in) :: line_search_iter_selected
+    logical, intent(in) :: used_best_fallback
 
     integer :: sample_idx
 
     if (.not. diagnostics%is_enabled) return
 
-    sample_idx = 1
-    diagnostics%sample_count = 1
+    sample_idx = min(iteration, diagnostics%max_samples)
+    diagnostics%sample_count = max(diagnostics%sample_count, sample_idx)
 
     diagnostics%iteration(sample_idx) = iteration
+    diagnostics%ls_iter(sample_idx) = line_search_iter_selected
+    diagnostics%used_fallback(sample_idx) = merge(1, 0, used_best_fallback)
     diagnostics%h_new(:, sample_idx) = h_new
     diagnostics%h_old(:, sample_idx) = h_old
     diagnostics%q_perc(:, sample_idx) = q_face_step_new(2:)
@@ -577,6 +612,17 @@ subroutine store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0
     diagnostics%bottom_flux(sample_idx) = q_face_step_new(size(h_new) + 1)
     diagnostics%total_res(sample_idx) = total_balance_residual
     diagnostics%total_res_picard(sample_idx) = total_balance_residual_picard
+    diagnostics%omega(sample_idx) = omega_selected
+    diagnostics%old_res_norm(sample_idx) = global_residual_old
+    diagnostics%selected_res_norm(sample_idx) = selected_balance_norm
+    diagnostics%best_res_norm(sample_idx) = best_balance_norm
+    diagnostics%diff_h_max(sample_idx) = maxval(diff_h_lyr)
+    diagnostics%diff_p(sample_idx) = diff_p
+    diagnostics%diff_b(sample_idx) = diff_b
+    diagnostics%max_layer_res(sample_idx) = maxval(abs(balance_residual_lyr))
+    diagnostics%max_layer_res_picard(sample_idx) = maxval(abs(balance_residual_picard_lyr))
+    diagnostics%max_dpsi_raw(sample_idx) = max_dpsi_raw
+    diagnostics%max_dpsi_used(sample_idx) = max_dpsi_selected
 
 end subroutine store_iteration_diagnostics
 
@@ -595,24 +641,35 @@ subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, iter_last, h_0
     if (is_stable .or. .not. diagnostics%is_enabled) return
 
     do sample_idx = 1, diagnostics%sample_count
-        call print_iterations_log(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
-                                & diagnostics%h_new(:, sample_idx), diagnostics%h_old(:, sample_idx), &
-                                & h_0,                                                                     &
-                                & diagnostics%q_perc(:, sample_idx), diagnostics%h_t(:, sample_idx), &
-                                & diagnostics%h_e(sample_idx), diagnostics%h_inf(sample_idx),         &
-                                & diagnostics%h_rain(sample_idx))
-
-        call print_balance_diagnostics(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
-                                        & diagnostics%storage(:, sample_idx), diagnostics%storage_picard(:, sample_idx), &
-                                        & diagnostics%face_in(:, sample_idx), diagnostics%face_out(:, sample_idx),       &
-                                        & diagnostics%sink(:, sample_idx), diagnostics%layer_res(:, sample_idx),        &
-                                        & diagnostics%layer_res_picard(:, sample_idx),                                   &
-                                        & diagnostics%soil_change(sample_idx), diagnostics%soil_change_picard(sample_idx), &
-                                        & diagnostics%pond_change(sample_idx), diagnostics%surface_in(sample_idx),       &
-                                        & diagnostics%pond_evap(sample_idx), diagnostics%soil_evap(sample_idx),          &
-                                        & diagnostics%bottom_flux(sample_idx), diagnostics%total_res(sample_idx),        &
-                                        & diagnostics%total_res_picard(sample_idx))
+        call print_solver_trace(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell,          &
+                              & diagnostics%ls_iter(sample_idx), diagnostics%used_fallback(sample_idx),  &
+                              & diagnostics%omega(sample_idx), diagnostics%old_res_norm(sample_idx),     &
+                              & diagnostics%selected_res_norm(sample_idx), diagnostics%best_res_norm(sample_idx), &
+                              & diagnostics%diff_h_max(sample_idx), diagnostics%diff_p(sample_idx),      &
+                              & diagnostics%diff_b(sample_idx), diagnostics%max_layer_res(sample_idx),   &
+                              & diagnostics%max_layer_res_picard(sample_idx), diagnostics%max_dpsi_raw(sample_idx), &
+                              & diagnostics%max_dpsi_used(sample_idx))
     end do
+
+    sample_idx = diagnostics%sample_count
+    if (sample_idx <= 0) return
+
+    call print_iterations_log(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
+                            & diagnostics%h_new(:, sample_idx), diagnostics%h_old(:, sample_idx), &
+                            & h_0, diagnostics%q_perc(:, sample_idx), diagnostics%h_t(:, sample_idx), &
+                            & diagnostics%h_e(sample_idx), diagnostics%h_inf(sample_idx),         &
+                            & diagnostics%h_rain(sample_idx))
+
+    call print_balance_diagnostics(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell, &
+                                    & diagnostics%storage(:, sample_idx), diagnostics%storage_picard(:, sample_idx), &
+                                    & diagnostics%face_in(:, sample_idx), diagnostics%face_out(:, sample_idx),       &
+                                    & diagnostics%sink(:, sample_idx), diagnostics%layer_res(:, sample_idx),        &
+                                    & diagnostics%layer_res_picard(:, sample_idx),                                   &
+                                    & diagnostics%soil_change(sample_idx), diagnostics%soil_change_picard(sample_idx), &
+                                    & diagnostics%pond_change(sample_idx), diagnostics%surface_in(sample_idx),       &
+                                    & diagnostics%pond_evap(sample_idx), diagnostics%soil_evap(sample_idx),          &
+                                    & diagnostics%bottom_flux(sample_idx), diagnostics%total_res(sample_idx),        &
+                                    & diagnostics%total_res_picard(sample_idx))
 
     call print_failure_tracker(date, hr, step, dt_hr, iter_last, cell, diff_h_lyr, diff_p, &
                              & total_balance_residual, total_balance_residual_picard,       &

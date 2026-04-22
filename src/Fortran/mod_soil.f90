@@ -7,15 +7,17 @@ module mod_soil
     public :: soil_layer_status, soil_status, initialize_pressure_head, soil_psi_from_se, &
             & soil_sat_drainage_capacity, mvg_state_from_cached, get_modif_vg_slope
 
-    ! Near-saturation cutoff following SWAP 3.2 section 2.3:
+    ! Near-saturation retention splice inspired by SWAP 3.2 section 2.3:
     !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
     !   Schaap, van Genuchten (2006), Vadose Zone J. 5, 27-34,
     !   doi:10.2136/vzj2005.0005
     !   Ippisch, Vogel, Bastian (2006), Adv. Water Resour. 29, 1780-1789,
     !   doi:10.1016/j.advwatres.2005.12.011
-    ! SWAP uses a fixed air-entry value h_e = 4 cm and approaches theta(h)
-    ! and C(h) by a cubic spline between 1.05*h_e and 0.95*h_e to preserve
-    ! continuity. Internal pressure-head units here are mm.
+    ! This splice is used for theta(psi) and dtheta/dpsi. Hydraulic
+    ! conductivity stays on the standard Mualem-van Genuchten curve except for
+    ! an optional very narrow cubic smoothing band immediately below psi = 0 to
+    ! avoid the hard K jump that can destabilize near-saturated iterations.
+    ! Internal pressure-head units here are mm.
     real(rk), parameter :: psi_air_entry_mm = 40._rk
     real(rk), parameter :: psi_spline_low = -1.05_rk * psi_air_entry_mm
     real(rk), parameter :: psi_spline_high = -0.95_rk * psi_air_entry_mm
@@ -77,8 +79,9 @@ subroutine initialize_pressure_head(s_id, h_store, thickness, psi)
 end subroutine initialize_pressure_head
 
 ! ---------------- van Genuchten / Mualem-vG wrappers ----------------
-! `mvg_` denotes the modified van Genuchten form used near saturation, with
-! the SWAP-style air-entry normalization/splice described above.
+! `mvg_` denotes the modified retention relation used near saturation.
+! It keeps the standard van Genuchten form below the splice band and smoothly
+! connects it to theta_sat above it.
 
 pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     real(rk), intent(in) :: psi, alpha, n, m
@@ -122,6 +125,65 @@ pure real(rk) function vg_psi_from_se(se, alpha, n, m)
     end if
 end function vg_psi_from_se
 
+pure real(rk) function vg_kr_from_psi(psi, alpha, n, m, l)
+    real(rk), intent(in) :: psi, alpha, n, m, l
+    real(rk) :: x, x_pow_n, inv_term, se, f_se
+
+    if (psi >= 0._rk) then
+        vg_kr_from_psi = 1._rk
+    else
+        x = alpha * abs(psi)
+        x_pow_n = x**n
+        inv_term = 1._rk + x_pow_n
+        se = inv_term**(-m)
+        f_se = 1._rk - (x_pow_n / inv_term)**m
+        vg_kr_from_psi = se**l * f_se**2
+    end if
+end function vg_kr_from_psi
+
+pure real(rk) function vg_dkr_dpsi_fd(psi, alpha, n, m, l, psi_band_mm)
+    real(rk), intent(in) :: psi, alpha, n, m, l, psi_band_mm
+    real(rk) :: eps
+
+    if (psi >= 0._rk) then
+        vg_dkr_dpsi_fd = 0._rk
+        return
+    end if
+
+    eps = min(max(0.1_rk, 0.1_rk * psi_band_mm), 0.5_rk * positive(psi_band_mm))
+    vg_dkr_dpsi_fd = (vg_kr_from_psi(psi + eps, alpha, n, m, l) - &
+                    & vg_kr_from_psi(psi - eps, alpha, n, m, l)) / (2._rk * eps)
+end function vg_dkr_dpsi_fd
+
+pure real(rk) function vg_kr_smoothed_from_psi(psi, alpha, n, m, l, psi_band_mm)
+    real(rk), intent(in) :: psi, alpha, n, m, l, psi_band_mm
+    real(rk) :: psi_lo, kr_lo, dkr_lo, kr_dummy
+
+    if (psi_band_mm <= 0._rk) then
+        vg_kr_smoothed_from_psi = vg_kr_from_psi(psi, alpha, n, m, l)
+        return
+    end if
+
+    psi_lo = -psi_band_mm
+
+    if (psi <= psi_lo) then
+        vg_kr_smoothed_from_psi = vg_kr_from_psi(psi, alpha, n, m, l)
+    else if (psi >= 0._rk) then
+        vg_kr_smoothed_from_psi = 1._rk
+    else
+        kr_lo = vg_kr_from_psi(psi_lo, alpha, n, m, l)
+        dkr_lo = vg_dkr_dpsi_fd(psi_lo, alpha, n, m, l, psi_band_mm)
+
+        ! Schaap & van Genuchten (2006), building on Vogel et al. (2000),
+        ! highlight that the strongest conductivity nonlinearity is confined to
+        ! the immediate near-saturated range. We keep the standard MvG curve
+        ! everywhere else and smooth only this tiny terminal segment.
+        call cubic_hermite_value_and_slope(psi, psi_lo, 0._rk, kr_lo, dkr_lo, 1._rk, 0._rk, &
+                                         & vg_kr_smoothed_from_psi, kr_dummy                  )
+        vg_kr_smoothed_from_psi = min(1._rk, max(kr_lo, vg_kr_smoothed_from_psi))
+    end if
+end function vg_kr_smoothed_from_psi
+
 pure real(rk) function mvg_se_from_psi(psi, alpha, n, m, sc)
     real(rk), intent(in) :: psi, alpha, n, m, sc
 
@@ -143,7 +205,7 @@ pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, s
 end function mvg_dtheta_dpsi
 
 ! Cubic Hermite interpolation uses a single cubic polynomial that matches both the value and the slope at the two endpoints.
-! Here it smooths the SWAP-like air-entry transition so theta(psi) and dtheta/dpsi stay continuous.
+! Here it smooths the modified air-entry transition so theta(psi) and dtheta/dpsi stay continuous.
 pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy)
     real(rk), intent(in) :: x, x1, x2, y1, dy1, y2, dy2
     real(rk), intent(out) :: y, dy
@@ -168,23 +230,6 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
 
-pure subroutine cubic_hermite_value(x, x1, x2, y1, dy1, y2, dy2, y)
-    real(rk), intent(in) :: x, x1, x2, y1, dy1, y2, dy2
-    real(rk), intent(out) :: y
-    real(rk) :: dx, t
-    real(rk) :: h00, h10, h01, h11
-
-    dx = positive(x2 - x1)
-    t = min(1._rk, max(0._rk, (x - x1) / dx))
-
-    h00 =  2._rk*t**3 - 3._rk*t**2 + 1._rk
-    h10 =        t**3 - 2._rk*t**2 + t
-    h01 = -2._rk*t**3 + 3._rk*t**2
-    h11 =        t**3 -       t**2
-
-    y = h00 * y1 + h10 * dx * dy1 + h01 * y2 + h11 * dx * dy2
-end subroutine cubic_hermite_value
-
 pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
@@ -195,8 +240,9 @@ pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_s
         theta = theta_sat
         c_theta = 0._rk
     else if (psi > psi_spline_low) then
-        ! SWAP replaces the hard air-entry kink with a short splice band. We keep the modified van Genuchten curve
-        ! below the band, the saturated limit above it, and bridge the two with a cubic Hermite interpolant.
+        ! Replace the hard air-entry kink with a short splice band. We keep the
+        ! modified van Genuchten curve below the band, the saturated limit above
+        ! it, and bridge the two with a cubic Hermite interpolant.
         call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
                                          & rc%c_lo, theta_sat, 0._rk, theta, c_theta          )
     else
@@ -246,7 +292,7 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta
-    real(rk) :: se
+    real(rk) :: c_theta_dummy
     real(rk) :: alpha, n, m, theta_res, theta_sat
     type(richards_constants) :: rc
 
@@ -257,14 +303,7 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     theta_sat = soil_db(s_id)%t_sat(i)
     rc = soil_db(s_id)%rich_const(i)
 
-    if (psi >= psi_spline_high) then
-        theta = theta_sat
-    else if (psi > psi_spline_low) then
-        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high, rc%theta_lo, rc%c_lo, theta_sat, 0._rk, theta)
-    else
-        se = mvg_se_from_psi(psi, alpha, n, m, rc%sc)
-        theta = theta_res + se * (theta_sat - theta_res)
-    end if
+    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
 end subroutine mvg_theta_from_cached
 
 pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
@@ -283,14 +322,7 @@ pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
-    if (psi >= psi_spline_high) then
-        c_theta = 0._rk
-    else if (psi > psi_spline_low) then
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
-                                         & rc%c_lo, theta_sat, 0._rk, theta_dummy, c_theta    )
-    else
-        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, rc%sc)
-    end if
+    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, c_theta)
 end subroutine get_modif_vg_slope
 
 pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
@@ -298,8 +330,7 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta, kr
 
-    real(rk) :: theta_span, x, x_pow_n, inv_term, inv_pow_m, se_mod, f_se
-    real(rk) :: alpha, n, m, l, theta_res, theta_sat
+    real(rk) :: alpha, n, m, l, theta_res, theta_sat, c_theta_dummy
     type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
@@ -310,40 +341,12 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
-    theta_span = theta_sat - theta_res
+    ! Retention uses the modified near-saturation splice above.
+    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
 
-    if (psi >= psi_spline_high) then
-        theta = theta_sat
-        kr = 1._rk
-        return
-    end if
-
-    if (psi <= psi_spline_low .or. psi < -psi_air_entry_mm) then
-        x = alpha * abs(psi)
-        x_pow_n = x**n
-        inv_term = 1._rk + x_pow_n
-        inv_pow_m = inv_term**(-m)
-    else
-        x = 0._rk
-        x_pow_n = 0._rk
-        inv_term = 1._rk
-        inv_pow_m = 1._rk
-    end if
-
-    if (psi > psi_spline_low) then
-        call cubic_hermite_value(psi, psi_spline_low, psi_spline_high, rc%theta_lo, rc%c_lo, theta_sat, 0._rk, theta)
-    else
-        se_mod = inv_pow_m / rc%sc
-        theta = theta_res + se_mod * theta_span
-    end if
-
-    if (psi >= -psi_air_entry_mm) then
-        kr = 1._rk
-    else
-        se_mod = inv_pow_m / rc%sc
-        f_se = 1._rk - (x_pow_n / inv_term)**m
-        kr = se_mod**l * (f_se / rc%f_sc)**2
-    end if
+    ! Conductivity stays on the plain Mualem-van Genuchten curve except for a
+    ! tiny smoothing band just below saturation.
+    kr = vg_kr_smoothed_from_psi(psi, alpha, n, m, l, pars%psi_kr_smooth)
 end subroutine mvg_state_from_cached
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)
@@ -361,7 +364,7 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     real(rk) :: theta_edge
 
     ! Switching-style linearization for saturated nodes that are draining:
-    ! keep the SWAP constitutive law unchanged, but approximate the storage
+    ! keep the chosen retention law unchanged, but approximate the storage
     ! response needed to leave saturation with a secant over the air-entry band.
     ! This is consistent in spirit with the saturated/unsaturated switching
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
