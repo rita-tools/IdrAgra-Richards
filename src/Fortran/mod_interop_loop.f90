@@ -6,7 +6,7 @@ use mod_settings, only: opts, pars, arg
 use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_date_string, update_doy, get_daylight_hrs
-use mod_solve_balance, only: solve_cell_balance
+use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters
 use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db, soil_db
@@ -45,6 +45,7 @@ subroutine start_loop(doy, year) bind(c, name = "start_loop")
     else
         warming_up = .false.
     end if
+    call reset_timestep_usage_counters()
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
     if (allocated(temp_max)) deallocate(temp_max)
@@ -95,6 +96,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         print *, "-----------------------------------------------------------------------"
         doy = opts%start_date%doy
         year = opts%start_date%year
+        call reset_timestep_usage_counters()
     end if
 
     if (doy == 1) then

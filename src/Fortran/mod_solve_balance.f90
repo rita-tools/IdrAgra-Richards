@@ -1,7 +1,7 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
 use mod_soil, only: soil_layer_status, initialize_pressure_head, mvg_state_from_cached, get_modif_vg_slope
-use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
+use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
@@ -15,7 +15,7 @@ use mod_decision_tables, only: consult_decision_table
 use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
 private
-public :: solve_cell_balance
+public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary
 
 type iteration_diagnostics_buffer
     logical :: is_enabled = .false.
@@ -38,6 +38,8 @@ type iteration_diagnostics_buffer
     real(rk), allocatable :: max_layer_res(:), max_layer_res_picard(:)
     real(rk), allocatable :: max_dpsi_raw(:), max_dpsi_used(:)
 end type iteration_diagnostics_buffer
+
+integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
 
 contains
 
@@ -141,7 +143,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(out) :: h_e, h_inf
 
-    integer :: hr_fracs, next_hr_fracs, step, step_suggested_hr_fracs
+    integer :: split_level, hr_fracs, step
     logical :: is_stable, stable_all, unstable_flag
     real(rk) :: dt_hr
     real(rk) :: h_backup(size(lyr)), psi_backup(size(lyr)), pond_backup
@@ -159,8 +161,10 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
     unstable_flag = .false.
 
-    hr_fracs = 1
-    try_fr: do while (hr_fracs <= pars%max_hr_frac)
+    split_level = 0
+    try_fr: do while (split_level <= pars%max_hr_splits)
+
+        hr_fracs = 2**split_level
 
         ! restore start-of-hour state for this attempt
         lyr(:)%h   = h_backup(:)
@@ -174,41 +178,139 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
         dt_hr = 1._rk / real(hr_fracs, rk)
         stable_all = .true.
-        next_hr_fracs = hr_fracs + 1
 
         do step = 1, hr_fracs
             call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,              &
                                        & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,             &
-                                       & h_pond, h_de, lyr(:), h_e, h_inf, is_stable, step_suggested_hr_fracs)
+                                       & h_pond, h_de, lyr(:), h_e, h_inf, .true.,                           &
+                                       & is_stable)
 
             if (.not. is_stable) then
-                if (hr_fracs < pars%max_hr_frac) then
-                    next_hr_fracs = max(next_hr_fracs, step_suggested_hr_fracs)
+                if (split_level < pars%max_hr_splits) then
                     stable_all = .false.
-                    hr_fracs = min(pars%max_hr_frac, next_hr_fracs)
+                    split_level = split_level + 1
                     cycle try_fr
                 else
-                    unstable_flag = .true. ! Max precision reached: notes that the solution is unstable, but keeps iterating anyway
+                    unstable_flag = .true. ! Max precision reached: keep advancing the hour with the best stabilized state and flag it.
                 end if
             end if
         end do
 
         if (stable_all) exit try_fr
-        hr_fracs = next_hr_fracs
     end do try_fr
 
     if (unstable_flag .and. is_control_cell(cell)) then
         call logw("soil moisture didn't reach stable state after"//itop(pars%n_iterations)//"iterations performed at a"//&
-                 &ftop(60._rk/real(pars%max_hr_frac,rk))//"minutes time-step.", date, cell, hour=hr)
+                 &ftop(60._rk/real(2**pars%max_hr_splits,rk))//"minutes time-step. The hour was advanced using a stabilized & 
+                 &best-available state for one or more finest substeps.", date, cell, hour=hr)
     end if
+
+    call register_accepted_hour_timestep(hr_fracs, unstable_flag)
 
     call write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr(:), h_e, h_inf)
 
 end subroutine solve_profile_balance
 
+pure integer function splits_from_hour_substeps(hr_fracs)
+    integer, intent(in) :: hr_fracs
+    integer :: effective_fracs
+
+    effective_fracs = max(1, hr_fracs)
+    splits_from_hour_substeps = 0
+
+    do while (2**splits_from_hour_substeps < effective_fracs)
+        splits_from_hour_substeps = splits_from_hour_substeps + 1
+    end do
+end function splits_from_hour_substeps
+
+subroutine ensure_timestep_usage_counters()
+    integer(kind=8), allocatable :: tmp(:)
+    integer :: required_size
+
+    required_size = max(1, pars%max_hr_splits + 1)
+
+    if (.not. allocated(accepted_hour_counts)) then
+        allocate(accepted_hour_counts(required_size), unstable_hour_counts(required_size))
+        accepted_hour_counts(:) = 0_8
+        unstable_hour_counts(:) = 0_8
+        return
+    end if
+
+    if (size(accepted_hour_counts) >= required_size) return
+
+    allocate(tmp(required_size))
+    tmp(:) = 0_8
+    tmp(1:size(accepted_hour_counts)) = accepted_hour_counts(:)
+    call move_alloc(tmp, accepted_hour_counts)
+
+    allocate(tmp(required_size))
+    tmp(:) = 0_8
+    tmp(1:size(unstable_hour_counts)) = unstable_hour_counts(:)
+    call move_alloc(tmp, unstable_hour_counts)
+end subroutine ensure_timestep_usage_counters
+
+subroutine reset_timestep_usage_counters()
+    call ensure_timestep_usage_counters()
+    accepted_hour_counts(:) = 0_8
+    unstable_hour_counts(:) = 0_8
+end subroutine reset_timestep_usage_counters
+
+subroutine register_accepted_hour_timestep(hr_fracs, was_unstable)
+    integer, intent(in) :: hr_fracs
+    logical, intent(in) :: was_unstable
+    integer :: split_idx
+
+    call ensure_timestep_usage_counters()
+
+    split_idx = splits_from_hour_substeps(hr_fracs) + 1
+    if (split_idx < 1 .or. split_idx > size(accepted_hour_counts)) return
+
+    accepted_hour_counts(split_idx) = accepted_hour_counts(split_idx) + 1_8
+    if (was_unstable) unstable_hour_counts(split_idx) = unstable_hour_counts(split_idx) + 1_8
+end subroutine register_accepted_hour_timestep
+
+subroutine print_timestep_usage_summary()
+    integer :: split_level, hr_fracs, split_idx
+    integer(kind=8) :: total_hours
+    real(rk) :: minutes_per_substep, share
+    character(len=32) :: count_txt, unstable_txt, share_txt
+    character(len=256) :: line
+
+    call ensure_timestep_usage_counters()
+    total_hours = sum(accepted_hour_counts(:))
+
+    call logi('Accepted hourly timestep usage (cell-hours; counters reset after warmup if warmup is enabled):')
+    if (total_hours <= 0_8) then
+        call logi('  no accepted hours were recorded.')
+        return
+    end if
+
+    do split_idx = 1, size(accepted_hour_counts)
+        if (accepted_hour_counts(split_idx) <= 0_8) cycle
+
+        split_level = split_idx - 1
+        hr_fracs = 2**split_level
+
+        minutes_per_substep = 60._rk / real(hr_fracs, rk)
+        share = 100._rk * real(accepted_hour_counts(split_idx), rk) / real(total_hours, rk)
+
+        write(count_txt, '(I0)') accepted_hour_counts(split_idx)
+        write(unstable_txt, '(I0)') unstable_hour_counts(split_idx)
+        write(share_txt, '(F6.2)') share
+
+        line = '  ' // trim(itop(split_level)) // ' splits -> ' // trim(itop(hr_fracs)) // ' substeps/hour (' // &
+             & trim(ftoa(minutes_per_substep)) // ' min): ' // trim(count_txt) // ' cell-hours [' // &
+             & trim(adjustl(share_txt)) // '%]'
+        if (unstable_hour_counts(split_idx) > 0_8) then
+            line = trim(line) // ', unstable carry-forward: ' // trim(unstable_txt)
+        end if
+        call logi(trim(line))
+    end do
+end subroutine print_timestep_usage_summary
+
 subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,                &
                                  & h_inf_pot, h_et0, kc_b, kc_max, p_raw, few,                           &
-                                 & h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable, suggested_hr_fracs)
+                                 & h_pond, h_de, lyr, h_e_hour, h_inf_hour, allow_unstable_carry_forward, is_stable)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, step, hr_fracs, s_id
@@ -216,17 +318,17 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour
     real(rk), intent(in) :: h_de
+    logical, intent(in) :: allow_unstable_carry_forward
     logical, intent(out) :: is_stable
-    integer, intent(out) :: suggested_hr_fracs
 
-    integer :: iteration, nly, line_search_iter_selected
+    integer :: iteration, nly, line_search_iter_selected, stuck_fallback_count
     integer(kind=8) :: timer_clock_start
     logical :: use_head_bottom, should_refine_early, used_best_fallback, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt, z_bot_face
-    real(rk) :: prev_diff_b, global_residual_old, resid_tolerance
-    real(rk) :: diff_p, diff_b
+    real(rk) :: global_residual_old, resid_tolerance
+    real(rk) :: diff_p, diff_b, residual_ratio
     real(rk) :: omega_selected, selected_balance_norm, best_balance_norm
     real(rk) :: max_dpsi_raw, max_dpsi_selected
     real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
@@ -271,12 +373,11 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     h_pond_old  = h_pond_sub0
     h_pond_mean = h_pond_sub0
 
-    suggested_hr_fracs = hr_fracs
     q_face_step_old(:) = 0._rk
-    prev_diff_b = huge(1._rk)
     prev_picard_correction(:) = 0._rk
     prev_omega = 0._rk
     has_aitken_history = .false.
+    stuck_fallback_count = 0
 
     call initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
 
@@ -333,8 +434,10 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                        & max_dpsi_raw, max_dpsi_selected                                                )
         if (is_stable) exit
 
-        ! Refines the time-step before reaching pars%n_iterations if the solution isn't converging fast enough
-        call update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
+        residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
+        call update_stuck_fallback_refine_suggestion(hr_fracs, used_best_fallback, line_search_iter_selected,    &
+                                                   & residual_ratio, selected_balance_norm, global_residual_old, &
+                                                   & resid_tolerance, stuck_fallback_count, should_refine_early  )
         if (should_refine_early) exit
 
         ! Prepares the next iteration
@@ -347,7 +450,6 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
         h_pond_mean = 0.5_rk * (h_pond_sub0 + h_pond_new)
         h_mean(:)   = 0.5_rk * (h_0(:)      + h_new(:)  )
-        prev_diff_b = diff_b
 
     end do Picard
 
@@ -355,13 +457,18 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                  & diff_h_lyr, diff_p, bal_residual_tot, total_balance_residual_picard, h_new, h_res, is_stable)
 
     if (.not. is_stable) then
-        ! Saturated layers can keep extreme pressure heads without changing water content.
-        ! If we must carry an unstable substep forward, re-anchor psi to h before storing fluxes/state.
-        call stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                    &
-                                            & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,       &
-                                            & h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink,      &
-                                            & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new,  &
-                                            & bal_residual_lyr, bal_residual_tot                             )
+        if (allow_unstable_carry_forward) then
+            ! Saturated layers can keep extreme pressure heads without changing water content.
+            ! If an unstable substep is only a temporary bridge to a finer retry, re-anchor psi to h before storing fluxes/state.
+            call stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                    &
+                                                & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,       &
+                                                & h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink,      &
+                                                & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new,  &
+                                                & bal_residual_lyr, bal_residual_tot                             )
+        else
+            call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
+            return
+        end if
     end if
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
@@ -515,7 +622,8 @@ subroutine initialize_iteration_diagnostics(nly, hr_fracs, cell, diagnostics)
     type(iteration_diagnostics_buffer), intent(out) :: diagnostics
 
     ! Enable diagnostics only for control cells, verbose mode, and at the finest time-step
-    diagnostics%is_enabled = (is_control_cell(cell) .and. arg%verbose .and. hr_fracs == pars%max_hr_frac)
+    diagnostics%is_enabled = (is_control_cell(cell) .and. arg%verbose .and. &
+                            & hr_fracs == 2**pars%max_hr_splits)
     diagnostics%sample_count = 0
     diagnostics%max_samples = max(pars%n_iterations, 1)
 
@@ -751,45 +859,38 @@ subroutine update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, h_t_24, h_perc_24
     h_de = min(soil_db(s_id)%tew, max(0._rk, h_de))
 end subroutine update_evap_depletion
 
-subroutine update_smart_refine_suggestion(iteration, hr_fracs, prev_diff_b, diff_b, suggested_hr_fracs, should_refine_early)
-    integer, intent(in) :: iteration, hr_fracs
-    real(rk), intent(in) :: prev_diff_b, diff_b
-    integer, intent(out) :: suggested_hr_fracs
+subroutine update_stuck_fallback_refine_suggestion(hr_fracs, used_best_fallback, line_search_iter_selected,  &
+                                                 & residual_ratio, selected_balance_norm, current_balance_norm, &
+                                                 & resid_tolerance, stuck_fallback_count,                       &
+                                                 & should_refine_early                                          )
+    integer, intent(in) :: hr_fracs, line_search_iter_selected
+    logical, intent(in) :: used_best_fallback
+    real(rk), intent(in) :: residual_ratio, selected_balance_norm, current_balance_norm, resid_tolerance
+    integer, intent(inout) :: stuck_fallback_count
     logical, intent(out) :: should_refine_early
 
-    real(rk) :: rho_iter, remaining_iterations, predicted_iterations
-    real(rk) :: refine_ratio
+    logical :: is_stuck_fallback, has_clear_progress
 
-    suggested_hr_fracs = max(1, hr_fracs)
     should_refine_early = .false.
 
-    ! Predictive refinement is only a performance shortcut for intermediate
-    ! timestep levels. At the finest allowed timestep we always use the full
-    ! Picard budget before declaring failure.
-    if (.not. smart_refine_enabled) return
-    if (hr_fracs >= pars%max_hr_frac) return
-    ! Need one previous residual to estimate the local contraction rate.
-    if (iteration < 2) return
-    if (diff_b <= pars%h_converg) return
+    if (hr_fracs >= 2**pars%max_hr_splits) return
 
-    rho_iter = diff_b / max(prev_diff_b, tiny(1._rk))
-    remaining_iterations = real(max(pars%n_iterations - iteration, 0), rk)
-    predicted_iterations = huge(1._rk)
+    has_clear_progress = (residual_ratio < 0.95_rk)
+    is_stuck_fallback = used_best_fallback .and. line_search_iter_selected >= 7 .and. &
+                      & (selected_balance_norm > current_balance_norm + resid_tolerance .or. residual_ratio >= 0.999_rk)
 
-    if (rho_iter > 0._rk .and. rho_iter < 0.995_rk) then
-        predicted_iterations = log(pars%h_converg / diff_b) / log(rho_iter)
+    if (is_stuck_fallback) then
+        stuck_fallback_count = stuck_fallback_count + 1
+    else if (has_clear_progress) then
+        stuck_fallback_count = 0
+    else if (.not. used_best_fallback) then
+        stuck_fallback_count = max(0, stuck_fallback_count - 1)
     end if
 
-    if ((rho_iter >= 0.995_rk .and. diff_b > 2._rk * pars%h_converg) .or. &
-        predicted_iterations > remaining_iterations + 2._rk) then
-        refine_ratio = max(2._rk, sqrt(diff_b / pars%h_converg))
-        suggested_hr_fracs = min(pars%max_hr_frac,                          &
-                               & max(suggested_hr_fracs + 1,               &
-                               & ceiling(suggested_hr_fracs * refine_ratio)))
-        should_refine_early = .true.
-    end if
+    if (stuck_fallback_count < 2) return
 
-end subroutine update_smart_refine_suggestion
+    should_refine_early = .true.
+end subroutine update_stuck_fallback_refine_suggestion
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                           & h_e_pond, h_pond_after_evap, pond_time_frac     )

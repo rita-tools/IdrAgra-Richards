@@ -18,7 +18,7 @@ use mod_output, only: prepare_output_files, write_balance, write_control_cell_ph
                     & print_final_condition, close_output_files
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
-use mod_solve_balance, only: solve_cell_balance
+use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -372,6 +372,7 @@ subroutine start_loop(doy, year)
     end if
     current_day = 1
     warmup_year = 0
+    call reset_timestep_usage_counters()
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
     if (allocated(temp_max)) deallocate(temp_max)
@@ -436,6 +437,7 @@ subroutine run_one_day(doy, year)
         print *, "-----------------------------------------------------------------------"
         doy = opts%start_date%doy
         year = opts%start_date%year
+        call reset_timestep_usage_counters()
     end if
 
     if (doy == 1) then
@@ -524,6 +526,7 @@ subroutine finalize_standalone()
     print *, "======================================================================="
     print *, ''
 
+    call print_timestep_usage_summary()
     call close_output_files()
     if (.not. arg%succint) call print_final_condition(soil)
 

@@ -1,13 +1,13 @@
 module mod_settings
 use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
-                     & itop, pause_and_stop, assign_value
+                     & itoa, ftoa, pause_and_stop, assign_value
 use mod_technical, only: os, delimiter, wait_for_input, get_work_folder_name
 use mod_spacetime, only: date, fill_date, parse_date
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
 private
 public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
-        & is_control_cell, smart_refine_enabled
+        & is_control_cell
 
 type parameters
     real(rk) :: cell_size_m2    ! Global cell size in m2
@@ -17,7 +17,7 @@ type parameters
     integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     real(rk) :: h_pond_max      ! [mm] If pond height is above this value at the start of the day, it drains to this value (excess is considered runoff). Can be overridden by irr_db values.
 
-    integer :: max_hr_frac  ! [-] Maximum number of fractions of hour the timestep can be reduced to if stable state isn't reached.
+    integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
@@ -25,7 +25,6 @@ type parameters
     real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1)
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
-logical :: smart_refine_enabled = .false. ! GLOBAL VARIABLE: enables predictive timestep refinement on intermediate timestep levels
 
 type file_paths
     character(len=1024) :: wd        ! Full path to the working directory
@@ -179,6 +178,7 @@ subroutine read_user_options(sim_path, filename)
     logical :: overwriting
 
     call read_settings_file(sim_path, filename, opts, pars, paths)
+    call log_parsed_solver_settings()
 
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
@@ -213,7 +213,7 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     integer :: ios, line_n = 0, unit, n_contr_cells
 
     paths%wd = sim_path ! todo: can this be moved earlier in the code?
-    smart_refine_enabled = .false.
+
     ! Gets the name of the simulation fodler and set it as the project's name
     call get_work_folder_name(paths%wd, main_folder_name)
     if (trim(opts%proj_name) == '') opts%proj_name = main_folder_name
@@ -309,8 +309,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%canopy_res_fixd)
             case('cell_size', 'cellsize_m2', 'cell_size_m2')
                 call assign_value(val, par%cell_size_m2)
-            case('max_hour_fractions', 'max_hr_frac', 'max_hour_frac', 'max_hour_fracs')
-                call assign_value(val, par%max_hr_frac)
+            case('max_hour_splits', 'max_hr_splits', 'max_time_splits', 'max_timestep_splits', 'max_hour_halvings')
+                call assign_value(val, par%max_hr_splits)
             case('max_pond_height', 'h_pond_max', 'h_max_pond')
                 call assign_value(val, par%h_pond_max)
             case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
@@ -319,9 +319,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%psi_kr_smooth)
             case('psi_relax', 'psi_relaxation', 'picard_relax', 'pressure_relax')
                 call assign_value(val, par%psi_relax)
-            case('smart_refine', 'smart_timestep_refine',                    &
-               & 'smart_hour_refine', 'predictive_refine')
-                call assign_value(val, smart_refine_enabled)
 
             ! ########## Paths ##########
             case('outputpath')
@@ -380,10 +377,33 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             case('wtable_file', 'wtablefile')
                 read(val, *, iostat=ios) pth%wtable
             case default
+                call warn_ignored_setting(label, line_n, filename)
         end select
     end do
     close(unit)
 end subroutine read_settings_file
+
+subroutine log_parsed_solver_settings()
+    call logi('Parsed solver settings: MaxIterations='//trim(itoa(pars%n_iterations))// &
+            ', max_hour_splits='//trim(itoa(pars%max_hr_splits))// &
+            ', IterationsConverg='//trim(ftoa(pars%h_converg))// &
+            ', psi_relax='//trim(ftoa(pars%psi_relax))// &
+            ', psi_kr_smooth='//trim(ftoa(pars%psi_kr_smooth)))
+end subroutine log_parsed_solver_settings
+
+subroutine warn_ignored_setting(label, line_n, filename)
+    character(len=*), intent(in) :: label, filename
+    integer, intent(in) :: line_n
+
+    select case (label)
+        case('smart_timestep_refine')
+            call logw('Ignoring obsolete setting "'//trim(label)//'" at line '//trim(itoa(line_n))// &
+                    ' in '//trim(filename)//'. The old predictive timestep-refinement path has been removed.')
+        case default
+            call logw('Ignoring unrecognized setting "'//trim(label)//'" at line '//trim(itoa(line_n))// &
+                    ' in '//trim(filename)//'.')
+    end select
+end subroutine warn_ignored_setting
 
 ! While this would fit well in mod_utility, it needs access to opts%control_cells
 function is_control_cell(cell_id) result(is_control)

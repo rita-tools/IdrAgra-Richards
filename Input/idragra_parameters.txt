@@ -62,8 +62,8 @@ FixedCanopyres = F
 cell_size	  = 10000	# [m2] surface area of each cell. Eventually the model will allow the simulation of differently-sized fields.
 
 MaxIterations     = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
-max_hour_fracs	  = 4		# [-] Maximum number of fractions of hour the timestep can be reduced to if stable state isn't reached.
-				#     e.g. max_hour_fracs = 4 reduces time-step down to 15 minutes (60/4) if stable state is not reached at 60, 30 or 20 minutes.
+max_hour_splits   = 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
+				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
 IterationsConverg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
 c_psi_min        = 0.0001	# [1/mm] minimum numerical dtheta/dpsi used to stabilize near-saturated / positive-psi iterations.
 
