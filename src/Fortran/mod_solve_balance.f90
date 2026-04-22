@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head
+use mod_soil, only: soil_layer_status, initialize_pressure_head, mvg_state_from_cached, get_modif_vg_slope
 use mod_settings, only: pars, arg, opts, is_control_cell, smart_refine_enabled
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
@@ -9,7 +9,8 @@ use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope, solve_richards, &
                       & damp_richards_solution
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
-use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker
+use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker, &
+                    & print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
 use mod_decision_tables, only: consult_decision_table
 use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
@@ -196,6 +197,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
                  &ftop(60._rk/real(pars%max_hr_frac,rk))//"minutes time-step.", date, cell, hour=hr)
     end if
 
+    call write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr(:), h_e, h_inf)
+
 end subroutine solve_profile_balance
 
 subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,                &
@@ -347,6 +350,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
+    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, min(iteration, pars%n_iterations), cell, s_id, &
+                                        & k_sat, use_head_bottom, h_new, psi_new, q_face_step_new               )
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
@@ -370,7 +375,7 @@ subroutine stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat
 
     call initialize_pressure_head(s_id, h_new, thickness, psi_new)
     call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
-    call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat,           &
+    call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat,          &
                               & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
                               & use_head_bottom, z_wt, h_sink, q_face_step_new, balance_residual_lyr, &
                               & total_balance_residual, global_residual_dummy, resid_tolerance_dummy  )
@@ -378,9 +383,74 @@ subroutine stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat
 
 end subroutine stabilize_unstable_substep_state
 
+subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, s_id, k_sat, &
+                                          & use_head_bottom, h_new, psi_new, q_face_step_new)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, step, iteration, cell, s_id
+    logical, intent(in) :: use_head_bottom
+    real(rk), intent(in) :: dt_hr, k_sat(:), h_new(:), psi_new(:), q_face_step_new(:)
+
+    integer :: bottom_layer
+    real(rk) :: theta_bottom, kr_bottom, q_bot_free_drainage
+
+    if (.not. is_control_cell(cell)) return
+
+    bottom_layer = size(h_new)
+    call mvg_state_from_cached(s_id, bottom_layer, psi_new(bottom_layer), theta_bottom, kr_bottom)
+    q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, use_head_bottom)
+
+    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, use_head_bottom, &
+                                        & h_new(bottom_layer), psi_new(bottom_layer), theta_bottom, kr_bottom,   &
+                                        & k_sat(bottom_layer), q_face_step_new(bottom_layer + 1), q_bot_free_drainage)
+end subroutine write_substep_bottom_diagnostics
+
+subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr, h_e, h_inf)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: hr, hr_fracs, cell, s_id
+    type(soil_layer_status), intent(in) :: lyr(:)
+    real(rk), intent(in) :: h_e, h_inf
+
+    integer :: i, nly
+    real(rk), parameter :: fd_eps_psi = 1._rk
+    real(rk) :: thickness(size(lyr)), psi(size(lyr))
+    real(rk) :: storage_slope(size(lyr)), q_face_hour(size(lyr)+1), sink_hour(size(lyr))
+    real(rk) :: theta_i, kr_i, theta_minus, theta_plus, kr_dummy
+    real(rk) :: c_theta_analytic, c_theta_fd, c_theta_solver, net_layer_in
+
+    if (.not. is_control_cell(cell)) return
+
+    nly = size(lyr)
+    thickness(:) = soil_db(s_id)%thickness(:)
+    psi(:) = lyr(:)%psi
+    sink_hour(:) = 0._rk
+    q_face_hour(:) = 0._rk
+    q_face_hour(1) = h_inf
+    do i = 1, nly
+        sink_hour(i) = lyr(i)%h_t_24(hr)
+        q_face_hour(i + 1) = lyr(i)%h_perc_24(hr)
+    end do
+    sink_hour(1) = sink_hour(1) + h_e
+
+    call compute_storage_slope(s_id, psi, thickness, q_face_hour, sink_hour, storage_slope)
+
+    do i = 1, nly
+        call mvg_state_from_cached(s_id, i, psi(i), theta_i, kr_i)
+        call mvg_state_from_cached(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
+        call mvg_state_from_cached(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
+        call get_modif_vg_slope(s_id, i, psi(i), c_theta_analytic)
+
+        c_theta_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
+        c_theta_solver = storage_slope(i) / positive(thickness(i))
+        net_layer_in = q_face_hour(i) - q_face_hour(i + 1) - sink_hour(i)
+
+        call print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, i, psi(i), theta_i, c_theta_analytic, &
+                                            & c_theta_fd, c_theta_solver, storage_slope(i), net_layer_in)
+    end do
+end subroutine write_hourly_storage_diagnostics
+
 subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                   & h_pond_sub0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr,           &
-                                   & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink )
+                                   & h_pond_sub0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr,          &
+                                   & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell

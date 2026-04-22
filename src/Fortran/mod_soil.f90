@@ -4,8 +4,7 @@ module mod_soil
     use mod_settings, only: pars
     implicit none
     private
-    public :: soil_layer_status, soil_status, initialize_pressure_head, &
-            & soil_psi_from_se, &
+    public :: soil_layer_status, soil_status, initialize_pressure_head, soil_psi_from_se, &
             & soil_sat_drainage_capacity, mvg_state_from_cached, get_modif_vg_slope
 
     ! Near-saturation cutoff following SWAP 3.2 section 2.3:

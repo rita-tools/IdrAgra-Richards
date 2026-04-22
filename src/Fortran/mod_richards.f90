@@ -345,36 +345,32 @@ subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_st
 
 end subroutine evaluate_current_state
 
-subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_iter,       &
-                                 & k_sat, cap_iter, h_pond0, h_pond_sub0, h_pond_mean,                    &
-                                 & h_inf_pot, h_e_pond, q_top_supply, use_head_bottom, z_wt,             &
-                                 & sink, psi_richards, current_balance_norm, resid_tol,                     &
-                                 & psi_new, h_new, head_new, k_new, q_face_step_new,                      &
-                                 & h_pond_new, storage_change_picard,                                      &
-                                 & balance_residual_picard_lyr, soil_change_picard,                       &
-                                 & total_balance_residual_picard, balance_residual_lyr,                   &
-                                 & total_balance_residual)
+subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,          &
+                                 & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, use_head_bottom, z_wt, &
+                                 & sink, psi_richards, current_balance_norm, resid_tol, psi_new, h_new, head_new, k_new,        &
+                                 & q_face_step_new, h_pond_new, storage_change_pic, balance_residual_pic_lyr, soil_change_pic,  &
+                                 & total_balance_residual_pic, balance_residual_lyr, total_balance_residual                     )
 
     real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_iter(:), k_sat(:), cap_iter(:)
+    real(rk), intent(in) :: k_old(:), k_sat(:), storage_slope_old(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: sink(:), psi_richards(:), current_balance_norm, resid_tol
     logical, intent(in) :: use_head_bottom
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:)
     real(rk), intent(out) :: q_face_step_new(:)
     real(rk), intent(out) :: h_pond_new
-    real(rk), intent(out) :: storage_change_picard(:), balance_residual_picard_lyr(:)
-    real(rk), intent(out) :: soil_change_picard, total_balance_residual_picard
+    real(rk), intent(out) :: storage_change_pic(:), balance_residual_pic_lyr(:)
+    real(rk), intent(out) :: soil_change_pic, total_balance_residual_pic
     real(rk), intent(out) :: balance_residual_lyr(:), total_balance_residual
 
     real(rk) :: psi_best(size(psi_old))
-    real(rk) :: h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_iter))
+    real(rk) :: h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
     real(rk) :: q_face_step_best(size(q_face_step_new))
-    real(rk) :: storage_change_picard_best(size(storage_change_picard))
+    real(rk) :: storage_change_picard_best(size(storage_change_pic))
     real(rk) :: balance_residual_best(size(balance_residual_lyr))
-    real(rk) :: balance_residual_picard_best(size(balance_residual_picard_lyr))
+    real(rk) :: balance_residual_picard_best(size(balance_residual_pic_lyr))
     real(rk) :: h_pond_best, soil_change_picard_best, total_balance_residual_best
     real(rk) :: total_balance_residual_picard_best, omega, omega_max
     real(rk) :: candidate_balance_norm, best_balance_norm, candidate_resid_tol
@@ -400,7 +396,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     psi_best(:) = psi_old(:)
     h_best(:) = h_old(:)
     head_best(:) = z_mid(:) + psi_old(:)
-    k_best(:) = k_iter(:)
+    k_best(:) = k_old(:)
     q_face_step_best(:) = 0._rk
     h_pond_best = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
     storage_change_picard_best(:) = 0._rk
@@ -426,13 +422,13 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
                          candidate_balance_norm <= pars%h_converg)
 
         if (is_best_candidate .or. is_acceptable) then
-            call compute_modified_picard_balance_residuals(h_0, h_old, psi_old, psi_new, cap_iter, &
+            call compute_modified_picard_balance_residuals(h_0, h_old, psi_old, psi_new, storage_slope_old, &
                                                          & h_pond0, h_pond_new, h_inf_pot, h_e_pond, &
                                                          & sink, q_face_step_new,                      &
-                                                         & storage_change_picard,                      &
-                                                         & balance_residual_picard_lyr,                &
-                                                         & soil_change_picard,                         &
-                                                         & total_balance_residual_picard)
+                                                         & storage_change_pic,                      &
+                                                         & balance_residual_pic_lyr,                &
+                                                         & soil_change_pic,                         &
+                                                         & total_balance_residual_pic)
         end if
 
         if (is_best_candidate) then
@@ -443,12 +439,12 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
             k_best(:) = k_new(:)
             q_face_step_best(:) = q_face_step_new(:)
             h_pond_best = h_pond_new
-            storage_change_picard_best(:) = storage_change_picard(:)
+            storage_change_picard_best(:) = storage_change_pic(:)
             balance_residual_best(:) = balance_residual_lyr(:)
-            balance_residual_picard_best(:) = balance_residual_picard_lyr(:)
-            soil_change_picard_best = soil_change_picard
+            balance_residual_picard_best(:) = balance_residual_pic_lyr(:)
+            soil_change_picard_best = soil_change_pic
             total_balance_residual_best = total_balance_residual
-            total_balance_residual_picard_best = total_balance_residual_picard
+            total_balance_residual_picard_best = total_balance_residual_pic
         end if
 
         if (is_acceptable) then
@@ -466,12 +462,12 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         k_new(:) = k_best(:)
         q_face_step_new(:) = q_face_step_best(:)
         h_pond_new = h_pond_best
-        storage_change_picard(:) = storage_change_picard_best(:)
+        storage_change_pic(:) = storage_change_picard_best(:)
         balance_residual_lyr(:) = balance_residual_best(:)
-        balance_residual_picard_lyr(:) = balance_residual_picard_best(:)
-        soil_change_picard = soil_change_picard_best
+        balance_residual_pic_lyr(:) = balance_residual_picard_best(:)
+        soil_change_pic = soil_change_picard_best
         total_balance_residual = total_balance_residual_best
-        total_balance_residual_picard = total_balance_residual_picard_best
+        total_balance_residual_pic = total_balance_residual_picard_best
     end if
 
 end subroutine damp_richards_solution
