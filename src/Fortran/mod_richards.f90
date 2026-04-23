@@ -41,7 +41,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
 
 end subroutine build_hydraulic_state
 
-! This term represents the change in water content with respect to psi [mm/mm]
+! This term represents the change in water content with respect to psi [mm/mm] (sometimes referred to as "C")
 !   Below saturation this is basically the tangent of the van Genuchten curve at this point;
 !   at saturation it is either 0 (h should no longer change with psi) or a small positive value used as a numerical regularization trick.
 ! (we assume storage_slope doesn't change during the iteration, i.e. that the relationship between
@@ -103,8 +103,7 @@ subroutine build_soil_fluxes(thickness, z_mid, head, k_node, k_sat, h_pond_mean,
     ! q_face(i+1): from layer i into layer i+1
     do i = 1, nly-1
         delta_z = abs(z_mid(i) - z_mid(i+1))
-        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1), &
-                           & head(i) - z_mid(i), head(i+1) - z_mid(i+1)                          )
+        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1))
         q_face(i+1) = k_face * (head(i) - head(i+1)) / delta_z
     end do
 
@@ -249,7 +248,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
 
     ! top row (i.e. layer 1)
     delta_z_dn = abs(z_mid(1) - z_mid(2))
-    lambda_dn = interface_k(k(1), k(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2), psi(1), psi(2)) / delta_z_dn
+    lambda_dn = interface_k(k(1), k(2), 0.5_rk*thickness(1), 0.5_rk*thickness(2)) / delta_z_dn
     grav_dn = lambda_dn * (z_mid(1) - z_mid(2))
 
     head_top_iter = z_mid(1) + psi(1)
@@ -271,8 +270,8 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
         delta_z_up = abs(z_mid(i-1) - z_mid(i)  )
         delta_z_dn = abs(z_mid(i)   - z_mid(i+1))
 
-        lambda_up = interface_k(k(i-1), k(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i),   psi(i-1), psi(i))   / delta_z_up
-        lambda_dn = interface_k(k(i),   k(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1), psi(i),   psi(i+1)) / delta_z_dn
+        lambda_up = interface_k(k(i-1), k(i),   0.5_rk*thickness(i-1), 0.5_rk*thickness(i)  ) / delta_z_up
+        lambda_dn = interface_k(k(i),   k(i+1), 0.5_rk*thickness(i),   0.5_rk*thickness(i+1)) / delta_z_dn
 
         grav_up = lambda_up * (z_mid(i-1) - z_mid(i))
         grav_dn = lambda_dn * (z_mid(i) - z_mid(i+1))
@@ -285,8 +284,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
 
     ! bottom row (i.e. layer nly)
     delta_z_up = abs(z_mid(nly-1) - z_mid(nly))
-    lambda_up = interface_k(k(nly-1), k(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly), &
-                          & psi(nly-1), psi(nly)) / delta_z_up
+    lambda_up = interface_k(k(nly-1), k(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly)) / delta_z_up
     grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
 
     call bottom_boundary_terms(thickness(nly), z_mid(nly), psi(nly), k(nly), k_sat(nly), &
@@ -685,7 +683,7 @@ subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_
         psi_bot_face = head_bot - z_bot_face
         dist_bot = abs(z_mid_bot - z_bot_face)
 
-        k_face_bot = interface_k(k_node_bot, k_sat_bot, 0.5_rk * thickness_bot, 0._rk, psi_bot_node, psi_bot_face)
+        k_face_bot = interface_k(k_node_bot, k_sat_bot, 0.5_rk * thickness_bot, 0._rk)
 
         lambda_dn = k_face_bot / positive(dist_bot)
         grav_dn = lambda_dn * (z_mid_bot - head_bot)
@@ -703,30 +701,15 @@ subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_
     end if
 end subroutine bottom_boundary_terms
 
-pure real(rk) function interface_k(k1, k2, d1, d2, psi1, psi2)
-    real(rk), intent(in) :: k1, k2, d1, d2, psi1, psi2
+! Calculates the conductivity through the face as the weighted harmonic mean of the node conductivities.
+! Arithmetic and geometric means are also common choices for face conductivities; there isn't widespread consensus on the "best" one.
+! Harmonic mean seems the most fitting option in IdrAgra due to the usually rough profile discretization.
+! It is equivalent to SWAP's (versions 3&4) "SWKMEAN = 6" (SWAP uses arithmetic mean as the default option)
+pure real(rk) function interface_k(k1, k2, d1, d2)
+    real(rk), intent(in) :: k1, k2, d1, d2
     real(rk) :: w_sat
 
-    ! Conductivities have a hard switch at psi = 0 (k stops increasing when psi >= 0).
-    ! This can make the solver struggle to converge when a layer transitions between saturated and unsaturated states (fluxes through its faces might keep oscillating).
-    ! Here, we...
-    w_sat = sat_transition_weight(psi1) * sat_transition_weight(psi2)
-
-!    interface_k = w_sat           * (d1 + d2) / (d1/k1 + d2/k2) + & !<-- harmonic mean (dominates when both layers are saturated)
-!                & (1._rk - w_sat) * sqrt(k1*k2)                     !<-- geometric mean (dominates when both layers are dry)
-
-    ! ONLY HARMONIC VERSION:
     interface_k = (d1 + d2) / (d1/k1 + d2/k2)
 end function interface_k
-
-! Depending on layer state, returns a weight of:
-! 0 when unsaturated;
-! 1 when saturated;
-! between 0 and 1 when in a near-saturation band (-psi_face_blend < psi < psi_face_blend).
-pure real(rk) function sat_transition_weight(psi)
-    real(rk), intent(in) :: psi
-
-    sat_transition_weight = min(1._rk, max(0._rk, 0.5_rk * (1._rk + psi / psi_face_blend)))
-end function sat_transition_weight
 
 end module mod_richards

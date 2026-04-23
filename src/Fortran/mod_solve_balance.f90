@@ -180,10 +180,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         stable_all = .true.
 
         do step = 1, hr_fracs
-            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,              &
-                                       & h_inf_pot*dt_hr, h_et0*dt_hr, kc_b, kc_max, p_raw, few,             &
-                                       & h_pond, h_de, lyr(:), h_e, h_inf, .true.,                           &
-                                       & is_stable)
+            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot*dt_hr, h_et0*dt_hr, &
+                                       & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr(:), h_e, h_inf, is_stable                )
 
             if (.not. is_stable) then
                 if (split_level < pars%max_hr_splits) then
@@ -201,8 +199,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
     if (unstable_flag .and. is_control_cell(cell)) then
         call logw("soil moisture didn't reach stable state after"//itop(pars%n_iterations)//"iterations performed at a"//&
-                 &ftop(60._rk/real(2**pars%max_hr_splits,rk))//"minutes time-step. The hour was advanced using a stabilized & 
-                 &best-available state for one or more finest substeps.", date, cell, hour=hr)
+                 &ftop(60._rk/real(2**pars%max_hr_splits,rk))//"minutes time-step", date, cell, hour=hr                  )
     end if
 
     call register_accepted_hour_timestep(hr_fracs, unstable_flag)
@@ -308,9 +305,8 @@ subroutine print_timestep_usage_summary()
     end do
 end subroutine print_timestep_usage_summary
 
-subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z,                &
-                                 & h_inf_pot, h_et0, kc_b, kc_max, p_raw, few,                           &
-                                 & h_pond, h_de, lyr, h_e_hour, h_inf_hour, allow_unstable_carry_forward, is_stable)
+subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,    &
+                                 & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable)
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, step, hr_fracs, s_id
@@ -318,7 +314,6 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour
     real(rk), intent(in) :: h_de
-    logical, intent(in) :: allow_unstable_carry_forward
     logical, intent(out) :: is_stable
 
     integer :: iteration, nly, line_search_iter_selected, stuck_fallback_count
@@ -413,25 +408,23 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                           & h_pond_mean, h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
-        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, &
-                                  & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,  &
-                                  & use_head_bottom, z_wt, h_sink, psi_richards, prev_picard_correction, prev_omega,     &
-                                  & has_aitken_history, global_residual_old, resid_tolerance, psi_new, h_new,            &
-                                  & head_new, k_new, q_face_step_new,                                                     &
-                                  & h_pond_new, storage_change_picard, balance_residual_picard_lyr, soil_change_picard,  &
-                                  & total_balance_residual_picard, bal_residual_lyr, bal_residual_tot,                 &
-                                  & omega_selected, line_search_iter_selected, used_best_fallback, selected_balance_norm,&
-                                  & best_balance_norm, max_dpsi_raw, max_dpsi_selected                                  )
+        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,    &
+                                  & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,     &
+                                  & use_head_bottom, z_wt, h_sink, psi_richards, prev_picard_correction, prev_omega,        &
+                                  & has_aitken_history, global_residual_old, resid_tolerance, psi_new, h_new, head_new,     &
+                                  & k_new, q_face_step_new, h_pond_new, storage_change_picard, balance_residual_picard_lyr, &
+                                  & soil_change_picard, total_balance_residual_picard, bal_residual_lyr,                    &
+                                  & bal_residual_tot, omega_selected, line_search_iter_selected, used_best_fallback,        &
+                                  &  selected_balance_norm, best_balance_norm, max_dpsi_raw, max_dpsi_selected              )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, bal_residual_tot, diff_h_lyr, diff_p, diff_b, is_stable)
-        call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, h_t, h_sink,      &
-                                       & storage_change_picard, bal_residual_lyr, balance_residual_picard_lyr,         &
-                                       & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard, &
-                                       & bal_residual_tot, total_balance_residual_picard, diff_h_lyr, diff_p, diff_b,  &
-                                       & global_residual_old, omega_selected, line_search_iter_selected,                &
-                                       & used_best_fallback, selected_balance_norm, best_balance_norm,                  &
-                                       & max_dpsi_raw, max_dpsi_selected                                                )
+        call store_iteration_diagnostics(diagnostics, iteration, h_new, h_old, h_0, q_face_step_new, h_t, h_sink,            &
+                                       & storage_change_picard, bal_residual_lyr, balance_residual_picard_lyr,               &
+                                       & h_e_pond, h_e_soil_used, h_inf_pot, h_pond_0, h_pond_new, soil_change_picard,       &
+                                       & bal_residual_tot, total_balance_residual_picard, diff_h_lyr, diff_p, diff_b,        &
+                                       & global_residual_old, omega_selected, line_search_iter_selected, used_best_fallback, &
+                                       & selected_balance_norm, best_balance_norm, max_dpsi_raw, max_dpsi_selected           )
         if (is_stable) exit
 
         residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
@@ -457,14 +450,14 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                  & diff_h_lyr, diff_p, bal_residual_tot, total_balance_residual_picard, h_new, h_res, is_stable)
 
     if (.not. is_stable) then
-        if (allow_unstable_carry_forward) then
-            ! Saturated layers can keep extreme pressure heads without changing water content.
-            ! If an unstable substep is only a temporary bridge to a finer retry, re-anchor psi to h before storing fluxes/state.
-            call stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                    &
-                                                & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,       &
-                                                & h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink,      &
-                                                & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new,  &
-                                                & bal_residual_lyr, bal_residual_tot                             )
+        if (hr_fracs >= 2**pars%max_hr_splits) then
+            ! At the finest allowed split we must keep the hour moving, so re-anchor psi to h
+            ! and carry forward the best available state. At coarser splits the caller retries
+            ! the whole hour from backup, so stabilizing here would be wasted work.
+            call stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond_0, h_pond_sub0, &
+                                        & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,      &
+                                        & use_head_bottom, z_wt, h_sink, h_new, psi_new, head_new, k_new,   &
+                                        &  q_face_step_new, h_pond_new, bal_residual_lyr, bal_residual_tot  )
         else
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return
@@ -480,11 +473,10 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
 end subroutine iterate_profile_balance
 
-subroutine stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0,                  &
-                                          & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond,      &
-                                          & q_top_supply, use_head_bottom, z_wt, h_sink,                  &
-                                          & h_new, psi_new, head_new, k_new, q_face_step_new, h_pond_new, &
-                                          & balance_residual_lyr, total_balance_residual                  )
+subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond0, h_pond_sub0,         &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                          &
+                                  & use_head_bottom, z_wt, h_sink, h_new, psi_new, head_new, k_new,          &
+                                  & q_face_step_new, h_pond_new, balance_residual_lyr, total_balance_residual)
 
     real(rk), intent(in) :: dt_hr, thickness(:), z_mid(:), k_sat(:), h_0(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
@@ -504,7 +496,7 @@ subroutine stabilize_unstable_substep_state(dt_hr, s_id, thickness, z_mid, k_sat
                               & total_balance_residual, global_residual_dummy, resid_tolerance_dummy  )
     h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
 
-end subroutine stabilize_unstable_substep_state
+end subroutine stabilize_unstable_state
 
 subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, s_id, k_sat, &
                                           & use_head_bottom, h_new, psi_new, q_face_step_new)
