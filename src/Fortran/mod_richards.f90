@@ -707,9 +707,13 @@ end subroutine bottom_boundary_terms
 ! It is equivalent to SWAP's (versions 3&4) "SWKMEAN = 6" (SWAP uses arithmetic mean as the default option)
 pure real(rk) function interface_k(k1, k2, d1, d2)
     real(rk), intent(in) :: k1, k2, d1, d2
-    real(rk) :: w_sat
+    !interface_k = (d1 + d2) / (d1/k1 + d2/k2)
 
-    interface_k = (d1 + d2) / (d1/k1 + d2/k2)
+    ! test version: use weighted arithmetic mean instead
+    interface_k = (d1 * k1 + d2 * k2) / (d1 + d2)
+
+    ! test version: use weighted geometric mean instead
+    !interface_k = sqrt(k1 * k2)
 end function interface_k
 
 end module mod_richards

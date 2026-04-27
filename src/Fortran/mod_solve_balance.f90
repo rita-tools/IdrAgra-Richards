@@ -7,7 +7,7 @@ use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope, solve_richards, &
-                      & damp_richards_solution
+                      & damp_richards_solution, compute_water_balance_residuals
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_iterations_log, print_balance_diagnostics, print_failure_tracker, &
                     & print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
@@ -487,6 +487,7 @@ subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h
     real(rk), intent(inout) :: balance_residual_lyr(:), total_balance_residual
 
     real(rk) :: global_residual_dummy, resid_tolerance_dummy
+    real(rk) :: bottom_out, bottom_out_closed, h_pond_closed, q_top_closed, sink_total, soil_change
 
     call initialize_pressure_head(s_id, h_new, thickness, psi_new)
     call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
@@ -494,7 +495,31 @@ subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h
                               & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
                               & use_head_bottom, z_wt, h_sink, q_face_step_new, balance_residual_lyr, &
                               & total_balance_residual, global_residual_dummy, resid_tolerance_dummy  )
-    h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
+
+    soil_change = sum(h_new(:) - h_0(:))
+    sink_total = sum(h_sink(:)) + h_e_pond
+    bottom_out = q_face_step_new(size(q_face_step_new))
+
+    ! Emergency carry-forward states are not guaranteed to satisfy Richards'
+    ! layer equations. Preserve total water mass by assigning the remaining
+    ! residual to pond storage whenever the implied pond is physically possible.
+    h_pond_closed = h_pond0 + h_inf_pot - sink_total - bottom_out - soil_change
+    if (h_pond_closed >= 0._rk) then
+        h_pond_new = h_pond_closed
+        q_top_closed = h_pond_sub0 + h_inf_pot - h_e_pond - h_pond_new
+        q_face_step_new(1) = max(0._rk, q_top_closed)
+    else
+        ! If closing via pond would require negative water depth, keep pond at
+        ! zero and close the emergency state through the bottom boundary flux.
+        ! This is preferable to carrying an impossible negative storage change.
+        h_pond_new = 0._rk
+        q_face_step_new(1) = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
+        bottom_out_closed = h_inf_pot - sink_total - soil_change - (h_pond_new - h_pond0)
+        q_face_step_new(size(q_face_step_new)) = bottom_out_closed
+    end if
+
+    call compute_water_balance_residuals(h_0, h_new, h_pond0, h_pond_new, h_inf_pot, h_e_pond, h_sink, &
+                                       & q_face_step_new, balance_residual_lyr, total_balance_residual )
 
 end subroutine stabilize_unstable_state
 
