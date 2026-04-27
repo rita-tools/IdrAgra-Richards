@@ -673,15 +673,16 @@ subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_
     real(rk), intent(out) :: lambda_dn, grav_dn
     real(rk), intent(out), optional :: q_bot
 
-    real(rk) :: dist_bot, z_bot_face, psi_bot_face, head_bot, k_face_bot
+    real(rk) :: dist_bot, head_bot, k_face_bot
 
     if (use_head_bottom) then
-        ! When the prescribed water table is within the profile, apply the corresponding
-        ! total head at the bottom face instead of connecting the last node directly to z_wt.
-        z_bot_face = z_mid_bot - 0.5_rk * thickness_bot
+        ! A prescribed groundwater level is a total-head reference. Keep using it
+        ! when it is below the profile instead of reverting to free drainage.
+        ! This mirrors SWAP's SWBOTB=1 interpretation more closely: the lower
+        ! boundary is connected to the imposed phreatic level, not to an
+        ! assumed unit-gradient continuation of the last layer.
         head_bot = z_wt
-        psi_bot_face = head_bot - z_bot_face
-        dist_bot = abs(z_mid_bot - z_bot_face)
+        dist_bot = abs(z_mid_bot - z_wt)
 
         k_face_bot = interface_k(k_node_bot, k_sat_bot, 0.5_rk * thickness_bot, 0._rk)
 

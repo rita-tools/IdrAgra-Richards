@@ -40,6 +40,7 @@ type iteration_diagnostics_buffer
 end type iteration_diagnostics_buffer
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
+real(rk), parameter :: max_prescribed_wtable_depth_m = 1000._rk
 
 contains
 
@@ -321,7 +322,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     logical :: use_head_bottom, should_refine_early, used_best_fallback, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
 
-    real(rk) :: z_wt, z_bot_face
+    real(rk) :: z_wt
     real(rk) :: global_residual_old, resid_tolerance
     real(rk) :: diff_p, diff_b, residual_ratio
     real(rk) :: omega_selected, selected_balance_norm, best_balance_norm
@@ -355,8 +356,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     k_sat(:) = soil_db(s_id)%k_sat(:)
     z_mid(:) = soil_db(s_id)%geom%z_mid(:)
 
-    z_bot_face = -soil_db(s_id)%geom%bot_mm(nly)
-    use_head_bottom = (z_wt >= z_bot_face)
+    use_head_bottom = has_prescribed_wtable(wtable_z)
 
     ! Initializes iteration variables
     h_0(:)      = lyr(:)%h
@@ -472,6 +472,15 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
 end subroutine iterate_profile_balance
+
+pure logical function has_prescribed_wtable(wtable_z)
+    real(rk), intent(in) :: wtable_z
+
+    ! The no-groundwater sentinel used by standalone/interoperability code is
+    ! 9999 m. Any realistic finite depth is interpreted as a prescribed
+    ! groundwater level, even when it lies below the modelled profile.
+    has_prescribed_wtable = (wtable_z < max_prescribed_wtable_depth_m)
+end function has_prescribed_wtable
 
 subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond0, h_pond_sub0,         &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                          &
