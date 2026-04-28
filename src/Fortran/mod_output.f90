@@ -162,19 +162,19 @@ subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_cha
     end do
 end subroutine print_balance_diagnostics
 
-subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, layer, use_head_bottom, &
+subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, layer, has_wt_data, &
                                           & h, psi, theta, kr, k_sat, q_bot, q_bot_free_drainage)
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, i, cell, layer
-    logical, intent(in) :: use_head_bottom
+    logical, intent(in) :: has_wt_data
     real(rk), intent(in) :: dt_hr, h, psi, theta, kr, k_sat, q_bot, q_bot_free_drainage
-    integer :: unit, use_head_bottom_flag
+    integer :: unit, has_wt_data_flag
     character(len=:), allocatable :: line
 
     if (.not. any(files%name == 'substep_bottom_diag.txt' .and. files%is_enabled)) return
 
     unit = get_unit_by_filename('substep_bottom_diag.txt', files)
-    use_head_bottom_flag = merge(1, 0, use_head_bottom)
+    has_wt_data_flag = merge(1, 0, has_wt_data)
     call append_output_field(line, text_output_field(date))
     call append_output_field(line, int_output_field(hr))
     call append_output_field(line, int_output_field(step))
@@ -182,7 +182,7 @@ subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, laye
     call append_output_field(line, int_output_field(i))
     call append_output_field(line, int_output_field(cell))
     call append_output_field(line, int_output_field(layer))
-    call append_output_field(line, int_output_field(use_head_bottom_flag))
+    call append_output_field(line, int_output_field(has_wt_data_flag))
     call append_output_field(line, real_output_field(h, '(F10.4)'))
     call append_output_field(line, real_output_field(psi, '(ES14.6)'))
     call append_output_field(line, real_output_field(theta, '(F10.6)'))

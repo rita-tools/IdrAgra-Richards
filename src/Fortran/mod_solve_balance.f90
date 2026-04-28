@@ -319,7 +319,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     integer :: iteration, nly, line_search_iter_selected, stuck_fallback_count
     integer(kind=8) :: timer_clock_start
-    logical :: use_head_bottom, should_refine_early, used_best_fallback, has_aitken_history
+    logical :: has_wt_data, should_refine_early, used_best_fallback, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt
@@ -356,7 +356,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     k_sat(:) = soil_db(s_id)%k_sat(:)
     z_mid(:) = soil_db(s_id)%geom%z_mid(:)
 
-    use_head_bottom = has_prescribed_wtable(wtable_z)
+    has_wt_data = has_prescribed_wtable(wtable_z)
 
     ! Initializes iteration variables
     h_0(:)      = lyr(:)%h
@@ -397,7 +397,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         !   or: If we were to accept the current state as the solution, how big would the imbalance be?
         call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,    &
                                   & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, &
-                                  & use_head_bottom, z_wt, h_sink, q_face_step_old, balance_residual_old,     &
+                                  & has_wt_data, z_wt, h_sink, q_face_step_old, balance_residual_old,     &
                                   & total_balance_residual_old, global_residual_old, resid_tolerance          )
 
         ! Computes the storage slope term for the current state to use in the Richards solver
@@ -405,12 +405,12 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
         ! Solves the Richards system, proposing a new state (psi_richards)
         call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,     &
-                          & h_pond_mean, h_pond_after_evap / dt_hr, use_head_bottom, z_wt, h_sink, psi_richards)
+                          & h_pond_mean, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
         call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old,    &
                                   & h_pond_0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,     &
-                                  & use_head_bottom, z_wt, h_sink, psi_richards, prev_picard_correction, prev_omega,        &
+                                  & has_wt_data, z_wt, h_sink, psi_richards, prev_picard_correction, prev_omega,        &
                                   & has_aitken_history, global_residual_old, resid_tolerance, psi_new, h_new, head_new,     &
                                   & k_new, q_face_step_new, h_pond_new, storage_change_picard, balance_residual_picard_lyr, &
                                   & soil_change_picard, total_balance_residual_picard, bal_residual_lyr,                    &
@@ -456,7 +456,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
             ! the whole hour from backup, so stabilizing here would be wasted work.
             call stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond_0, h_pond_sub0, &
                                         & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,      &
-                                        & use_head_bottom, z_wt, h_sink, h_new, psi_new, head_new, k_new,   &
+                                        & has_wt_data, z_wt, h_sink, h_new, psi_new, head_new, k_new,   &
                                         &  q_face_step_new, h_pond_new, bal_residual_lyr, bal_residual_tot  )
         else
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
@@ -467,7 +467,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_step_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
     call write_substep_bottom_diagnostics(date, hr, step, dt_hr, min(iteration, pars%n_iterations), cell, s_id, &
-                                        & k_sat, use_head_bottom, h_new, psi_new, q_face_step_new               )
+                                        & k_sat, has_wt_data, h_new, psi_new, q_face_step_new               )
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
@@ -484,14 +484,14 @@ end function has_prescribed_wtable
 
 subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond0, h_pond_sub0,         &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                          &
-                                  & use_head_bottom, z_wt, h_sink, h_new, psi_new, head_new, k_new,          &
+                                  & has_wt_data, z_wt, h_sink, h_new, psi_new, head_new, k_new,          &
                                   & q_face_step_new, h_pond_new, balance_residual_lyr, total_balance_residual)
 
     real(rk), intent(in) :: dt_hr, thickness(:), z_mid(:), k_sat(:), h_0(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: h_sink(:)
     integer, intent(in) :: s_id
-    logical, intent(in) :: use_head_bottom
+    logical, intent(in) :: has_wt_data
     real(rk), intent(inout) :: h_new(:), psi_new(:), head_new(:), k_new(:), q_face_step_new(:), h_pond_new
     real(rk), intent(inout) :: balance_residual_lyr(:), total_balance_residual
 
@@ -502,7 +502,7 @@ subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h
     call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
     call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat,          &
                               & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
-                              & use_head_bottom, z_wt, h_sink, q_face_step_new, balance_residual_lyr, &
+                              & has_wt_data, z_wt, h_sink, q_face_step_new, balance_residual_lyr, &
                               & total_balance_residual, global_residual_dummy, resid_tolerance_dummy  )
 
     soil_change = sum(h_new(:) - h_0(:))
@@ -533,10 +533,10 @@ subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h
 end subroutine stabilize_unstable_state
 
 subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, s_id, k_sat, &
-                                          & use_head_bottom, h_new, psi_new, q_face_step_new)
+                                          & has_wt_data, h_new, psi_new, q_face_step_new)
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, iteration, cell, s_id
-    logical, intent(in) :: use_head_bottom
+    logical, intent(in) :: has_wt_data
     real(rk), intent(in) :: dt_hr, k_sat(:), h_new(:), psi_new(:), q_face_step_new(:)
 
     integer :: bottom_layer
@@ -546,9 +546,9 @@ subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, ce
 
     bottom_layer = size(h_new)
     call mvg_state_from_cached(s_id, bottom_layer, psi_new(bottom_layer), theta_bottom, kr_bottom)
-    q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, use_head_bottom)
+    q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, has_wt_data)
 
-    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, use_head_bottom, &
+    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, has_wt_data, &
                                         & h_new(bottom_layer), psi_new(bottom_layer), theta_bottom, kr_bottom,   &
                                         & k_sat(bottom_layer), q_face_step_new(bottom_layer + 1), q_bot_free_drainage)
 end subroutine write_substep_bottom_diagnostics
