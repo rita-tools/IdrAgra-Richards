@@ -12,10 +12,9 @@ use mod_crop, only: crop_time_series
 use mod_logger, only: loge, logw, logi
 implicit none
 private
-public :: print_final_condition, print_iterations_log, print_balance_diagnostics, &
-        & print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics,     &
-        & prepare_output_files, write_balance, write_control_cell_pheno,          &
-        & write_control_cell_moisture, print_failure_tracker, close_output_files
+public :: print_final_condition, print_solver_trace, print_substep_bottom_diagnostics, &
+        & print_hourly_storage_diagnostics, prepare_output_files, write_balance,       &
+        & write_control_cell_pheno, write_control_cell_moisture, close_output_files
 
 #ifndef IDRAGRA_VERSION
 #define IDRAGRA_VERSION "unknown"
@@ -78,90 +77,6 @@ function text_output_field(value) result(field)
     field = trim(value)
 end function text_output_field
 
-subroutine print_iterations_log(date, hr, step, dt_hr, i, cell, h_new, h_old, h_0, h_perc, &
-                              & h_t, h_e, h_inf_pond, h_rain)
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, i, cell
-    real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: h_new(:), h_old(:), h_0(:), h_perc(:), h_t(:)
-    real(rk), intent(in) :: h_e, h_inf_pond, h_rain
-    integer :: unit, lyr_n
-    character(len=:), allocatable :: line
-
-    if (.not. any(files%name == 'iterations_log.txt' .and. files%is_enabled)) return
-
-    unit = get_unit_by_filename('iterations_log.txt', files)
-    do lyr_n = 1, size(h_new)
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(lyr_n))
-        call append_output_field(line, real_output_field(h_new(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(h_old(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(h_0(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(h_perc(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(h_t(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(h_e, '(F10.4)'))
-        call append_output_field(line, real_output_field(h_inf_pond, '(F10.4)'))
-        call append_output_field(line, real_output_field(h_rain, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end do
-end subroutine print_iterations_log
-
-subroutine print_balance_diagnostics(date, hr, step, dt_hr, i, cell, storage_change, &
-                                   & storage_change_picard, face_in, face_out, sink,    &
-                                   & layer_residual, layer_residual_picard,             &
-                                   & soil_change, soil_change_picard, pond_change,      &
-                                   & surface_in, pond_evap, soil_evap, bottom_flux,     &
-                                   & total_residual, total_residual_picard)
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, i, cell
-    real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: storage_change(:), storage_change_picard(:)
-    real(rk), intent(in) :: face_in(:), face_out(:), sink(:)
-    real(rk), intent(in) :: layer_residual(:), layer_residual_picard(:)
-    real(rk), intent(in) :: soil_change, soil_change_picard, pond_change, surface_in
-    real(rk), intent(in) :: pond_evap, soil_evap, bottom_flux
-    real(rk), intent(in) :: total_residual, total_residual_picard
-    integer :: unit, lyr_n
-    character(len=:), allocatable :: line
-
-    if (.not. any(files%name == 'balance_diag.txt' .and. files%is_enabled)) return
-
-    unit = get_unit_by_filename('balance_diag.txt', files)
-    do lyr_n = 1, size(storage_change)
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(lyr_n))
-        call append_output_field(line, real_output_field(storage_change(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(storage_change_picard(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(face_in(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(face_out(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(sink(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(layer_residual(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(layer_residual_picard(lyr_n), '(F10.4)'))
-        call append_output_field(line, real_output_field(soil_change, '(F10.4)'))
-        call append_output_field(line, real_output_field(soil_change_picard, '(F10.4)'))
-        call append_output_field(line, real_output_field(pond_change, '(F10.4)'))
-        call append_output_field(line, real_output_field(surface_in, '(F10.4)'))
-        call append_output_field(line, real_output_field(pond_evap, '(F10.4)'))
-        call append_output_field(line, real_output_field(soil_evap, '(F10.4)'))
-        call append_output_field(line, real_output_field(bottom_flux, '(F10.4)'))
-        call append_output_field(line, real_output_field(total_residual, '(F10.4)'))
-        call append_output_field(line, real_output_field(total_residual_picard, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end do
-end subroutine print_balance_diagnostics
-
 subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, layer, has_wt_data, &
                                           & h, psi, theta, kr, k_sat, q_bot, q_bot_free_drainage)
     character(len=10), intent(in) :: date
@@ -223,12 +138,11 @@ end subroutine print_hourly_storage_diagnostics
 
 subroutine print_solver_trace(date, hr, step, dt_hr, i, cell, ls_iter, used_fallback, omega, &
                             & old_res_norm, selected_res_norm, best_res_norm,                 &
-                            & diff_h_max, diff_p, diff_b, max_layer_res, max_layer_res_picard,&
-                            & max_dpsi_raw, max_dpsi_used)
+                            & diff_h_max, diff_p, diff_b, max_layer_res, max_dpsi_raw, max_dpsi_used)
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, i, cell, ls_iter, used_fallback
     real(rk), intent(in) :: dt_hr, omega, old_res_norm, selected_res_norm, best_res_norm
-    real(rk), intent(in) :: diff_h_max, diff_p, diff_b, max_layer_res, max_layer_res_picard
+    real(rk), intent(in) :: diff_h_max, diff_p, diff_b, max_layer_res
     real(rk), intent(in) :: max_dpsi_raw, max_dpsi_used
     integer :: unit
     real(rk) :: residual_ratio
@@ -256,106 +170,10 @@ subroutine print_solver_trace(date, hr, step, dt_hr, i, cell, ls_iter, used_fall
     call append_output_field(line, real_output_field(diff_p, '(ES14.6)'))
     call append_output_field(line, real_output_field(diff_b, '(ES14.6)'))
     call append_output_field(line, real_output_field(max_layer_res, '(ES14.6)'))
-    call append_output_field(line, real_output_field(max_layer_res_picard, '(ES14.6)'))
     call append_output_field(line, real_output_field(max_dpsi_raw, '(ES14.6)'))
     call append_output_field(line, real_output_field(max_dpsi_used, '(ES14.6)'))
     write(unit, '(A)') trim(line)
 end subroutine print_solver_trace
-
-subroutine print_failure_tracker(date, hr, step, dt_hr, i, cell, diff_h, diff_p, total_residual, &
-                               & total_residual_picard, min_h_margin, min_h_margin_layer, h_converg)
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, i, cell, min_h_margin_layer
-    real(rk), intent(in) :: dt_hr
-    real(rk), intent(in) :: diff_h(:), diff_p, total_residual, total_residual_picard
-    real(rk), intent(in) :: min_h_margin, h_converg
-    integer :: unit, max_diff_h_layer
-    real(rk) :: report_tol, max_diff_h
-    character(len=:), allocatable :: line
-
-    if (.not. any(files%name == 'failure_tracker.txt' .and. files%is_enabled)) return
-
-    unit = get_unit_by_filename('failure_tracker.txt', files)
-    report_tol = max(1.e-3_rk, 10._rk * h_converg)
-
-    max_diff_h = maxval(diff_h)
-    max_diff_h_layer = findloc(diff_h, max_diff_h, dim=1)
-
-    if (max_diff_h - h_converg > report_tol) then
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(max_diff_h_layer))
-        call append_output_field(line, text_output_field('diff_h_max'))
-        call append_output_field(line, real_output_field(max_diff_h, '(F10.4)'))
-        call append_output_field(line, real_output_field(max_diff_h - h_converg, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end if
-
-    if (diff_p - h_converg > report_tol) then
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(0))
-        call append_output_field(line, text_output_field('diff_p'))
-        call append_output_field(line, real_output_field(diff_p, '(F10.4)'))
-        call append_output_field(line, real_output_field(diff_p - h_converg, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end if
-
-    if (abs(total_residual) - h_converg > report_tol) then
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(0))
-        call append_output_field(line, text_output_field('total_balance'))
-        call append_output_field(line, real_output_field(abs(total_residual), '(F10.4)'))
-        call append_output_field(line, real_output_field(abs(total_residual) - h_converg, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end if
-
-    if (abs(total_residual_picard) - h_converg > report_tol) then
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(0))
-        call append_output_field(line, text_output_field('total_balance_picard'))
-        call append_output_field(line, real_output_field(abs(total_residual_picard), '(F10.4)'))
-        call append_output_field(line, real_output_field(abs(total_residual_picard) - h_converg, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end if
-
-    if (-min_h_margin - h_converg > report_tol) then
-        if (allocated(line)) deallocate(line)
-        call append_output_field(line, text_output_field(date))
-        call append_output_field(line, int_output_field(hr))
-        call append_output_field(line, int_output_field(step))
-        call append_output_field(line, real_output_field(dt_hr, '(F8.4)'))
-        call append_output_field(line, int_output_field(i))
-        call append_output_field(line, int_output_field(cell))
-        call append_output_field(line, int_output_field(min_h_margin_layer))
-        call append_output_field(line, text_output_field('below_h_res'))
-        call append_output_field(line, real_output_field(-min_h_margin, '(F10.4)'))
-        call append_output_field(line, real_output_field(-min_h_margin - h_converg, '(F10.4)'))
-        write(unit, '(A)') trim(line)
-    end if
-end subroutine print_failure_tracker
 
 subroutine prepare_output_files(cell_i)
     type(cell_information), intent(in) :: cell_i(:)
@@ -402,32 +220,11 @@ subroutine gather_output_info(cell_i, files_list)
         end do
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
-    name = 'iterations_log.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
-           &                     'Layer', 'h_new', 'h_old', 'h_0', 'h_perc', 'h_t',       &
-           &                     'h_e', 'h_inf_pond', 'h_rain'                            ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
-    name = 'failure_tracker.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', &
-           &                     'Cell', 'Layer', 'Reason', 'diff', 'exceedance'  ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
     name = 'solver_trace.txt'
     cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell',        &
            &                     'LineSearchIter', 'UsedFallback', 'Omega', 'OldResNorm',        &
            &                     'SelectedResNorm', 'BestResNorm', 'ResidualRatio', 'DiffHMax',  &
-           &                     'DiffP', 'DiffB', 'MaxLayerRes', 'MaxLayerResPicard',           &
-           &                     'MaxDPsiRaw', 'MaxDPsiUsed'                                      ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
-    name = 'balance_diag.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
-           &                     'Layer', 'dStorage', 'dStoragePicard', 'FaceIn',        &
-           &                     'FaceOut', 'Sink', 'LayerResidual',                      &
-           &                     'LayerResidualPicard', 'SoilChange', 'SoilChangePicard',&
-           &                     'PondChange', 'SurfaceIn', 'PondEvap', 'SoilEvap',      &
-           &                     'BottomFlux', 'TotalResidual', 'TotalResidualPicard'    ]
+           &                     'DiffP', 'DiffB', 'MaxLayerRes', 'MaxDPsiRaw', 'MaxDPsiUsed'     ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
 
     name = 'substep_bottom_diag.txt'

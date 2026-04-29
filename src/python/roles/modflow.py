@@ -131,7 +131,7 @@ def _update_recharge_for_day(day: int, rch_bc, perc_mm: np.ndarray, debug_xchg: 
 def _heads_to_wtable_z(heads_1d: np.ndarray, top: float) -> np.ndarray:
     """
     Convert head elevation (m) to wtable_z relative to surface (m):
-      0 at surface, negative below surface, clamped so it never goes above 0.
+      0 at surface, positive below surface, clamped so it never goes above 0.
     """
     heads_1d = np.asarray(heads_1d, dtype=float)
     return np.maximum(top - heads_1d, 0.0)
