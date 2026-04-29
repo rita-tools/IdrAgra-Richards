@@ -350,39 +350,28 @@ end subroutine evaluate_current_state
 
 ! Decides whether to accept psi_richards entirely (omega = 1) or to blend it with psi_old (omega < 1)
 subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond0, h_pond_sub0, &
-                                 & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,  &
-                                 & psi_richards, prev_picard_correction, has_aitken_history,                               &
-                                 & current_balance_norm, resid_tol, psi_new, h_new, head_new, k_new,                             &
-                                 & q_face_step_new, h_pond_new, balance_residual_lyr,                                            &
-                                 & omega_selected, line_search_iter_selected, used_best_fallback, selected_balance_norm,         &
-                                 & best_balance_norm_out, max_dpsi_raw, max_dpsi_selected                                        )
+                                 & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,             &
+                                 & psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,         &
+                                 & resid_tol, psi_new, h_new, head_new, k_new, q_face_step_new, h_pond_new,               &
+                                 & balance_residual_lyr, omega_selected, ls_iter_selected, no_acceptable_candidate,       &
+                                 & selected_balance_norm, best_balance_norm_out, max_dpsi_raw, max_dpsi_selected          )
 
-    real(rk), intent(in) :: dt_hr
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:)
-    real(rk), intent(in) :: k_old(:), k_sat(:)
+    real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
     real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
-    real(rk), intent(in) :: h_sink(:), psi_richards(:), current_balance_norm, resid_tol
+    real(rk), intent(in) :: h_sink(:), psi_richards(:), global_residual_old, resid_tol, dt_hr
     logical, intent(in) :: has_wt_data
-    real(rk), intent(inout) :: prev_picard_correction(:)
     logical, intent(inout) :: has_aitken_history
-    real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:)
-    real(rk), intent(out) :: q_face_step_new(:)
-    real(rk), intent(out) :: h_pond_new
-    real(rk), intent(out) :: balance_residual_lyr(:)
     real(rk), intent(inout) :: omega_selected
-    real(rk), intent(out) :: selected_balance_norm, best_balance_norm_out
-    real(rk), intent(out) :: max_dpsi_raw, max_dpsi_selected
-    integer, intent(out) :: line_search_iter_selected
-    logical, intent(out) :: used_best_fallback
+    real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), prev_picard_correction(:)
+    real(rk), intent(out) :: q_face_step_new(:), h_pond_new, balance_residual_lyr(:)
+    real(rk), intent(out) :: selected_balance_norm, best_balance_norm_out, max_dpsi_raw, max_dpsi_selected
+    integer, intent(out) :: ls_iter_selected
+    logical, intent(out) :: no_acceptable_candidate
 
-    real(rk) :: psi_best(size(psi_old))
-    real(rk) :: h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
-    real(rk) :: q_face_step_best(size(q_face_step_new))
-    real(rk) :: balance_residual_best(size(balance_residual_lyr))
-    real(rk) :: h_pond_best
-    real(rk) :: omega, omega_best
-    real(rk) :: candidate_balance_norm, best_balance_norm, candidate_resid_tol
+    real(rk) :: psi_best(size(psi_old)), h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
+    real(rk) :: q_face_step_best(size(q_face_step_new)), balance_residual_best(size(balance_residual_lyr))
+    real(rk) :: omega, omega_best, candidate_balance_norm, best_balance_norm, candidate_resid_tol, h_pond_best
     real(rk) :: picard_correction(size(psi_old))
     integer :: ls_iter, ls_iter_best
     logical :: accepted_step, is_best_candidate, is_acceptable
@@ -391,7 +380,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     best_balance_norm = huge(1._rk)
     omega_best = 0._rk
     ls_iter_best = 0
-    used_best_fallback = .false.
+    no_acceptable_candidate = .false.
     picard_correction(:) = psi_richards(:) - psi_old(:)
     max_dpsi_raw = maxval(abs(picard_correction(:)))
 
@@ -409,19 +398,19 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     call choose_starting_omega(h_pond_mean, h_inf_pot, psi_old, picard_correction,           &
                               & prev_picard_correction, omega_selected, has_aitken_history, omega)
 
+    ! Line search: finds the new solution on the "line" between the old and richards-proposed state by trying different omega values.
     do ls_iter = 1, 8
 
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
         call update_psi(psi_old, psi_richards, omega, psi_new)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
-        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat,          &
-                                  & h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, &
-                                  & has_wt_data, z_wt, h_sink, q_face_step_new, candidate_balance_norm,     &
-                                  & candidate_resid_tol, balance_residual_lyr                                )
+        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0, h_pond_sub0, &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,         &
+                                  & q_face_step_new, candidate_balance_norm, candidate_resid_tol, balance_residual_lyr )
         h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
+
         is_best_candidate = (candidate_balance_norm < best_balance_norm)
-        is_acceptable = (candidate_balance_norm <= current_balance_norm + resid_tol .or. &
-                         candidate_balance_norm <= pars%h_converg)
+        is_acceptable = (candidate_balance_norm <= global_residual_old + resid_tol)
 
         if (is_best_candidate) then
             best_balance_norm = candidate_balance_norm
@@ -436,20 +425,22 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
             balance_residual_best(:) = balance_residual_lyr(:)
         end if
 
+        ! Solver is progressing towards a solution (not necessarily stable yet, but better than last iteration)
         if (is_acceptable) then
             accepted_step = .true.
             omega_selected = omega
-            line_search_iter_selected = ls_iter
+            ls_iter_selected = ls_iter
             selected_balance_norm = candidate_balance_norm
             exit
         end if
 
-        ! Solution wasn't acceptable; retry with a lower omega (i.e. more damping, closer to old state)
+        ! Solution wasn't acceptable; retries with a lower omega (i.e. more damping, closer to old state)
         omega = 0.5_rk * omega
     end do
 
+    ! No solution was better than last iteration (i.e. old state is better than new); chooses the "least bad" solution
     if (.not. accepted_step) then
-        used_best_fallback = .true.
+        no_acceptable_candidate = .true.
         psi_new(:) = psi_best(:)
         h_new(:) = h_best(:)
         head_new(:) = head_best(:)
@@ -458,7 +449,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         h_pond_new = h_pond_best
         balance_residual_lyr(:) = balance_residual_best(:)
         omega_selected = omega_best
-        line_search_iter_selected = ls_iter_best
+        ls_iter_selected = ls_iter_best
         selected_balance_norm = best_balance_norm
     end if
 
@@ -475,8 +466,7 @@ subroutine update_psi(psi_old, psi_richards, omega, psi_new)
 
     psi_new(:) = psi_old(:) + omega * (psi_richards(:) - psi_old(:))
 
-    ! A pressurized layer can't dry out in a single iteration;
-    ! instead, it can reach psi = 0 and wait the next iteration to start drying out from there.
+    ! A pressurized layer can't dry out in a single iteration; instead, it reaches psi = 0 and waits the next iteration to dry further.
     ! This is more numerically stable than allowing psi to jump directly from positive to negative values.
     where (psi_old(:) > 0._rk .and. psi_new(:) < 0._rk)
         psi_new(:) = 0._rk

@@ -306,14 +306,14 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
 
-    integer :: iteration, line_search_iter_selected, stuck_fallback_count
+    integer :: iteration, damping_attempt_selected, stuck_fallback_count
     integer(kind=8) :: timer_clock_start
-    logical :: has_wt_data, should_refine_early, used_best_fallback, has_aitken_history
+    logical :: has_wt_data, should_refine_early, no_acceptable_candidate, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt
     real(rk) :: global_residual_old, resid_tolerance
-    real(rk) :: diff_p, diff_b, residual_ratio
+    real(rk) :: diff_p, diff_b
     real(rk) :: omega, selected_balance_norm, best_balance_norm
     real(rk) :: max_dpsi_raw, max_dpsi_selected
     real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
@@ -397,20 +397,19 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                   & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink,  &
                                   & psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,           &
                                   & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_step_new, h_pond_new,           &
-                                  & bal_residual_lyr, omega, line_search_iter_selected, used_best_fallback,                  &
+                                  & bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,              &
                                   & selected_balance_norm, best_balance_norm, max_dpsi_raw, max_dpsi_selected                )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, selected_balance_norm, diff_h_lyr, diff_p, diff_b, is_stable)
-        call store_iteration_diagnostics(diagnostics, iteration, bal_residual_lyr, diff_h_lyr, diff_p, diff_b,      &
-                                       & global_residual_old, omega, line_search_iter_selected, used_best_fallback, &
-                                       & selected_balance_norm, best_balance_norm, max_dpsi_raw, max_dpsi_selected  )
+        call store_iteration_diagnostics(diagnostics, iteration, bal_residual_lyr, diff_h_lyr, diff_p, diff_b,          &
+                                       & global_residual_old, omega, damping_attempt_selected, no_acceptable_candidate, &
+                                       & selected_balance_norm, best_balance_norm, max_dpsi_raw, max_dpsi_selected      )
         if (is_stable) exit
 
-        residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
-        call update_stuck_fallback_refine_suggestion(hr_fracs, used_best_fallback, line_search_iter_selected,    &
-                                                   & residual_ratio, selected_balance_norm, global_residual_old, &
-                                                   & resid_tolerance, stuck_fallback_count, should_refine_early  )
+        ! 
+        call recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping_attempt_selected, selected_balance_norm, &
+                                      & global_residual_old, resid_tolerance, stuck_fallback_count, should_refine_early     )
         if (should_refine_early) exit
 
         ! Prepares the next iteration
@@ -772,38 +771,39 @@ subroutine update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, h_t_24, h_perc_24
     h_de = min(soil_db(s_id)%tew, max(0._rk, h_de))
 end subroutine update_evap_depletion
 
-subroutine update_stuck_fallback_refine_suggestion(hr_fracs, used_best_fallback, line_search_iter_selected,  &
-                                                 & residual_ratio, selected_balance_norm, global_residual_old, &
-                                                 & resid_tolerance, stuck_fallback_count,                       &
-                                                 & should_refine_early                                          )
-    integer, intent(in) :: hr_fracs, line_search_iter_selected
-    logical, intent(in) :: used_best_fallback
-    real(rk), intent(in) :: residual_ratio, selected_balance_norm, global_residual_old, resid_tolerance
+! Tracks the progress made in this iteration; if the simulation doesn't progress for more than two iterations in a row, suggests early timestep refinement
+subroutine recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping_attempt_selected, selected_balance_norm, &
+                                    & global_residual_old, resid_tolerance, stuck_fallback_count, should_refine_early )
+    integer, intent(in) :: hr_fracs, damping_attempt_selected
+    logical, intent(in) :: no_acceptable_candidate
+    real(rk), intent(in) :: selected_balance_norm, global_residual_old, resid_tolerance
     integer, intent(inout) :: stuck_fallback_count
     logical, intent(out) :: should_refine_early
 
+    real(rk) :: residual_ratio
     logical :: is_stuck_fallback, has_clear_progress
 
     should_refine_early = .false.
 
     if (hr_fracs >= 2**pars%max_hr_splits) return
 
+    residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
     has_clear_progress = (residual_ratio < 0.95_rk)
-    is_stuck_fallback = used_best_fallback .and. line_search_iter_selected >= 7 .and. &
+    is_stuck_fallback = no_acceptable_candidate .and. damping_attempt_selected >= 7 .and. &
                       & (selected_balance_norm > global_residual_old + resid_tolerance .or. residual_ratio >= 0.999_rk)
 
     if (is_stuck_fallback) then
         stuck_fallback_count = stuck_fallback_count + 1
     else if (has_clear_progress) then
         stuck_fallback_count = 0
-    else if (.not. used_best_fallback) then
+    else if (.not. no_acceptable_candidate) then
         stuck_fallback_count = max(0, stuck_fallback_count - 1)
     end if
 
     if (stuck_fallback_count < 2) return
 
     should_refine_early = .true.
-end subroutine update_stuck_fallback_refine_suggestion
+end subroutine recognize_stuck_simulation
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
                           & h_e_pond, h_pond_after_evap, pond_time_frac     )
