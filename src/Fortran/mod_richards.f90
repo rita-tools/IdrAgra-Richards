@@ -322,27 +322,27 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
 end subroutine solve_tridiagonal
 
 ! 
-subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0,                 &
-                                & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                                &
-                                & has_wt_data, z_wt, sink, q_face_step, global_residual, resid_tolerance, balance_residual_lyr)
+subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0,            &
+                                & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                           &
+                                & has_wt_data, z_wt, sink, q_face, global_residual, resid_tolerance, balance_residual_lyr)
 
     real(rk), intent(in) :: dt_hr, h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: h_0(:), h_state(:), thickness(:), z_mid(:), head_state(:), k_state(:), k_sat(:), sink(:)
     logical, intent(in) :: has_wt_data
-    real(rk), intent(out) :: q_face_step(:)
+    real(rk), intent(out) :: q_face(:)
     real(rk), intent(out) :: global_residual, resid_tolerance
     real(rk), intent(out), optional :: balance_residual_lyr(:)
     real(rk) :: h_pond_state, total_balance_residual
 
     call build_soil_fluxes(dt_hr, thickness, z_mid, head_state, k_state, k_sat,     &
-                         & h_pond_mean, q_top_supply, has_wt_data, z_wt, q_face_step)
-    h_pond_state = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step(1))
+                         & h_pond_mean, q_top_supply, has_wt_data, z_wt, q_face)
+    h_pond_state = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face(1))
 
     if (present(balance_residual_lyr)) then
         call compute_water_balance_residuals(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink,           &
-                                           & q_face_step, balance_residual_lyr, total_balance_residual, global_residual)
+                                           & q_face, balance_residual_lyr, total_balance_residual, global_residual)
     else
-        global_residual = compute_global_residual(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink, q_face_step)
+        global_residual = compute_global_residual(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink, q_face)
     end if
     resid_tolerance = 1.e-6_rk + 1.e-3_rk * max(global_residual, pars%h_converg)
 
@@ -352,9 +352,9 @@ end subroutine evaluate_current_state
 subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond0, h_pond_sub0, &
                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,             &
                                  & psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,         &
-                                 & resid_tol, psi_new, h_new, head_new, k_new, q_face_step_new, h_pond_new,               &
+                                 & resid_tol, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,                    &
                                  & balance_residual_lyr, omega_selected, ls_iter_selected, no_acceptable_candidate,       &
-                                 & selected_balance_norm, best_balance_norm_out, max_dpsi_raw, max_dpsi_selected          )
+                                 & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
@@ -364,20 +364,20 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     logical, intent(inout) :: has_aitken_history
     real(rk), intent(inout) :: omega_selected
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), prev_picard_correction(:)
-    real(rk), intent(out) :: q_face_step_new(:), h_pond_new, balance_residual_lyr(:)
-    real(rk), intent(out) :: selected_balance_norm, best_balance_norm_out, max_dpsi_raw, max_dpsi_selected
+    real(rk), intent(out) :: q_face_new(:), h_pond_new, balance_residual_lyr(:)
+    real(rk), intent(out) :: global_residual_new, max_dpsi_raw, max_dpsi_selected
     integer, intent(out) :: ls_iter_selected
     logical, intent(out) :: no_acceptable_candidate
 
     real(rk) :: psi_best(size(psi_old)), h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
-    real(rk) :: q_face_step_best(size(q_face_step_new)), balance_residual_best(size(balance_residual_lyr))
-    real(rk) :: omega, omega_best, candidate_balance_norm, best_balance_norm, candidate_resid_tol, h_pond_best
+    real(rk) :: q_face_best(size(q_face_new)), balance_residual_best(size(balance_residual_lyr))
+    real(rk) :: omega, omega_best, global_residual_best, resid_tol_new, h_pond_best
     real(rk) :: picard_correction(size(psi_old))
     integer :: ls_iter, ls_iter_best
     logical :: accepted_step, is_best_candidate, is_acceptable
 
     accepted_step = .false.
-    best_balance_norm = huge(1._rk)
+    global_residual_best = huge(1._rk)
     omega_best = 0._rk
     ls_iter_best = 0
     no_acceptable_candidate = .false.
@@ -389,13 +389,13 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     h_best(:) = h_old(:)
     head_best(:) = z_mid(:) + psi_old(:)
     k_best(:) = k_old(:)
-    q_face_step_best(:) = 0._rk
+    q_face_best(:) = 0._rk
     h_pond_best = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
     balance_residual_best(:) = 0._rk
 
     ! If we have history from previous iterations, choose starting omega using Aitken's method;
     ! Else, use 1 for normal conditions or 0.5 for cases that are expected to be hard to solve (i.e. pressurized/ponded)
-    call choose_starting_omega(h_pond_mean, h_inf_pot, psi_old, picard_correction,           &
+    call choose_starting_omega(h_pond_mean, h_inf_pot, psi_old, picard_correction,               &
                               & prev_picard_correction, omega_selected, has_aitken_history, omega)
 
     ! Line search: finds the new solution on the "line" between the old and richards-proposed state by trying different omega values.
@@ -406,31 +406,31 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
         call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0, h_pond_sub0, &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,         &
-                                  & q_face_step_new, candidate_balance_norm, candidate_resid_tol, balance_residual_lyr )
-        h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_step_new(1))
+                                  & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr               )
+        h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_new(1))
 
-        is_best_candidate = (candidate_balance_norm < best_balance_norm)
-        is_acceptable = (candidate_balance_norm <= global_residual_old + resid_tol)
+        is_best_candidate = (global_residual_new < global_residual_best)
+        is_acceptable = (global_residual_new <= global_residual_old + resid_tol)
 
         if (is_best_candidate) then
-            best_balance_norm = candidate_balance_norm
+            global_residual_best = global_residual_new
             omega_best = omega
             ls_iter_best = ls_iter
             psi_best(:) = psi_new(:)
             h_best(:) = h_new(:)
             head_best(:) = head_new(:)
             k_best(:) = k_new(:)
-            q_face_step_best(:) = q_face_step_new(:)
+            q_face_best(:) = q_face_new(:)
             h_pond_best = h_pond_new
             balance_residual_best(:) = balance_residual_lyr(:)
         end if
 
-        ! Solver is progressing towards a solution (not necessarily stable yet, but better than last iteration)
+        ! Solver is progressing towards a solution (not necessarily stable yet, but better than last Picard iteration)
+        ! (i.e. found a _new state that is better than the starting _old state; goes back to the main loop and uses it as the starting point for the next iteration)
         if (is_acceptable) then
             accepted_step = .true.
             omega_selected = omega
             ls_iter_selected = ls_iter
-            selected_balance_norm = candidate_balance_norm
             exit
         end if
 
@@ -438,22 +438,21 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         omega = 0.5_rk * omega
     end do
 
-    ! No solution was better than last iteration (i.e. old state is better than new); chooses the "least bad" solution
+    ! No solution was better than last iteration (i.e. new state isn't better than old); chooses the "least bad" solution
     if (.not. accepted_step) then
         no_acceptable_candidate = .true.
-        psi_new(:) = psi_best(:)
-        h_new(:) = h_best(:)
-        head_new(:) = head_best(:)
-        k_new(:) = k_best(:)
-        q_face_step_new(:) = q_face_step_best(:)
-        h_pond_new = h_pond_best
+        psi_new(:)              = psi_best(:)
+        h_new(:)                = h_best(:)
+        head_new(:)             = head_best(:)
+        k_new(:)                = k_best(:)
+        q_face_new(:)           = q_face_best(:)
+        h_pond_new              = h_pond_best
         balance_residual_lyr(:) = balance_residual_best(:)
-        omega_selected = omega_best
-        ls_iter_selected = ls_iter_best
-        selected_balance_norm = best_balance_norm
+        omega_selected          = omega_best
+        ls_iter_selected        = ls_iter_best
+        global_residual_new     = global_residual_best
     end if
 
-    best_balance_norm_out = best_balance_norm
     max_dpsi_selected = maxval(abs(psi_new(:) - psi_old(:)))
     prev_picard_correction(:) = picard_correction(:)
     has_aitken_history = .true.
