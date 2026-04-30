@@ -6,7 +6,7 @@ use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pau
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_richards, only: build_hydraulic_state, build_soil_fluxes, evaluate_current_state, compute_storage_slope,     &
+use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope,     &
                       & solve_richards, damp_richards_solution, compute_layer_balance_residuals
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
@@ -429,9 +429,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     if (.not. is_stable) then
         if (hr_fracs >= 2**pars%max_hr_splits) then
             ! At the finest allowed split, ensure that the state we carry forward at least preserves the mass balance
-            call stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond_0, h_pond_sub0, h_pond_mean,    &
-                                        & h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, h_new, &
-                                        & psi_new, head_new, k_new, q_face_new, h_pond_new, bal_residual_lyr                )
+            call stabilize_unstable_state(h_0, h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond, h_sink, &
+                                        & h_new, q_face_new, h_pond_new, bal_residual_lyr          )
         else
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return
@@ -456,45 +455,33 @@ pure logical function has_prescribed_wtable(wtable_z)
     has_prescribed_wtable = (wtable_z < max_prescribed_wtable_depth_m)
 end function has_prescribed_wtable
 
-! Makes sure that the final state, even if unstable, does not violate mass balance
-subroutine stabilize_unstable_state(dt_hr, s_id, thickness, z_mid, k_sat, h_0, h_pond0, h_pond_sub0, h_pond_mean, &
-                                  & h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, h_new,          &
-                                  & psi_new, head_new, k_new, q_face_new, h_pond_new, balance_residual_lyr   )
+! Makes sure that the selected state, even if unstable, does not violate total mass balance.
+subroutine stabilize_unstable_state(h_0, h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond, h_sink, &
+                                  & h_new, q_face_new, h_pond_new, balance_residual_lyr      )
 
-    real(rk), intent(in) :: dt_hr, thickness(:), z_mid(:), k_sat(:), h_0(:), h_sink(:)
-    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
-    integer, intent(in) :: s_id
-    logical, intent(in) :: has_wt_data
-    real(rk), intent(inout) :: h_new(:), psi_new(:), head_new(:), k_new(:), q_face_new(:), h_pond_new
-    real(rk), intent(inout) :: balance_residual_lyr(:)
+    real(rk), intent(in) :: h_0(:), h_sink(:), h_new(:), h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond
+    real(rk), intent(inout) :: q_face_new(:), h_pond_new
+    real(rk), intent(out) :: balance_residual_lyr(:)
 
-    real(rk) :: bottom_out, bottom_out_closed, h_pond_closed, q_top_closed, sink_total, soil_change
-
-    call initialize_pressure_head(s_id, h_new, thickness, psi_new)
-    call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
-    call build_soil_fluxes(dt_hr, thickness, z_mid, head_new, k_new, k_sat, h_pond_mean, &
-                         & q_top_supply, has_wt_data, z_wt, q_face_new              )
+    real(rk) :: bottom_out, h_pond_required, mass_residual
+    real(rk) :: q_top_closed, sink_total, soil_change
 
     soil_change = sum(h_new(:) - h_0(:))
     sink_total = sum(h_sink(:)) + h_e_pond
     bottom_out = q_face_new(size(q_face_new))
+    mass_residual = (soil_change + h_pond_new - h_pond_0) - (h_inf_pot - sink_total - bottom_out)
 
-    ! Emergency carry-forward states are not guaranteed to satisfy Richards'
-    ! layer equations. Preserve total water mass by assigning the remaining
-    ! residual to pond storage whenever the implied pond is physically possible.
-    h_pond_closed = h_pond0 + h_inf_pot - sink_total - bottom_out - soil_change
-    if (h_pond_closed >= 0._rk) then
-        h_pond_new = h_pond_closed
+    ! Tries to fix the balance by adding/subtracting water to pond
+    h_pond_required = h_pond_new - mass_residual
+    if (h_pond_required >= 0._rk) then
+        h_pond_new = h_pond_required
         q_top_closed = h_pond_sub0 + h_inf_pot - h_e_pond - h_pond_new
         q_face_new(1) = max(0._rk, q_top_closed)
     else
-        ! If closing via pond would require negative water depth, keep pond at
-        ! zero and close the emergency state through the bottom boundary flux.
-        ! This is preferable to carrying an impossible negative storage change.
+        ! If closing via pond would require negative water depth, keep pond at zero and act on the bottom flux.
         h_pond_new = 0._rk
         q_face_new(1) = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
-        bottom_out_closed = h_inf_pot - sink_total - soil_change - (h_pond_new - h_pond0)
-        q_face_new(size(q_face_new)) = bottom_out_closed
+        q_face_new(size(q_face_new)) = bottom_out + h_pond_required
     end if
 
     call compute_layer_balance_residuals(h_0, h_new, h_sink, q_face_new, balance_residual_lyr)
