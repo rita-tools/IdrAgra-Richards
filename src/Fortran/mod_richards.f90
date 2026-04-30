@@ -323,10 +323,10 @@ end subroutine solve_tridiagonal
 
 ! 
 subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0,            &
-                                & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply,                           &
-                                & has_wt_data, z_wt, sink, q_face, global_residual, resid_tolerance, balance_residual_lyr)
+                                & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, sink, q_face,        &
+                                & global_residual, resid_tolerance, balance_residual_lyr)
 
-    real(rk), intent(in) :: dt_hr, h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: dt_hr, h_pond0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: h_0(:), h_state(:), thickness(:), z_mid(:), head_state(:), k_state(:), k_sat(:), sink(:)
     logical, intent(in) :: has_wt_data
     real(rk), intent(out) :: q_face(:)
@@ -336,7 +336,7 @@ subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_st
 
     call build_soil_fluxes(dt_hr, thickness, z_mid, head_state, k_state, k_sat,     &
                          & h_pond_mean, q_top_supply, has_wt_data, z_wt, q_face)
-    h_pond_state = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face(1))
+    h_pond_state = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face(1))
 
     if (present(balance_residual_lyr)) then
         call compute_water_balance_residuals(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink,           &
@@ -349,16 +349,16 @@ subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_st
 end subroutine evaluate_current_state
 
 ! Decides whether to accept psi_richards entirely (omega = 1) or to blend it with psi_old (omega < 1)
-subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond0, h_pond_sub0, &
-                                 & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,             &
-                                 & psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,         &
+subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond0,              &
+                                 & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt,                     &
+                                 & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
                                  & resid_tol, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,                    &
                                  & balance_residual_lyr, omega_selected, ls_iter_selected, no_acceptable_candidate,       &
                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
-    real(rk), intent(in) :: h_pond0, h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
+    real(rk), intent(in) :: h_pond0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: h_sink(:), psi_richards(:), global_residual_old, resid_tol, dt_hr
     logical, intent(in) :: has_wt_data
     logical, intent(inout) :: has_aitken_history
@@ -390,7 +390,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     head_best(:) = z_mid(:) + psi_old(:)
     k_best(:) = k_old(:)
     q_face_best(:) = 0._rk
-    h_pond_best = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
+    h_pond_best = max(0._rk, h_pond0 + h_inf_pot - h_e_pond)
     balance_residual_best(:) = 0._rk
 
     ! If we have history from previous iterations, choose starting omega using Aitken's method;
@@ -404,10 +404,10 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
         call update_psi(psi_old, psi_richards, omega, psi_new)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
-        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0, h_pond_sub0, &
-                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink,         &
-                                  & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr               )
-        h_pond_new = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond - q_face_new(1))
+        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,       &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, &
+                                  & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr       )
+        h_pond_new = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face_new(1))
 
         is_best_candidate = (global_residual_new < global_residual_best)
         is_acceptable = (global_residual_new <= global_residual_old + resid_tol)

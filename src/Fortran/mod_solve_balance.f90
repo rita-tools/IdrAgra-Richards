@@ -316,8 +316,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: diff_p, diff_b
     real(rk) :: omega, global_residual_new
     real(rk) :: max_dpsi_raw, max_dpsi_selected
-    real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap
-    real(rk) :: h_pond_0, h_pond_sub0, h_pond_old, h_pond_new, h_pond_mean
+    real(rk) :: h_e_pond, h_e_soil_used, pond_time_frac, h_pond_after_evap, h_pond_0, h_pond_old, h_pond_new, h_pond_mean
 
     real(rk) :: thickness(size(lyr)), h_res(size(lyr)), k_sat(size(lyr)), z_mid(size(lyr))
 
@@ -350,9 +349,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     h_mean(:)   = lyr(:)%h
     psi_old(:)  = lyr(:)%psi
     h_pond_0    = h_pond
-    h_pond_sub0 = h_pond_0
-    h_pond_old  = h_pond_sub0
-    h_pond_mean = h_pond_sub0
+    h_pond_old  = h_pond
+    h_pond_mean = h_pond
 
     q_face_old(:) = 0._rk
     prev_picard_correction(:) = 0._rk
@@ -374,16 +372,16 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     Picard: do iteration = 1, max(pars%n_iterations, 1)
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
-        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot,      &
-                                     & h_pond_sub0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr,               &
-                                     & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink)
+        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
+                                     & h_pond_0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr, h_e_pond,   &
+                                     & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
 
         ! Evaluates the _old soil state, computing the residual baseline used later to accept or reject updates
         ! Asks: how well does the current state match Darcy's law?
         !   or: If we were to accept the current state as the solution, how big would the imbalance be?
         call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,     &
-                                  & h_pond_sub0, h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr,  &
-                                  & has_wt_data, z_wt, h_sink, q_face_old, global_residual_old, resid_tolerance)
+                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data,  &
+                                  & z_wt, h_sink, q_face_old, global_residual_old, resid_tolerance             )
 
         ! Computes the storage slope term for the current state to use in the Richards solver
         call compute_storage_slope(s_id, psi_old, thickness, q_face_old, h_sink, storage_slope_old)
@@ -393,12 +391,12 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                           & h_pond_mean, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
-        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond_0, h_pond_sub0, &
-                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink,  &
-                                  & psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,           &
-                                  & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,                &
-                                  & bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,              &
-                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                     )
+        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond_0,            &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt,        &
+                                  & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
+                                  & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,              &
+                                  & bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,            &
+                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual_new, diff_h_lyr, diff_p, diff_b, is_stable)
@@ -419,8 +417,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         head_old(:)   = head_new(:)
         k_old(:)      = k_new(:)
         q_face_old(:) = q_face_new(:)
-        h_pond_mean   = 0.5_rk * (h_pond_sub0 + h_pond_new)
-        h_mean(:)     = 0.5_rk * (h_0(:)      + h_new(:)  )
+        h_pond_mean   = 0.5_rk * (h_pond_0 + h_pond_new)
+        h_mean(:)     = 0.5_rk * (h_0(:)   + h_new(:)  )
 
     end do Picard
 
@@ -429,8 +427,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     if (.not. is_stable) then
         if (hr_fracs >= 2**pars%max_hr_splits) then
             ! At the finest allowed split, ensure that the state we carry forward at least preserves the mass balance
-            call stabilize_unstable_state(h_0, h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond, h_sink, &
-                                        & h_new, q_face_new, h_pond_new, bal_residual_lyr          )
+            call stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, h_new, q_face_new, h_pond_new, bal_residual_lyr)
         else
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return
@@ -456,10 +453,10 @@ pure logical function has_prescribed_wtable(wtable_z)
 end function has_prescribed_wtable
 
 ! Makes sure that the selected state, even if unstable, does not violate total mass balance.
-subroutine stabilize_unstable_state(h_0, h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond, h_sink, &
-                                  & h_new, q_face_new, h_pond_new, balance_residual_lyr      )
+subroutine stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, &
+                                  & h_new, q_face_new, h_pond_new, balance_residual_lyr)
 
-    real(rk), intent(in) :: h_0(:), h_sink(:), h_new(:), h_pond_0, h_pond_sub0, h_inf_pot, h_e_pond
+    real(rk), intent(in) :: h_0(:), h_sink(:), h_new(:), h_pond_0, h_inf_pot, h_e_pond
     real(rk), intent(inout) :: q_face_new(:), h_pond_new
     real(rk), intent(out) :: balance_residual_lyr(:)
 
@@ -475,12 +472,12 @@ subroutine stabilize_unstable_state(h_0, h_pond_0, h_pond_sub0, h_inf_pot, h_e_p
     h_pond_required = h_pond_new - mass_residual
     if (h_pond_required >= 0._rk) then
         h_pond_new = h_pond_required
-        q_top_closed = h_pond_sub0 + h_inf_pot - h_e_pond - h_pond_new
+        q_top_closed = h_pond_0 + h_inf_pot - h_e_pond - h_pond_new
         q_face_new(1) = max(0._rk, q_top_closed)
     else
         ! If closing via pond would require negative water depth, keep pond at zero and act on the bottom flux.
         h_pond_new = 0._rk
-        q_face_new(1) = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
+        q_face_new(1) = max(0._rk, h_pond_0 + h_inf_pot - h_e_pond)
         q_face_new(size(q_face_new)) = bottom_out + h_pond_required
     end if
 
@@ -554,14 +551,14 @@ subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr,
 end subroutine write_hourly_storage_diagnostics
 
 subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                   & h_pond_sub0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr,          &
-                                   & h_e_pond, h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink)
+                                   & h_pond_0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr, h_e_pond,   &
+                                   & h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink          )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_et0, kc_b, kc_max, p_raw, few
-    real(rk), intent(in) :: h_inf_pot, h_pond_sub0, h_pond_mean, h_de, h_eval(:), h_0(:), h_res(:)
+    real(rk), intent(in) :: h_inf_pot, h_pond_0, h_pond_mean, h_de, h_eval(:), h_0(:), h_res(:)
     type(soil_layer_status), intent(in) :: lyr(:)
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
     real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
@@ -570,11 +567,11 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
     real(rk) :: k_stress, h_de_eval
 
     ! --- Evaporation ---
-    call update_pond_evap(h_pond_sub0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
+    call update_pond_evap(h_pond_0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
 
     ! Infiltration joins the residual pond storage only after pond evaporation has been accounted for (to not overestimate evaporation)
     ! We let Richards decide whether to infiltrate it fully or partially, without having to switch between two different regimes (i.e. infiltration with or without ponding)
-    h_pond_after_evap = max(0._rk, h_pond_sub0 + h_inf_pot - h_e_pond)
+    h_pond_after_evap = max(0._rk, h_pond_0 + h_inf_pot - h_e_pond)
     h_de_eval = h_de
     h_e_soil = (1._rk - pond_time_frac) * evaporate(kc_b, h_de_eval, few, s_id, kc_max, h_et0)
 
