@@ -321,10 +321,10 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
     end do
 end subroutine solve_tridiagonal
 
-! 
-subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0,            &
-                                & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, sink, q_face,        &
-                                & global_residual, resid_tolerance, balance_residual_lyr)
+! Judges how well the current soil state satisfies the time-step water balance
+subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0, &
+                                & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, sink,    &
+                                & q_face, global_residual, resid_tolerance, balance_residual_lyr              )
 
     real(rk), intent(in) :: dt_hr, h_pond0, h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, z_wt
     real(rk), intent(in) :: h_0(:), h_state(:), thickness(:), z_mid(:), head_state(:), k_state(:), k_sat(:), sink(:)
@@ -334,12 +334,12 @@ subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_st
     real(rk), intent(out), optional :: balance_residual_lyr(:)
     real(rk) :: h_pond_state, total_balance_residual
 
-    call build_soil_fluxes(dt_hr, thickness, z_mid, head_state, k_state, k_sat,     &
-                         & h_pond_mean, q_top_supply, has_wt_data, z_wt, q_face)
+    call build_soil_fluxes(dt_hr, thickness, z_mid, head_state, k_state, k_sat, &
+                         & h_pond_mean, q_top_supply, has_wt_data, z_wt, q_face )
     h_pond_state = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face(1))
 
     if (present(balance_residual_lyr)) then
-        call compute_water_balance_residuals(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink,           &
+        call compute_water_balance_residuals(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink,      &
                                            & q_face, balance_residual_lyr, total_balance_residual, global_residual)
     else
         global_residual = compute_global_residual(h_0, h_state, h_pond0, h_pond_state, h_inf_pot, h_e_pond, sink, q_face)
@@ -404,7 +404,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
         call update_psi(psi_old, psi_richards, omega, psi_new)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
-        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,       &
+        call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,      &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, &
                                   & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr       )
         h_pond_new = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face_new(1))
@@ -413,20 +413,20 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         is_acceptable = (global_residual_new <= global_residual_old + resid_tol)
 
         if (is_best_candidate) then
-            global_residual_best = global_residual_new
-            omega_best = omega
-            ls_iter_best = ls_iter
-            psi_best(:) = psi_new(:)
-            h_best(:) = h_new(:)
-            head_best(:) = head_new(:)
-            k_best(:) = k_new(:)
-            q_face_best(:) = q_face_new(:)
-            h_pond_best = h_pond_new
+            global_residual_best     = global_residual_new
+            omega_best               = omega
+            ls_iter_best             = ls_iter
+            psi_best(:)              = psi_new(:)
+            h_best(:)                = h_new(:)
+            head_best(:)             = head_new(:)
+            k_best(:)                = k_new(:)
+            q_face_best(:)           = q_face_new(:)
+            h_pond_best              = h_pond_new
             balance_residual_best(:) = balance_residual_lyr(:)
         end if
 
         ! Solver is progressing towards a solution (not necessarily stable yet, but better than last Picard iteration)
-        ! (i.e. found a _new state that is better than the starting _old state; goes back to the main loop and uses it as the starting point for the next iteration)
+        ! (i.e. found a _new state that is better than the starting _old one; goes back to the main loop and uses it as the starting point for the next iteration)
         if (is_acceptable) then
             accepted_step = .true.
             omega_selected = omega
@@ -539,7 +539,6 @@ subroutine compute_water_balance_residuals(h_0, h_new, h_pond0, h_pond_new, h_in
     real(rk), intent(out) :: layer_residual(:), total_residual, global_residual
 
     integer :: nly
-
     nly = size(h_0)
 
     call compute_layer_balance_residuals(h_0, h_new, sink, q_face, layer_residual)
@@ -550,7 +549,7 @@ subroutine compute_water_balance_residuals(h_0, h_new, h_pond0, h_pond_new, h_in
 end subroutine compute_water_balance_residuals
 
 subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top, k_sat_top, &
-                                & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_top)
+                                & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_top         )
     real(rk), intent(in) :: thickness_top, z_mid_top, psi_top, k_node_top, k_sat_top
     real(rk), intent(in) :: h_pond_mean, h_inf_pot
     real(rk), intent(out) :: lambda_up ! Conductance from the surface into the top layer [/hr]. Represents how strongly infiltration depends on pressure gradient.
