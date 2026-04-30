@@ -417,9 +417,8 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     ! find table
     t = findloc(dtbls%name, name, dim=1)
     if (t == 0) then
-        call loge("The program tried to access decision table entries with action "//trim(name)//", but none was found."//&
-                 &" Ensure that your decision table file("//trim(paths%dtbls)//") contains at least one entry with this name.")
-        call pause_and_stop()
+        call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
+        return
     end if
     table = dtbls(t)
 

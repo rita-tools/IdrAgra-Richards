@@ -226,7 +226,7 @@ subroutine import_cell_info()
         cell(cell_id)%slope = slope
         cell(cell_id)%latitude = latitude
         cell(cell_id)%altitude = altitude
-        cell(cell_id)%irr_method = irr_method
+        cell(cell_id)%irr_method = merge(irr_method, 0, opts%sim_mode /= 0)
         cell(cell_id)%area_m2 = pars%cell_size_m2
         cell(cell_id)%wtable_z = default_wtable_z
 
@@ -241,10 +241,12 @@ subroutine import_cell_info()
                         &', which is not present in the landuse database.', cell=cell_id)
                 call pause_and_stop
             end if
-            if (all(irr_db(:)%id /= irr_method)) then
-                call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
-                        &', which is not present in the irrigation database.', cell=cell_id)
-                call pause_and_stop
+            if (opts%sim_mode /= 0) then
+                if (all(irr_db(:)%id /= irr_method)) then
+                    call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
+                            &', which is not present in the irrigation database.', cell=cell_id)
+                    call pause_and_stop
+                end if
             end if
         end if
     end do

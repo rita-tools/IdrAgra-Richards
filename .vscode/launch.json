@@ -93,7 +93,7 @@
 
       // Build with: make standalone debug=1
       "program": "${workspaceFolder}/idragra_standalone.exe",
-      "cwd": "C:/Users/Soffi/Desktop/risaia_v3", // "C:/Users/Soffi/Desktop/risaia_v3" "${workspaceFolder}"
+      "cwd": "C:/Users/Soffi/Desktop/Idragra SWAP/comparison v2 v3/generated_idragra_v3_simv2", // "C:/Users/Soffi/Desktop/risaia_v3" "${workspaceFolder}"
       "args": ["-r", "-v"],
       "stopAtEntry": false,
       "externalConsole": true,

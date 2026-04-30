@@ -427,7 +427,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     if (.not. is_stable) then
         if (hr_fracs >= 2**pars%max_hr_splits) then
             ! At the finest allowed split, ensure that the state we carry forward at least preserves the mass balance
-            call stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, h_new, q_face_new, h_pond_new, bal_residual_lyr)
+            call stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, h_new, &
+                                        & q_face_new, h_pond_new, bal_residual_lyr           )
         else
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return

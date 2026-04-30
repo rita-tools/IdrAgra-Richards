@@ -49,15 +49,15 @@ end type
 type(soil_properties_database), allocatable :: soil_db(:) !GLOBAL VARIABLE! example call: ksat = soil_db(soil_id)%ksat(layer_n)
 
 type irrigation_methods_database
-    integer :: id                        ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood
-    logical :: above_canopy              ! If .true., irrigation water can be intercepted by vegetation.
-    real(rk) :: fw                       ! fraction of soil surface that is wet during irrigation
-    real(rk), dimension(24) :: irr_hours ! fraction of daily irrigation that is delivered each hour of the day
-    real(rk) :: trigger                  ! fraction of RAW that needs to be depleted for irrigation to begin
-    real(rk) :: eff                      ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
-                                         !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
-    real(rk) :: h_fixed                  ! amount of water to apply with each event when simulating fixed volume irrigation
-    real(rk) :: h_pond_max = no_value    ! maximum pond height allowed before surface runoff occurs. Overrides pars%h_pond_max if /= no_value.
+    integer :: id = 0                           ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood
+    logical :: above_canopy = .false.           ! If .true., irrigation water can be intercepted by vegetation.
+    real(rk) :: fw = 1._rk                      ! fraction of soil surface that is wet during irrigation
+    real(rk), dimension(24) :: irr_hours = 0._rk! fraction of daily irrigation that is delivered each hour of the day
+    real(rk) :: trigger = 0.5_rk                ! fraction of RAW that needs to be depleted for irrigation to begin
+    real(rk) :: eff = 1._rk                     ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
+                                                !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
+    real(rk) :: h_fixed = 0._rk                 ! amount of water to apply with each event when simulating fixed volume irrigation
+    real(rk) :: h_pond_max = no_value           ! maximum pond height allowed before surface runoff occurs. Overrides pars%h_pond_max if /= no_value.
 
 end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff
@@ -175,6 +175,8 @@ subroutine import_databases()
         db_entries = count(irr_db(:)%id > 0)
         call logi("Imported parameters for"//itop(db_entries)//"irrigation methods")
         call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
+    else
+        allocate(irr_db(0:0)) ! Safeguard; together with default db parameters this keeps the simulation safe in mode 0 even if it encounters irr_db checks
     end if
 end subroutine import_databases
 
