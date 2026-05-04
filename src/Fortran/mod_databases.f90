@@ -57,7 +57,7 @@ type irrigation_methods_database
     real(rk) :: eff = 1._rk                     ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
                                                 !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
     real(rk) :: h_fixed = 0._rk                 ! amount of water to apply with each event when simulating fixed volume irrigation
-    real(rk) :: h_pond_max = no_value           ! maximum pond height allowed before surface runoff occurs. Overrides pars%h_pond_max if /= no_value.
+    real(rk) :: h_pond_max = no_value           ! pond drainage threshold. Overrides pars%h_pond_max if /= no_value.
 
 end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff

@@ -71,8 +71,10 @@ ForecastDays	  = 4		# number of days to use in precipitation forecast (excluding
 kc_min		  = 0.175
 significantRain   = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
 CanopyResistance  = 70.039 	# [?] This value used if no CO2 concentration is specified.
-h_pond_max        = 20		# [mm] If pond height is above this value at the start of the day, it drains to this value (excess is considered runoff) 
+h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage.
 				# This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
+pond_drain_rate   = 1.0		# [1/h] Base rate for draining pond water above the outlet threshold.
+pond_drain_slope_factor = 10.0	# [-] Increases pond drainage rate with sqrt(cell slope).
 caprise_m         = 		# Optional per-layer defaults for soil parameter m (space-separated, e.g. "0.30 0.28 0.25"). Used if soil_db does not provide m.
 caprise_alpha     = 		# Optional per-layer defaults for soil parameter alpha (space-separated). Used if soil_db does not provide alpha.
 

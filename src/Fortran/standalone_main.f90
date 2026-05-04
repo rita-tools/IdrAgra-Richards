@@ -500,7 +500,7 @@ subroutine run_one_day(doy, year)
                                & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                    &
                                & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &
                                & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%area_m2, cell(c)%wtable_z,               &
+                               & cell(c)%slope, cell(c)%irr_method, cell(c)%wtable_z,                                &
                                & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )
     end do
 

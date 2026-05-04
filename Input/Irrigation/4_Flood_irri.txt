@@ -22,7 +22,7 @@ K_stress = 0.01
 # fw: exposed and wetted soil fraction
 fw = 1.0
 
-# h_pond_max: maximum pond height (mm) that cells using this irrigation method can hold before surface drainage occurs.
+# h_pond_max: surface outlet threshold (mm) for cells using this irrigation method.
 #             Overrides the global value set in idragra_parameters.txt
 h_pond_max = 500
 

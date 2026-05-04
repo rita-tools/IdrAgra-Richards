@@ -8,9 +8,9 @@ use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fracti
 use mod_runoff, only: get_cn, get_runoff, calc_interception
 use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope,     &
                       & solve_richards, damp_richards_solution, compute_layer_balance_residuals
+use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
-use mod_decision_tables, only: consult_decision_table
 use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
 private
@@ -38,11 +38,11 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
                             & c_id, kc_b, lai, cn_pheno,                   &!<--crop
                             & s_id, h_pond, fw, fe, h_de, lyr,             &!<--soil
                             & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
-                            & slope, irr_method, cell_area, wtable_z,      &!<--cell info
+                            & slope, irr_method, wtable_z,                 &!<--cell info
                             & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<--other
 
     character(len=10), intent(in) :: date
-    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), cell_area, wtable_z, dlh
+    real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), wtable_z, dlh
     integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr, h_de
     type(soil_layer_status), intent(inout) :: lyr(:)
@@ -51,8 +51,9 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: hr
-    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain
+    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain_hour
     real(rk) :: h_rain_ground, h_irr_above, h_irr_ground
+    real(rk) :: h_pond_threshold
     logical :: is_a_dry_but_closed_paddy
 
     ! ########## Daily part ##########
@@ -77,32 +78,22 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
     h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
 
-    ! drains ponding (partially or completely) in 2 scenarios:
-    !   1. the decision table requested it (i.e. farmer action)
-    !   2. the pond exceeds a maximum height (e.g. 20 mm)(max is reduced according to slope)
-    if (h_pond > 0) then
-        call drain_pond(slope, cell_area, h_pond, h_surf_drain,                              &!<--actual input/outputs
-                       & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)!<--needed for consult_decision_table()
-    else
-        h_surf_drain = 0._rk
-    end if
-
     ! Calculates runoff from rain and/or irrigation*
+    ! Runoff partitioning is kept separate from pond storage: non-runoff water
+    ! may still remain ponded later if the profile cannot infiltrate it.
     is_a_dry_but_closed_paddy = .false. ! future: implement this logic (how? needs a lot of info that we don't track). Most commonly, it can happen in the case of AWD.
-    if (h_pond > 0._rk .or. is_a_dry_but_closed_paddy) then
-        h_runoff = 0._rk ! no runoff when there is ponding already
-    else
+    if (is_a_dry_but_closed_paddy) then
+        h_runoff = 0._rk
+    else if (h_rain_ground > 0._rk) then
         cn = get_cn(s_id, c_id, slope, lyr(1)%h, cn_pheno)
         h_runoff = get_runoff(cn, h_rain_ground) ! *Currently, runoff is not calculated for below-canopy irrigation, for consistency with v2.
                                                  ! The logic is that the farmer would not irrigate in a way that causes runoff.
                                                  ! todo: implement in a way that is reasonable (e.g. only for flood irrigation?)
+    else
+        h_runoff = 0._rk
     end if
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
     h_irr_net = h_irr_ground - h_runoff * proportion(h_irr_ground, h_rain_ground)
-
-    h_runoff = h_runoff + h_surf_drain ! only adds drained water to runoff after calculating infiltration
-                                       ! (the drainage is assumed to happen right at the start of the day; after draining, rain/irrigation can infiltrate/runoff as usual)
-                                       ! future: this kinda works for rice paddies, but maybe not for a very steep slope with fast drainage, where an hourly approach would be better
 
     call update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, lyr(1)%h_t_24, lyr(1)%h_perc_24)
 
@@ -110,6 +101,13 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
     h_rain_24 = to_hourly_rain(h_rain_net)
     h_et0_24 = to_hourly_et0(h_et0, dlh)
+    h_pond_threshold = get_active_pond_threshold(cell, irr_method)
+
+    ! Decision-table drainage is a daily management action. Its weir height
+    ! can still affect every physical hourly drainage check below.
+    call drain_pond_prescribed(slope, h_pond, h_surf_drain_hour, h_pond_threshold, &
+                             & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)
+    h_runoff = h_runoff + h_surf_drain_hour
 
     ! ########## Hourly part ##########
 
@@ -117,6 +115,9 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
         call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,     &
                                  & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr))
+
+        call drain_pond_excess(slope, 1._rk, h_pond_threshold, h_pond, h_surf_drain_hour)
+        h_runoff = h_runoff + h_surf_drain_hour
 
     end do hour_by_hour
 
@@ -784,92 +785,5 @@ subroutine recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping
 
     should_refine_early = .true.
 end subroutine recognize_stuck_simulation
-
-subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
-                          & h_e_pond, h_pond_after_evap, pond_time_frac     )
-
-    real(rk), intent(in) :: h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few
-    real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
-    real(rk) :: h_e_pot
-
-    if (h_pond_mean <= 0._rk) then
-        h_e_pond = 0._rk
-        h_pond_after_evap = h_pond0
-        pond_time_frac = 0._rk
-        return
-    end if
-
-    h_e_pot = h_et0 * (kc_max - kc_b) * few
-
-    pond_time_frac = min(1._rk, h_pond_mean / positive(h_e_pot))
-
-    h_e_pond = pond_time_frac * h_e_pot
-    h_pond_after_evap = max(0._rk, h_pond0 - h_e_pond)
-
-end subroutine update_pond_evap
-
-! triggers once at the beginning of the day if there is ponding. Decides how much to drain based on decision table and/or slope and max pond height
-! todo: consider splitting this into two subroutines: one for farmer decision-based drainage, and one for drainage based on slope and max pond height
-!       The first one should be called at the beginning of the day; the second at the end or during the hourly loop
-!       But: decision table weir height should be able to affect the max pond height used in the second part... so maybe keeping them together is better after all
-subroutine drain_pond(slope, cell_area, h_pond, h_drain,                            &!<--actual input/outputs
-                    & dtbl_args, cell, date, c_id, s_id, irr_method, et_frac, p_raw)!<--needed for consult_decision_table()
-    real(rk), intent(in) :: slope, p_raw, cell_area, dtbl_args(:)
-    integer, intent(in) :: cell, c_id, s_id, irr_method
-    real(rk), dimension(:), intent(in) :: et_frac
-    character(len=10), intent(in) :: date
-    real(rk), intent(inout) :: h_pond
-    real(rk), intent(out) :: h_drain
-
-    logical :: weir_is_open
-    real(rk) :: weir_height, h_drain_cap, h_pond_max, cell_side_length, spill_distance, h_dz, h_edge, h_spill
-    h_drain = 0._rk
-
-    ! use irr_method's specific h_pond_max, if defined; otherwise use global value
-    h_pond_max = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, irr_db(irr_method)%h_pond_max /= no_value)
-
-    call consult_decision_table('drain_pond', dtbl_args, cell, date,                                     &
-                              & weir_is_open, out1=weir_height, out2=h_drain_cap,                        &
-                              & c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
-
-    if (weir_is_open) then
-        if (weir_height < 0._rk .or. weir_height == no_value .or. weir_height > h_pond_max) then
-            call loge("Weir height specified in decision table ("//ftop(weir_height)//" mm) is invalid."//&
-                    & "It must be between 0 and "//ftop(h_pond_max)//" mm. Double-check your decision table.", date, cell)
-        end if
-        h_pond_max = weir_height
-    end if
-
-    if (h_pond_max <= 0._rk) then ! No storage allowed: drain everything (or up to cap)
-        h_drain = h_pond
-        if (h_drain_cap /= no_value) h_drain = min(h_drain, h_drain_cap)
-        h_drain = min(h_drain, h_pond)
-        h_pond = h_pond - h_drain
-        return
-    end if
-
-    ! --------------------todo: double-check the geometry logic here----------------------
-    ! Assumes that the cell is squared and the slope is orthogonal to one side of the cell (pretty big assumption!)
-    cell_side_length = sqrt(cell_area)
-    spill_distance = 0.5_rk * cell_side_length !or: min(0.5_rk * cell_side_length, pars%spill_length_m)
-    ! Note: using 0.5*cell_side_length, drainage becomes strongly grid-size dependent.
-    ! Future: consider capping it by a physical micro-scale (bund spacing / furrow spacing / roughness scale) represented by pars%spill_length_m
-
-    ! Vertical drop from center to spill edge [mm]
-    h_dz = slope * spill_distance * 1000._rk
-
-    ! Depth at the downslope edge (since ground is lower there) [mm]
-    h_edge = h_pond + h_dz
-
-    ! How much must leave instantly to bring edge back to the lip [mm]
-    h_spill = max(0._rk, h_edge - h_pond_max)
-    ! ------------------------------------------------------------------------------------
-
-    h_drain = min(h_spill, h_pond)
-
-    if (h_drain_cap /= no_value) h_drain = min(h_drain, h_drain_cap)
-
-    h_pond = h_pond - h_drain
-end subroutine drain_pond
 
 end module mod_solve_balance

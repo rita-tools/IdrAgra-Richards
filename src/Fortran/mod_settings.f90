@@ -15,7 +15,9 @@ type parameters
     real(rk) :: signif_rain     ! FAO56 recommends 3-4 mm
     real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
     integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    real(rk) :: h_pond_max      ! [mm] If pond height is above this value at the start of the day, it drains to this value (excess is considered runoff). Can be overridden by irr_db values.
+    real(rk) :: h_pond_max      ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
+    real(rk) :: pond_drain_rate = 1._rk          ! [/h] Base rate for draining pond water above the outlet threshold.
+    real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage rate.
 
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
@@ -313,6 +315,10 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%max_hr_splits)
             case('max_pond_height', 'h_pond_max', 'h_max_pond')
                 call assign_value(val, par%h_pond_max)
+            case('pond_drain_rate', 'pond_drain_rate_hr', 'pond_outlet_rate')
+                call assign_value(val, par%pond_drain_rate)
+            case('pond_drain_slope_factor', 'pond_slope_drain_factor', 'pond_outlet_slope_factor', 'pond_drain_slope')
+                call assign_value(val, par%pond_drain_slope_factor)
             case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
                 call assign_value(val, par%mualem_l)
             case('psi_kr_smooth', 'kr_smooth_band', 'k_smooth_sat', 'psi_k_smooth')

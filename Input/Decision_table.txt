@@ -29,7 +29,7 @@ Action        Out1                   Out2                 Out3                  
 'Irrigate'    '-'                    '-'                  '150'                   '>= irr_start AND <= irr_end'                          '> 500 AND <= 1000'  '< 100'  '-'          '-'         '-'              '-'       '= 4'       '-'
 'Irrigate'    '-'                    '-'                  '50'                    '>= irr_start AND <= irr_end'                          '>= 1000'            '<= 0'   '<= h_fc1'   '< 20'      '-'              '-'       '= 4'       '-'
 
-#@H	Weir level [mm]	Drain cap [mm/d]	
+#@H	Weir level [mm]	Drain cap [mm/d]	Is permanent [0/1]
 'drain_pond'  '0'                    '-'                  '-'                     '= 202'                                                '-'                  '-'      '-'          '-'         '-'              '-'       '= 4'       '-'
 # NOTES:
 
