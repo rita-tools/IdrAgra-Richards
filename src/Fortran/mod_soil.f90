@@ -4,7 +4,7 @@ module mod_soil
     use mod_settings, only: pars
     implicit none
     private
-    public :: soil_layer_status, soil_status, initialize_pressure_head, soil_psi_from_se, &
+    public :: soil_layer_status, soil_status, initialize_layer_state_from_theta, initialize_pressure_head, soil_psi_from_se, &
             & soil_sat_drainage_capacity, mvg_state_from_cached, get_modif_vg_slope
 
     ! Near-saturation retention splice inspired by SWAP 3.2 section 2.3:
@@ -44,6 +44,26 @@ type soil_status
 end type
 
 contains
+
+! Initializes layer water storage and pressure head from volumetric water content.
+! This keeps the stored h and the primary psi state consistent from the first timestep.
+subroutine initialize_layer_state_from_theta(s_id, theta_in, thickness, h_store, psi)
+    integer, intent(in) :: s_id
+    real(rk), intent(in) :: theta_in(:), thickness(:)
+    real(rk), intent(out) :: h_store(:), psi(:)
+
+    integer :: i, nly
+    real(rk) :: theta
+
+    nly = size(theta_in)
+
+    do i = 1, nly
+        theta = min(soil_db(s_id)%t_sat(i), max(soil_db(s_id)%t_res(i), theta_in(i)))
+        h_store(i) = theta * thickness(i)
+    end do
+
+    call initialize_pressure_head(s_id, h_store, thickness, psi)
+end subroutine initialize_layer_state_from_theta
 
 ! Used to initialize the pressure head profile from the initial water content profile.
 ! During the simulation, the opposite is true: pressure head is the primary variable and water content is derived from it.

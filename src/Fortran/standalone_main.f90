@@ -9,7 +9,7 @@ use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops, up
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
-use mod_soil, only: soil_status, initialize_pressure_head
+use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
                     & timer_start, timer_stop_add, percent_string
 use mod_cell, only: cell_information
@@ -263,7 +263,7 @@ subroutine set_initial_moisture_condition()
     character(len=512) :: path
     character(len=170) :: line
     character(len=16), dimension(10) :: tokens
-    integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens
+    integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens, n_theta
     logical :: first_iteration
 
     first_iteration = .true.
@@ -300,7 +300,11 @@ subroutine set_initial_moisture_condition()
             end if
 
             call split_into_tokens(line, tokens, n_tokens)
-            read(tokens(1), *) cell_n
+            read(tokens(1), *, iostat=ios) cell_n
+            if (ios /= 0) then
+                call loge('Could not read the cell id in InitConditionFile line: '//trim(line))
+                call pause_and_stop
+            end if
             if (cell_n > opts%tot_cells) then
                 call logw("initial condition file references cell "//itop(cell_n)//", which is higher than &
                          &the total cell number ("//itop(opts%tot_cells)//").")
@@ -308,20 +312,23 @@ subroutine set_initial_moisture_condition()
                 cycle
             end if
 
-            read(tokens(2:n_tokens), *) theta(1:n_tokens-1)
-            theta(n_tokens:9) = no_value
-
             s_id = cell(cell_n)%soil_id
             n_layers = soil_db(s_id)%num_layers
+            theta(1:n_layers) = soil_db(s_id)%t_fc(1:n_layers)
+            n_theta = min(n_tokens - 1, n_layers)
+            if (n_theta > 0) read(tokens(2:n_theta+1), *) theta(1:n_theta)
             if (n_layers /= n_tokens-1) then
                 call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
                          &") doesn't match the layers number in the soil database ("//itop(n_layers)//').')
+                if (n_tokens - 1 < n_layers) then
+                    call logw('Missing initial moisture values in cell'//itop(cell_n)//'were set to field capacity.')
+                end if
             end if
         end if
 
         allocate(soil(cell_n)%lyr(n_layers))
-        h_store(1:n_layers) = soil_db(s_id)%thickness(1:n_layers) * theta(1:n_layers)
-        call initialize_pressure_head(s_id, h_store(1:n_layers), soil_db(s_id)%thickness(1:n_layers), psi(1:n_layers))
+        call initialize_layer_state_from_theta(s_id, theta(1:n_layers), soil_db(s_id)%thickness(1:n_layers), &
+                                             & h_store(1:n_layers), psi(1:n_layers))
         do i = 1, n_layers
             soil(cell_n)%lyr(i)%h = h_store(i)
             soil(cell_n)%lyr(i)%psi = psi(i)
