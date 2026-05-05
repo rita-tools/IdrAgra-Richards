@@ -12,8 +12,7 @@ real(rk), allocatable :: permanent_pond_threshold(:)
 
 contains
 
-subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
-                          & h_e_pond, h_pond_after_evap, pond_time_frac     )
+subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
 
     real(rk), intent(in) :: h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few
     real(rk), intent(out) :: h_e_pond, h_pond_after_evap, pond_time_frac
@@ -34,14 +33,6 @@ subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, &
     h_pond_after_evap = max(0._rk, h_pond0 - h_e_pond)
 
 end subroutine update_pond_evap
-
-function get_base_pond_threshold(irr_method) result(h_pond_threshold)
-    integer, intent(in) :: irr_method
-    real(rk) :: h_pond_threshold
-
-    h_pond_threshold = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, &
-                           & irr_db(irr_method)%h_pond_max /= no_value      )
-end function get_base_pond_threshold
 
 subroutine ensure_permanent_pond_threshold_capacity(cell)
     integer, intent(in) :: cell
@@ -71,7 +62,7 @@ function get_active_pond_threshold(cell, irr_method) result(h_pond_threshold)
     integer, intent(in) :: cell, irr_method
     real(rk) :: h_pond_threshold
 
-    h_pond_threshold = get_base_pond_threshold(irr_method)
+    h_pond_threshold = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, irr_db(irr_method)%h_pond_max /= no_value)
 
     call ensure_permanent_pond_threshold_capacity(cell)
     if (.not. allocated(permanent_pond_threshold)) return
@@ -96,13 +87,11 @@ subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold,  dtbl
 
     h_drain = 0._rk
 
-    call consult_decision_table('drain_pond', dtbl_args, cell, date,                                     &
-                              & weir_is_open, out1=weir_height, out2=h_drain_cap, out3=is_permanent, &
-                              & c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
-
+    call consult_decision_table('drain_pond', dtbl_args, cell, date, weir_is_open, out1=weir_height, out2=h_drain_cap,      &
+                              & out3=is_permanent, c_id=c_id, s_id=s_id, irr_method=irr_method, et_frac=et_frac, p_raw=p_raw)
     if (.not. weir_is_open) return
 
-    base_threshold = get_base_pond_threshold(irr_method)
+    base_threshold = merge(irr_db(irr_method)%h_pond_max, pars%h_pond_max, irr_db(irr_method)%h_pond_max /= no_value)
     if (weir_height < 0._rk .or. weir_height == no_value .or. weir_height > base_threshold) then
         call loge("Weir height specified in decision table ("//ftop(weir_height)//" mm) is invalid."//&
                 & "It must be between 0 and "//ftop(base_threshold)//" mm. Double-check your decision table.", &
@@ -131,43 +120,35 @@ subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold,  dtbl
         end if
     end if
 
-    call drain_pond_excess(slope, 1._rk, h_pond_threshold, h_pond, h_drain, h_drain_cap)
+    call drain_pond_excess(slope, h_pond_threshold, h_pond, h_drain, h_drain_cap)
 end subroutine drain_pond_prescribed
 
-subroutine drain_pond_excess(slope, dt_hr, h_pond_threshold, h_pond, h_drain, h_drain_cap)
-    real(rk), intent(in) :: slope, dt_hr, h_pond_threshold
+! Drains excess pond water once per hour with a first-order reservoir curve.
+! The threshold is a drainage trigger, not a hard cap: excess water decays toward it.
+! Slope increases drainage through a Manning/Chezy-style sqrt(S) multiplier.
+subroutine drain_pond_excess(slope, h_pond_threshold, h_pond, h_drain, h_drain_cap)
+    real(rk), intent(in) :: slope, h_pond_threshold
     real(rk), intent(inout) :: h_pond
     real(rk), intent(out) :: h_drain
     real(rk), optional, intent(in) :: h_drain_cap
 
-    real(rk) :: h_excess, drain_rate, drain_fraction, drain_cap
+    real(rk) :: h_excess, drain_intensity, drain_fraction, drain_cap
 
     h_drain = 0._rk
-    if (h_pond <= 0._rk) return
-    if (h_pond_threshold == no_value) return
-    if (dt_hr <= 0._rk) return
-
-    if (h_pond_threshold <= 0._rk) then
-        h_excess = h_pond
-    else
-        h_excess = max(0._rk, h_pond - h_pond_threshold)
-    end if
+    h_excess = max(0._rk, h_pond - h_pond_threshold)
     if (h_excess <= 0._rk) return
 
-    drain_rate = max(0._rk, pars%pond_drain_rate) * (1._rk + max(0._rk, pars%pond_drain_slope_factor) * sqrt(max(0._rk, slope)))
-    if (drain_rate <= 0._rk) return
+    drain_intensity = pars%pond_drain_rate * (1._rk + pars%pond_drain_slope_factor * sqrt(slope))
 
-    drain_fraction = 1._rk - exp(-drain_rate * dt_hr)
-    drain_fraction = min(1._rk, max(0._rk, drain_fraction))
+    drain_fraction = 1._rk - exp(-drain_intensity)
     h_drain = h_excess * drain_fraction
 
     if (present(h_drain_cap)) then
         drain_cap = h_drain_cap
-        if (drain_cap /= no_value) h_drain = min(h_drain, max(0._rk, drain_cap))
+        if (drain_cap /= no_value) h_drain = min(h_drain, drain_cap)
     end if
 
-    h_drain = min(h_drain, h_pond)
-    h_pond = max(0._rk, h_pond - h_drain)
+    h_pond = h_pond - h_drain
 end subroutine drain_pond_excess
 
 end module mod_pond

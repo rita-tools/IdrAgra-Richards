@@ -16,8 +16,8 @@ type parameters
     real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
     integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
     real(rk) :: h_pond_max      ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
-    real(rk) :: pond_drain_rate = 1._rk          ! [/h] Base rate for draining pond water above the outlet threshold.
-    real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage rate.
+    real(rk) :: pond_drain_rate = 1._rk          ! [1/h] Base rate for draining pond water above the outlet threshold.
+    real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage.
 
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
@@ -313,9 +313,9 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%cell_size_m2)
             case('max_hour_splits', 'max_hr_splits', 'max_time_splits', 'max_timestep_splits', 'max_hour_halvings')
                 call assign_value(val, par%max_hr_splits)
-            case('max_pond_height', 'h_pond_max', 'h_max_pond')
+            case('max_pond_height', 'h_pond_max', 'h_max_pond', 'h_pond_threshold', 'weir_height', 'h_weir', 'h_pond_weir')
                 call assign_value(val, par%h_pond_max)
-            case('pond_drain_rate', 'pond_drain_rate_hr', 'pond_outlet_rate')
+            case('pond_drain_rate', 'pond_drain_rate_hr', 'pond_outlet_rate', 'pond_drain_base_intensity')
                 call assign_value(val, par%pond_drain_rate)
             case('pond_drain_slope_factor', 'pond_slope_drain_factor', 'pond_outlet_slope_factor', 'pond_drain_slope')
                 call assign_value(val, par%pond_drain_slope_factor)

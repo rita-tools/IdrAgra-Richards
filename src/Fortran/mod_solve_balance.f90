@@ -113,7 +113,7 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
         call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,     &
                                  & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr))
 
-        call drain_pond_excess(slope, 1._rk, h_pond_threshold, h_pond, h_surf_drain)
+        call drain_pond_excess(slope, h_pond_threshold, h_pond, h_surf_drain)
         h_runoff = h_runoff + h_surf_drain
 
     end do hour_by_hour
