@@ -553,9 +553,7 @@ end subroutine assign_value_bool
 ! Correctly deals with spaces and tabs, as well as lines that are blank, comment-only or without comment.
  subroutine parse_input_line(line, lab, val, comment)
     character(len=*), intent(in) :: line
-    character(len=32), intent(out) :: lab
-    character(len=128), intent(out) :: val
-    character(len=256), intent(out) :: comment
+    character(len=*), intent(out) :: lab, val, comment
 
     character(len=512) :: string
     integer :: split

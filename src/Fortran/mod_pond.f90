@@ -1,7 +1,7 @@
 module mod_pond
 use mod_databases, only: irr_db
 use mod_decision_tables, only: consult_decision_table
-use mod_logger, only: loge
+use mod_logger, only: loge, logw, logi
 use mod_settings, only: pars, opts
 use mod_utility, only: rk, no_value, ftop, positive
 implicit none
@@ -81,9 +81,8 @@ function get_active_pond_threshold(cell, irr_method) result(h_pond_threshold)
     end if
 end function get_active_pond_threshold
 
-subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold,   &
-                               & dtbl_args, cell, date, c_id, s_id,         &
-                               & irr_method, et_frac, p_raw                 )
+subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold,  dtbl_args, &
+                               & cell, date, c_id, s_id, irr_method, et_frac, p_raw    )
     real(rk), intent(in) :: slope, p_raw, dtbl_args(:)
     integer, intent(in) :: cell, c_id, s_id, irr_method
     real(rk), dimension(:), intent(in) :: et_frac

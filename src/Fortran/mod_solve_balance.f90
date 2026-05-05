@@ -51,7 +51,7 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
     integer :: hr
-    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain_hour
+    real(rk) :: cn, h_intercept, few, h_rain_net, h_irr_net, h_surf_drain
     real(rk) :: h_rain_ground, h_irr_above, h_irr_ground
     real(rk) :: h_pond_threshold
     logical :: is_a_dry_but_closed_paddy
@@ -79,8 +79,6 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
 
     ! Calculates runoff from rain and/or irrigation*
-    ! Runoff partitioning is kept separate from pond storage: non-runoff water
-    ! may still remain ponded later if the profile cannot infiltrate it.
     is_a_dry_but_closed_paddy = .false. ! future: implement this logic (how? needs a lot of info that we don't track). Most commonly, it can happen in the case of AWD.
     if (is_a_dry_but_closed_paddy) then
         h_runoff = 0._rk
@@ -95,19 +93,18 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     h_rain_net = h_rain_ground - h_runoff * proportion(h_rain_ground, h_irr_ground)
     h_irr_net = h_irr_ground - h_runoff * proportion(h_irr_ground, h_rain_ground)
 
+    ! Calculates runoff from pond, if the decision table prescribes draining it today
+    h_pond_threshold = get_active_pond_threshold(cell, irr_method)
+    call drain_pond_prescribed(slope, h_pond, h_surf_drain, h_pond_threshold, dtbl_args, &
+                             & cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw )
+    h_runoff = h_runoff + h_surf_drain
+
     call update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, lyr(1)%h_t_24, lyr(1)%h_perc_24)
 
     ! Spreads daily values into hourly ones
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
     h_rain_24 = to_hourly_rain(h_rain_net)
     h_et0_24 = to_hourly_et0(h_et0, dlh)
-    h_pond_threshold = get_active_pond_threshold(cell, irr_method)
-
-    ! Decision-table drainage is a daily management action. Its weir height
-    ! can still affect every physical hourly drainage check below.
-    call drain_pond_prescribed(slope, h_pond, h_surf_drain_hour, h_pond_threshold, &
-                             & dtbl_args, cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw)
-    h_runoff = h_runoff + h_surf_drain_hour
 
     ! ########## Hourly part ##########
 
@@ -116,8 +113,8 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
         call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,     &
                                  & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr))
 
-        call drain_pond_excess(slope, 1._rk, h_pond_threshold, h_pond, h_surf_drain_hour)
-        h_runoff = h_runoff + h_surf_drain_hour
+        call drain_pond_excess(slope, 1._rk, h_pond_threshold, h_pond, h_surf_drain)
+        h_runoff = h_runoff + h_surf_drain
 
     end do hour_by_hour
 
