@@ -15,15 +15,15 @@ type parameters
     real(rk) :: signif_rain     ! FAO56 recommends 3-4 mm
     real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
     integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
-    real(rk) :: h_pond_max      ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
-    real(rk) :: pond_drain_rate = 1._rk          ! [1/h] Base rate for draining pond water above the outlet threshold.
+
+    real(rk) :: h_pond_max                       ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
+    real(rk) :: pond_drain_rate = 1._rk          ! [1/h] Base rate for draining pond water above the outlet threshold. Assuming slope is zero: 1->63.2 excess reduction/hr, 3->95%, 6.9->99.9%...
     real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage.
 
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
-    real(rk) :: psi_kr_smooth = 0._rk ! [mm] width of the local kr smoothing band just below saturation; 0 disables it
     real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1)
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
@@ -321,8 +321,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%pond_drain_slope_factor)
             case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
                 call assign_value(val, par%mualem_l)
-            case('psi_kr_smooth', 'kr_smooth_band', 'k_smooth_sat', 'psi_k_smooth')
-                call assign_value(val, par%psi_kr_smooth)
             case('psi_relax', 'psi_relaxation', 'picard_relax', 'pressure_relax')
                 call assign_value(val, par%psi_relax)
 
@@ -393,8 +391,7 @@ subroutine log_parsed_solver_settings()
     call logi('Parsed solver settings: MaxIterations='//trim(itoa(pars%n_iterations))// &
             ', max_hour_splits='//trim(itoa(pars%max_hr_splits))// &
             ', IterationsConverg='//trim(ftoa(pars%h_converg))// &
-            ', psi_relax='//trim(ftoa(pars%psi_relax))// &
-            ', psi_kr_smooth='//trim(ftoa(pars%psi_kr_smooth)))
+            ', psi_relax='//trim(ftoa(pars%psi_relax)))
 end subroutine log_parsed_solver_settings
 
 subroutine warn_ignored_setting(label, line_n, filename)

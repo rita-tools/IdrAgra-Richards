@@ -14,9 +14,7 @@ module mod_soil
     !   Ippisch, Vogel, Bastian (2006), Adv. Water Resour. 29, 1780-1789,
     !   doi:10.1016/j.advwatres.2005.12.011
     ! This splice is used for theta(psi) and dtheta/dpsi. Hydraulic
-    ! conductivity stays on the standard Mualem-van Genuchten curve except for
-    ! an optional very narrow cubic smoothing band immediately below psi = 0 to
-    ! avoid the hard K jump that can destabilize near-saturated iterations.
+    ! conductivity stays on the standard Mualem-van Genuchten curve.
     ! Internal pressure-head units here are mm.
     real(rk), parameter :: psi_air_entry_mm = 40._rk
     real(rk), parameter :: psi_spline_low = -1.05_rk * psi_air_entry_mm
@@ -160,49 +158,6 @@ pure real(rk) function vg_kr_from_psi(psi, alpha, n, m, l)
         vg_kr_from_psi = se**l * f_se**2
     end if
 end function vg_kr_from_psi
-
-pure real(rk) function vg_dkr_dpsi_fd(psi, alpha, n, m, l, psi_band_mm)
-    real(rk), intent(in) :: psi, alpha, n, m, l, psi_band_mm
-    real(rk) :: eps
-
-    if (psi >= 0._rk) then
-        vg_dkr_dpsi_fd = 0._rk
-        return
-    end if
-
-    eps = min(max(0.1_rk, 0.1_rk * psi_band_mm), 0.5_rk * positive(psi_band_mm))
-    vg_dkr_dpsi_fd = (vg_kr_from_psi(psi + eps, alpha, n, m, l) - &
-                    & vg_kr_from_psi(psi - eps, alpha, n, m, l)) / (2._rk * eps)
-end function vg_dkr_dpsi_fd
-
-pure real(rk) function vg_kr_smoothed_from_psi(psi, alpha, n, m, l, psi_band_mm)
-    real(rk), intent(in) :: psi, alpha, n, m, l, psi_band_mm
-    real(rk) :: psi_lo, kr_lo, dkr_lo, kr_dummy
-
-    if (psi_band_mm <= 0._rk) then
-        vg_kr_smoothed_from_psi = vg_kr_from_psi(psi, alpha, n, m, l)
-        return
-    end if
-
-    psi_lo = -psi_band_mm
-
-    if (psi <= psi_lo) then
-        vg_kr_smoothed_from_psi = vg_kr_from_psi(psi, alpha, n, m, l)
-    else if (psi >= 0._rk) then
-        vg_kr_smoothed_from_psi = 1._rk
-    else
-        kr_lo = vg_kr_from_psi(psi_lo, alpha, n, m, l)
-        dkr_lo = vg_dkr_dpsi_fd(psi_lo, alpha, n, m, l, psi_band_mm)
-
-        ! Schaap & van Genuchten (2006), building on Vogel et al. (2000),
-        ! highlight that the strongest conductivity nonlinearity is confined to
-        ! the immediate near-saturated range. We keep the standard MvG curve
-        ! everywhere else and smooth only this tiny terminal segment.
-        call cubic_hermite_value_and_slope(psi, psi_lo, 0._rk, kr_lo, dkr_lo, 1._rk, 0._rk, &
-                                         & vg_kr_smoothed_from_psi, kr_dummy                  )
-        vg_kr_smoothed_from_psi = min(1._rk, max(kr_lo, vg_kr_smoothed_from_psi))
-    end if
-end function vg_kr_smoothed_from_psi
 
 pure real(rk) function mvg_se_from_psi(psi, alpha, n, m, sc)
     real(rk), intent(in) :: psi, alpha, n, m, sc
@@ -364,9 +319,8 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     ! Retention uses the modified near-saturation splice above.
     call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
 
-    ! Conductivity stays on the plain Mualem-van Genuchten curve except for a
-    ! tiny smoothing band just below saturation.
-    kr = vg_kr_smoothed_from_psi(psi, alpha, n, m, l, pars%psi_kr_smooth)
+    ! Conductivity stays on the plain Mualem-van Genuchten curve.
+    kr = vg_kr_from_psi(psi, alpha, n, m, l)
 end subroutine mvg_state_from_cached
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)
