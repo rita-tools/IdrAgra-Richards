@@ -321,7 +321,7 @@ subroutine open_output_file(i)
     character(len=10)  :: time_ug
     character(len=10)  :: date_pr ! pretty
     character(len=5)   :: time_pr
-    character(len=512) :: columns_string, iomsg
+    character(len=1024):: columns_string, iomsg
 
     do
         open(newunit=unit, file=files(i)%path, status='replace', action='write', iostat=ios, iomsg=iomsg)
