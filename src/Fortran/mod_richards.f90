@@ -9,7 +9,6 @@ private
 public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
         & damp_richards_solution, compute_layer_balance_residuals, update_psi, compute_storage_slope
 
-real(rk), parameter :: psi_face_blend = 10._rk ! [mm] smooth transition band for interface conductivity around saturation
 real(rk), parameter :: omega_aitken_min = 0.05_rk ! [-] lower bound for adaptive damping seeds
 
 contains
@@ -94,8 +93,8 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
     ! q_face(1): top boundary into layer 1
     if (h_inf_pot > 0._rk) then
         psi_top = head(1) - z_mid(1)
-        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1), &
-                                  & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_face_rate(1) )
+        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1),     &
+                                  & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_face_rate(1))
     else
         q_face_rate(1) = 0._rk
     end if
@@ -109,8 +108,8 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
 
     ! q_face(nly+1): from layer nly to bottom boundary (out of the profile)
     psi_bot = head(nly) - z_mid(nly)
-    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi_bot, k_node(nly),   &
-                             & has_wt_data, z_wt, lambda_dn, grav_dn, q_face_rate(nly+1))
+    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi_bot, k_node(nly), k_sat(nly), &
+                             & has_wt_data, z_wt, lambda_dn, grav_dn, q_face_rate(nly+1)     )
 
     q_face(:) = q_face_rate(:) * dt_hr
 
@@ -240,7 +239,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
             grav_up = 0._rk
         end if
 
-        call bottom_boundary_terms(thickness(1), z_mid(1), psi(1), k(1), has_wt_data, z_wt, lambda_dn, grav_dn)
+        call bottom_boundary_terms(thickness(1), z_mid(1), psi(1), k(1), k_sat(1), has_wt_data, z_wt, lambda_dn, grav_dn)
 
         b(1) = storage_slope(1) + dt_hr * (lambda_up + lambda_dn)
         rhs(1) = h_0(1) - h(1) + storage_slope(1) * psi(1) - sink(1) + dt_hr * (grav_up - grav_dn)
@@ -288,7 +287,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
     lambda_up = interface_k(k(nly-1), k(nly), 0.5_rk*thickness(nly-1), 0.5_rk*thickness(nly)) / delta_z_up
     grav_up = lambda_up * (z_mid(nly-1) - z_mid(nly))
 
-    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi(nly), k(nly), has_wt_data, z_wt, lambda_dn, grav_dn)
+    call bottom_boundary_terms(thickness(nly), z_mid(nly), psi(nly), k(nly), k_sat(nly), has_wt_data, z_wt, lambda_dn, grav_dn)
 
     a(nly) = -dt_hr * lambda_up
     b(nly) = storage_slope(nly) + dt_hr * (lambda_up + lambda_dn)
@@ -564,9 +563,7 @@ subroutine surface_boundary_terms(thickness_top, z_mid_top, psi_top, k_node_top,
     head_top = z_mid_top + psi_top
     head_surface = h_pond_mean
 
-    ! Formally, we should set k_face = k_node_top, for consistency with other layers.
-    ! However, that way infiltration is too low when the first layer is very dry, despite availability of incoming water.
-    ! We can assume the wetting front uses a k value that is closer to saturation than the node's (layer midpoint) value.
+    ! We assume that the wetting front uses a k value that is closer to saturation than the node's (layer midpoint) value.
     k_face = 0.5_rk * (k_sat_top + k_node_top)
 
     ! Darcy's law
@@ -587,31 +584,44 @@ end subroutine surface_boundary_terms
 
 ! computes:
 ! - lambda_dn and grav_dn (used in richards assembly)
-! - q_bot (used when calculating balance residuals)
-subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, &
-                               & has_wt_data, z_wt, lambda_dn, grav_dn, q_bot        )
-    real(rk), intent(in) :: thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, z_wt
+! - q_bot (used when calculating balance residuals) (is negative for upward flow, which can happen in the wt branch)
+subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, k_sat_bot, &
+                               & has_wt_data, z_wt, lambda_dn, grav_dn, q_bot                   )
+    real(rk), intent(in) :: thickness_bot, z_mid_bot, psi_bot_node, k_node_bot, k_sat_bot, z_wt
     logical, intent(in) :: has_wt_data
     real(rk), intent(out) :: lambda_dn, grav_dn
     real(rk), intent(out), optional :: q_bot
-    real(rk) :: dist_bot, head_bot
+    real(rk) :: dist_bot, head_bot, k, delta_head
+    logical :: wt_is_in_profile
 
     if (has_wt_data) then
-        ! Couples the bottom node to a prescribed water table head.
-        ! This behaves like SWAP's "SWBOTB = 5" option when wt is in-profile (Drichlet-like, i.e. fixed head boundary),
-        ! and as a simplified "SWBOTB = 3" when the water table is below the profile (Cauchy-like, but assuming no external resistance).
+        ! Couples the bottom node to a prescribed water table head through a vertical resistance.
+        ! This is a Cauchy-like system in which aquifer resistances are ignored;
+        ! we only consider the resistance of soil between the last node and the water table,
+        ! assuming that the material below the profile has the same hydraulic behaviour as the last layer.
+
         head_bot = z_wt
-        dist_bot = max(0.5_rk * thickness_bot, z_mid_bot - z_wt) ! distance between node midpoint and water table
-        lambda_dn = k_node_bot / positive(dist_bot)
+        delta_head = z_mid_bot + psi_bot_node - head_bot
+        dist_bot = max(0.5_rk * thickness_bot, z_mid_bot - z_wt) ! distance between last layer's midpoint and water table.
+                                                                 ! a shallow wt is artificially "stopped" at the profile bottom, keeping resistance reasonable;
+                                                                 ! the high wt pressure is still felt by the system, hindering downward flow according to delta_head.
+        wt_is_in_profile = (z_wt > z_mid_bot - 0.5_rk * thickness_bot)
+        if (wt_is_in_profile .and. delta_head < 0._rk) then
+            k = bottom_wetting_k(k_node_bot, k_sat_bot, delta_head) ! If water table is in-profile and trying to wet the bottom layer (upward flow),
+        else                                                        ! uses a conductivity that is closer to saturation (like we do for infiltration).
+            k = k_node_bot ! normal conductivity
+        end if
+
+        lambda_dn = k / positive(dist_bot)
         grav_dn = lambda_dn * (z_mid_bot - head_bot)
-        ! i.e. q_bot = k_node_bot * (z_mid_bot + psi_bot_node - head_bot) / dist_bot
-        !            = delta_head / resistance                                       (where resistance = dist_bot / k_node_bot)
+        ! i.e. q_bot = delta_head / resistance   (where resistance = dist_bot / k)
     else
         ! Free drainage: assumes unitary gradient at the bottom boundary, making flow equal to the conductivity of the last node.
         ! This is analogous to SWAP's "SWBOTB = 7" option.
         ! Note: while allowing positive pressure to increase flow may sound reasonable, this is the most agnostic choice in terms of what lies below the profile
         !       (i.e., we assume the profile extends further down with the same properties (--> same pressure) as the last layer).
         !       Additionally, by not using a dist_bot term, we ensure behaviour is the same regardless of the last layer's thickness.
+
         lambda_dn = 0._rk
         grav_dn = k_node_bot
         ! i.e. q_bot = k_node_bot
@@ -622,18 +632,27 @@ subroutine bottom_boundary_terms(thickness_bot, z_mid_bot, psi_bot_node, k_node_
     end if
 end subroutine bottom_boundary_terms
 
-! Calculates the conductivity through the face as the weighted harmonic mean of the node conductivities.
-! Arithmetic and geometric means are also common choices for face conductivities; there isn't widespread consensus on the "best" one.
-! Harmonic mean seems the most fitting option in IdrAgra due to the usually rough profile discretization.
-! It is equivalent to SWAP's (versions 3&4) "SWKMEAN = 6" (SWAP uses arithmetic mean as the default option)
+! Computes 0.5*(k_node_bot + k_sat_bot), but makes sure the switch coming from normal behaviour isn't too abrupt (otherwise could cause convergence issues)
+pure real(rk) function bottom_wetting_k(k_node_bot, k_sat_bot, delta_head)
+    real(rk), intent(in) :: k_node_bot, k_sat_bot, delta_head
+    real(rk), parameter :: transition_head = 10._rk ! [mm] pressure-head band used to avoid an abrupt k jump near zero gradient
+    real(rk) :: wetting_weight
+
+    wetting_weight = min(1._rk, -delta_head / transition_head) ! = 1 if delta_head <= -transition_head, i.e. gradient is clearly negative
+    bottom_wetting_k = k_node_bot + wetting_weight * (0.5_rk * (k_node_bot + k_sat_bot) - k_node_bot) ! Reduces to 0.5*(k_node_bot + k_sat_bot) if wetting_weight = 1
+end function bottom_wetting_k
+
+! Calculates the conductivity through the face as the weighted arithmetic mean of the node conductivities.
+! Harmonic and geometric means are also common choices for face conductivities; there isn't widespread consensus on the "best" one.
+! Arithmetic mean seems the most fitting option in IdrAgra due to the usually rough profile discretization (harmonic simulates wetting of thick low-k layers too slowly).
 pure real(rk) function interface_k(k1, k2, d1, d2)
     real(rk), intent(in) :: k1, k2, d1, d2
-    !interface_k = (d1 + d2) / (d1/k1 + d2/k2)
-
-    ! test version: use weighted arithmetic mean instead
     interface_k = (d1 * k1 + d2 * k2) / (d1 + d2)
 
-    ! test version: use weighted geometric mean instead
+    ! test version: use weighted harmonic mean instead
+    !interface_k = (d1 + d2) / (d1/k1 + d2/k2)
+
+    ! test version: use geometric mean instead
     !interface_k = sqrt(k1 * k2)
 end function interface_k
 
