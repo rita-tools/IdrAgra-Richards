@@ -18,7 +18,8 @@ use mod_output, only: prepare_output_files, write_balance, write_control_cell_ph
                     & print_final_condition, close_output_files
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
-use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary
+use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
+                           & print_nonconvergence_diagnostics
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -536,6 +537,7 @@ subroutine finalize_standalone()
     print *, ''
 
     call print_timestep_usage_summary()
+    call print_nonconvergence_diagnostics()
     call close_output_files()
     if (.not. arg%succint) call print_final_condition(soil)
 

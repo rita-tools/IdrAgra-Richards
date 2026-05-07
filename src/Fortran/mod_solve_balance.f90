@@ -10,11 +10,13 @@ use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_s
                       & solve_richards, damp_richards_solution, compute_layer_balance_residuals
 use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
-use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics
+use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics, &
+                    & write_nonconvergence_diagnostics
 use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
 private
-public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary
+public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
+        & print_nonconvergence_diagnostics
 
 type iteration_diagnostics_buffer
     logical :: is_enabled = .false.
@@ -29,6 +31,8 @@ type iteration_diagnostics_buffer
 end type iteration_diagnostics_buffer
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
+integer(kind=8), allocatable :: cell_hour_counts(:), nonconvergence_counts(:)
+real(rk), parameter :: nonconvergence_warning_threshold = 0.01_rk
 real(rk), parameter :: max_prescribed_wtable_depth_m = 1000._rk
 
 contains
@@ -185,10 +189,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         if (stable_all) exit try_fr
     end do try_fr
 
-    if (unstable_flag .and. is_control_cell(cell)) then
-        call logw("soil moisture didn't reach stable state after"//itop(pars%n_iterations)//"iterations performed at a"//&
-                 &ftop(60._rk/real(2**pars%max_hr_splits,rk))//"minutes time-step", date, cell, hour=hr                  )
-    end if
+    call register_cell_hour_result(cell, unstable_flag)
 
     call register_accepted_hour_timestep(hr_fracs, unstable_flag)
 
@@ -236,8 +237,11 @@ end subroutine ensure_timestep_usage_counters
 
 subroutine reset_timestep_usage_counters()
     call ensure_timestep_usage_counters()
+    call ensure_cell_convergence_counters()
     accepted_hour_counts(:) = 0_8
     unstable_hour_counts(:) = 0_8
+    cell_hour_counts(:) = 0_8
+    nonconvergence_counts(:) = 0_8
 end subroutine reset_timestep_usage_counters
 
 subroutine register_accepted_hour_timestep(hr_fracs, was_unstable)
@@ -253,6 +257,70 @@ subroutine register_accepted_hour_timestep(hr_fracs, was_unstable)
     accepted_hour_counts(split_idx) = accepted_hour_counts(split_idx) + 1_8
     if (was_unstable) unstable_hour_counts(split_idx) = unstable_hour_counts(split_idx) + 1_8
 end subroutine register_accepted_hour_timestep
+
+subroutine ensure_cell_convergence_counters()
+    integer(kind=8), allocatable :: tmp(:)
+    integer :: copy_size, required_size
+
+    required_size = max(1, opts%tot_cells)
+
+    if (.not. allocated(cell_hour_counts)) then
+        allocate(cell_hour_counts(required_size))
+        cell_hour_counts(:) = 0_8
+    else if (size(cell_hour_counts) /= required_size) then
+        allocate(tmp(required_size))
+        tmp(:) = 0_8
+        copy_size = min(size(cell_hour_counts), required_size)
+        tmp(1:copy_size) = cell_hour_counts(1:copy_size)
+        call move_alloc(tmp, cell_hour_counts)
+    end if
+
+    if (.not. allocated(nonconvergence_counts)) then
+        allocate(nonconvergence_counts(required_size))
+        nonconvergence_counts(:) = 0_8
+        return
+    end if
+
+    if (size(nonconvergence_counts) == required_size) return
+
+    allocate(tmp(required_size))
+    tmp(:) = 0_8
+    copy_size = min(size(nonconvergence_counts), required_size)
+    tmp(1:copy_size) = nonconvergence_counts(1:copy_size)
+    call move_alloc(tmp, nonconvergence_counts)
+end subroutine ensure_cell_convergence_counters
+
+subroutine register_cell_hour_result(cell, was_unstable)
+    integer, intent(in) :: cell
+    logical, intent(in) :: was_unstable
+
+    call ensure_cell_convergence_counters()
+    if (cell < 1 .or. cell > size(nonconvergence_counts)) return
+
+    cell_hour_counts(cell) = cell_hour_counts(cell) + 1_8
+    if (was_unstable) nonconvergence_counts(cell) = nonconvergence_counts(cell) + 1_8
+end subroutine register_cell_hour_result
+
+subroutine print_nonconvergence_diagnostics()
+    integer :: cell
+    real(rk) :: share
+    character(len=32) :: count_txt, total_txt, share_txt
+
+    call ensure_cell_convergence_counters()
+    call write_nonconvergence_diagnostics(nonconvergence_counts, cell_hour_counts)
+
+    do cell = 1, size(nonconvergence_counts)
+        if (cell_hour_counts(cell) <= 0_8) cycle
+        share = real(nonconvergence_counts(cell), rk) / real(cell_hour_counts(cell), rk)
+        if (share > nonconvergence_warning_threshold) then
+            write(count_txt, '(I0)') nonconvergence_counts(cell)
+            write(total_txt, '(I0)') cell_hour_counts(cell)
+            write(share_txt, '(F6.2)') 100._rk * share
+            call logw('soil moisture did not converge in '//trim(count_txt)//' of '//trim(total_txt)// &
+                    & ' accepted hours ('//trim(adjustl(share_txt))//'%)', cell=cell)
+        end if
+    end do
+end subroutine print_nonconvergence_diagnostics
 
 subroutine print_timestep_usage_summary()
     integer :: split_level, hr_fracs, split_idx

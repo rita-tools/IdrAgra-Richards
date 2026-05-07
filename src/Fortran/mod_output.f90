@@ -14,7 +14,8 @@ implicit none
 private
 public :: print_final_condition, print_solver_trace, print_substep_bottom_diagnostics, &
         & print_hourly_storage_diagnostics, prepare_output_files, write_balance,       &
-        & write_control_cell_pheno, write_control_cell_moisture, close_output_files
+        & write_control_cell_pheno, write_control_cell_moisture,                       &
+        & write_nonconvergence_diagnostics, close_output_files
 
 #ifndef IDRAGRA_VERSION
 #define IDRAGRA_VERSION "unknown"
@@ -59,6 +60,15 @@ function int_output_field(value) result(field)
     write(buffer, '(I0)') value
     field = trim(buffer)
 end function int_output_field
+
+function int8_output_field(value) result(field)
+    integer(kind=8), intent(in) :: value
+    character(len=:), allocatable :: field
+    character(len=32) :: buffer
+
+    write(buffer, '(I0)') value
+    field = trim(buffer)
+end function int8_output_field
 
 function real_output_field(value, fmt) result(field)
     real(rk), intent(in) :: value
@@ -237,6 +247,10 @@ subroutine gather_output_info(cell_i, files_list)
            &                     'Theta', 'CThetaAnalytic', 'CThetaFD',                       &
            &                     'CThetaSolver', 'StorageSlope', 'NetLayerIn'                 ]
     call append_output_file_info(files_list, name, cols, is_debug=.true.)
+
+    name = 'nonconvergence_diag.txt'
+    cols = [character(len=32) :: 'Cell', 'NonConvergences', 'CellHours', 'NonConvergencePct']
+    call append_output_file_info(files_list, name, cols, is_essential=.true.)
 
     ! control-cells files
     do c = 1, opts%tot_cells
@@ -483,6 +497,30 @@ subroutine write_control_cell_moisture(dos, date, soil)
         end if
     end do
 end subroutine write_control_cell_moisture
+
+subroutine write_nonconvergence_diagnostics(nonconvergence_counts, cell_hour_counts)
+    integer(kind=8), intent(in) :: nonconvergence_counts(:), cell_hour_counts(:)
+    integer :: cell
+    real(rk) :: share
+    character(len=:), allocatable :: line
+
+    if (.not. is_output_enabled('nonconvergence_diag.txt', files)) return
+
+    do cell = 1, size(nonconvergence_counts)
+        if (cell_hour_counts(cell) > 0_8) then
+            share = 100._rk * real(nonconvergence_counts(cell), rk) / real(cell_hour_counts(cell), rk)
+        else
+            share = 0._rk
+        end if
+
+        if (allocated(line)) deallocate(line)
+        call append_output_field(line, int_output_field(cell))
+        call append_output_field(line, int8_output_field(nonconvergence_counts(cell)))
+        call append_output_field(line, int8_output_field(cell_hour_counts(cell)))
+        call append_output_field(line, real_output_field(share, '(F8.4)'))
+        write(get_unit_by_filename('nonconvergence_diag.txt', files), '(A)') trim(line)
+    end do
+end subroutine write_nonconvergence_diagnostics
 
 subroutine write_row(file_name, row_parts)
     character(len=*), intent(in) :: file_name
