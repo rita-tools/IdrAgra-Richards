@@ -73,7 +73,6 @@ pure function calc_interception(h_above_canopy, lai, c_id) result(h_intercept)
         h_intercept = a * lai * (1._rk- (1._rk/ (1._rk+ ((f_covered * h_above_canopy) /(a * lai)))))
     end if
 
-    h_intercept = 0._rk ! todo: remove after testing
 end function
 
 ! calcuates the runoff amount for the day
@@ -89,7 +88,6 @@ pure function get_runoff(cn, h_rain) result(runoff)
         runoff = ((h_rain - init_abs)**2) / (h_rain - init_abs + s)
     end if
 
-    runoff = 0._rk ! todo: remove after testing
 end function get_runoff
 
 ! consults cn_table to get the CN value for the cell/day combination,

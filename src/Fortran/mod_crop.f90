@@ -266,7 +266,6 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     height = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%height_prog(:))
     root_z = interpolate_progression(gdd, crop_db(c_id)%gdd_prog(:), crop_db(c_id)%root_z_prog(:))
     if (present(wtable_z)) root_z = max(0.05_rk, min(root_z, wtable_z)) ! root dies if it enters the water table, but can't become shorter than 5 cm todo: could be changed, decide
-    !root_z = 1._rk ! todo! this is for v2 vs v3 testing! remove afterwards
     cn_pheno = merge(2, 1, kc_b >= maxval(crop_db(c_id)%kc_b_prog)) ! todo: eventually rework the cn_pheno system
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
