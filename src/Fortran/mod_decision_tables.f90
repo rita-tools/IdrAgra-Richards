@@ -19,13 +19,11 @@ end type keyword
 type :: condition
     character(len=2)  :: sign = ''        ! e.g. '>=', '<=', '==', etc.
     character(len=64) :: value
-    logical :: is_satisfied = .false.
 end type
 
 type :: cond_cell
     type(condition), allocatable :: items(:)   ! 0..N conditions for this cell
     logical :: dontcare = .false.              ! optional flag for '-'
-    logical :: is_satisfied
 end type
 
 type :: outputs_raw
@@ -402,10 +400,11 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     integer,  optional, intent(in) :: s_id, c_id, irr_method, next_c_id
     real(rk), optional, intent(in) :: et_frac(:), p_raw
 
-    type(decision_table) :: table
     integer :: t, r, c, i
     integer(kind=8) :: timer_clock_start
+    real(rk), allocatable :: kword_values(:)
     character(len=256) :: s
+    logical :: row_is_satisfied, cell_is_satisfied
 
     call timer_start(timer_clock_start)
 
@@ -420,71 +419,77 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
         call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
         return
     end if
-    table = dtbls(t)
 
-    ! resolve keywords used anywhere in this table
-    call keywords_to_real_values(table%kwords(:)%name, table%kwords(:)%value,                                &
-                                & s_id=s_id, c_id=c_id, p_raw=p_raw, irr_method=irr_method, et_frac=et_frac, &
-                                & next_c_id=next_c_id                                                        )
+    associate(table => dtbls(t)) ! instead of creating a local copy, we look up the actual table in memory through an alias, increasing performance.
+        allocate(kword_values(size(table%kwords)))
 
-    ! evaluate rows
-    do r = 1, size(table%cell, 1)
-        do c = 1, size(table%cell, 2)
-            if (table%cell(r,c)%dontcare) then
-                table%cell(r,c)%is_satisfied = .true.
-            else
-                table%cell(r,c)%items(:)%is_satisfied = .false.
-                do i = 1, size(table%cell(r,c)%items)
-                    call compare_condition(arguments(c), table%kwords(:)%name, table%kwords(:)%value, table%cell(r,c)%items(i))
-                    if (all(table%cell(r,c)%items(:)%is_satisfied)) then
-                        table%cell(r,c)%is_satisfied = .true.
-                    else
-                        table%cell(r,c)%is_satisfied = .false.
-                    end if
-                end do
+        ! resolve keywords used anywhere in this table
+        call keywords_to_real_values(table%kwords(:)%name, kword_values, s_id=s_id, c_id=c_id, p_raw=p_raw, &
+                                   & irr_method=irr_method, et_frac=et_frac, next_c_id=next_c_id            )
+
+        ! evaluate rows
+        do r = 1, size(table%cell, 1)
+            row_is_satisfied = .true. ! initialize as true, leave the loop as soon as a condition is not satisfied
+
+            do c = 1, size(table%cell, 2)
+                cell_is_satisfied = .true.
+
+                if (.not. table%cell(r,c)%dontcare) then
+                    do i = 1, size(table%cell(r,c)%items)
+                        cell_is_satisfied = compare_condition(arguments(c), table%kwords(:)%name,   &
+                                                            & kword_values, table%cell(r,c)%items(i))
+                        if (.not. cell_is_satisfied) exit
+                    end do
+                end if
+
+                if (.not. cell_is_satisfied) then
+                    row_is_satisfied = .false.
+                    exit ! skips to next row if any condition in this row is not satisfied
+                end if
+            end do
+
+            if (row_is_satisfied) then
+                decision = .true.
+                if (is_control_cell(cell_n)) then
+                    call logi('Performing action "'//trim(name)//'" ['//itoa(r)//']', date, cell_n)
+                end if
+
+                ! Evaluate outputs on demand
+                if (present(out1)) then
+                    s = trim(table%out%val1(r))
+                    if (s /= '' .and. s /= '-' .and. s /= '~') &
+                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out1)
+                end if
+                if (present(out2)) then
+                    s = trim(table%out%val2(r))
+                    if (s /= '' .and. s /= '-' .and. s /= '~') &
+                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out2)
+                end if
+                if (present(out3)) then
+                    s = trim(table%out%val3(r))
+                    if (s /= '' .and. s /= '-' .and. s /= '~') &
+                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out3)
+                end if
+
+                exit
             end if
-            if (.not. table%cell(r,c)%is_satisfied) exit ! skips to next row if any condition in this row is not satisfied (avoids unnecessary checks in long tables)
         end do
-
-        if (all(table%cell(r,:)%is_satisfied)) then
-            decision = .true.
-            if (is_control_cell(cell_n)) then
-                call logi('Performing action "'//trim(name)//'" ['//itoa(r)//']', date, cell_n)
-            end if
-
-            ! Evaluate outputs on demand
-            if (present(out1)) then
-                s = trim(table%out%val1(r))
-                if (s /= '' .and. s /= '-' .and. s /= '~') &
-                    call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out1)
-            end if
-            if (present(out2)) then
-                s = trim(table%out%val2(r))
-                if (s /= '' .and. s /= '-' .and. s /= '~') &
-                    call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out2)
-            end if
-            if (present(out3)) then
-                s = trim(table%out%val3(r))
-                if (s /= '' .and. s /= '-' .and. s /= '~') &
-                    call parse_condition_string(s, table%kwords(:)%name, table%kwords(:)%value, out3)
-            end if
-
-            exit
-        end if
-    end do
+    end associate
 
     call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
 end subroutine consult_decision_table
 
 ! Compares the value of "argument" (a column of the decision table) against "cond%value" (usually some kind of threshold)
 ! ("cond%value" can be either a numerical value or a keyword whose value needs to be looked up. It can also be a simple expression, e.g. kword1+30).
-subroutine compare_condition(argument, kwords_names, kwords_values, cond)
+logical function compare_condition(argument, kwords_names, kwords_values, cond) result(is_satisfied)
     real(rk), intent(in) :: argument
     character(len=32), intent(in) :: kwords_names(:)
     real(rk), intent(in) :: kwords_values(:)
-    type(condition), intent(inout) :: cond
+    type(condition), intent(in) :: cond
 
     real(rk) :: num_value
+
+    is_satisfied = .false.
 
     ! Interprets "cond%value" (string) and returns a numeric value (rk)
     call parse_condition_string(cond%value, kwords_names, kwords_values, num_value)
@@ -492,23 +497,23 @@ subroutine compare_condition(argument, kwords_names, kwords_values, cond)
     ! Compares the numeric value with the argument according to cond%sign
     select case (trim(cond%sign))
         case('<', '<<')
-            cond%is_satisfied = (argument <  num_value)
+            is_satisfied = (argument <  num_value)
         case('<=')
-            cond%is_satisfied = (argument <= num_value)
+            is_satisfied = (argument <= num_value)
         case('>', '>>')
-            cond%is_satisfied = (argument >  num_value)
+            is_satisfied = (argument >  num_value)
         case('>=')
-            cond%is_satisfied = (argument >= num_value)
+            is_satisfied = (argument >= num_value)
         case('=', '==')
-            cond%is_satisfied = (argument == num_value)
+            is_satisfied = (argument == num_value)
         case('/=', '!=', '=/=', '<>')
-            cond%is_satisfied = (argument /= num_value)
+            is_satisfied = (argument /= num_value)
         case default
             call loge('Found an unknown sign ("'//trim(cond%sign)//'")when interpreting decision table.')
             call pause_and_stop()
     end select
 
-end subroutine compare_condition
+end function compare_condition
 
 subroutine parse_condition_string(string, kwords_names, kwords_values, num_value)
     character(len=*), intent(in) :: string
