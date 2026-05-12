@@ -1,7 +1,7 @@
 module mod_decision_tables
-use mod_utility, only: rk, pause_and_stop, split_string, solve_simple_math, no_value, parse_input_line, split_txt_columns,     &
-                     & clean_whitespace, resize_1d_array, move_back_one_line, lower_case, parse_sign_and_value, itop,          &
-                     & trim_array, upper_case, split_into_tokens, append_str, parse_by_quotes, build_string_array, itoa, ftoa
+use mod_utility, only: rk, pause_and_stop, split_string, no_value, clean_whitespace, resize_1d_array, lower_case, &
+                     & parse_sign_and_value, upper_case, split_into_tokens, append_str, parse_by_quotes,         &
+                     & build_string_array, itoa
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: paths, opts, dtbls_column_indices, arg, is_control_cell
@@ -10,6 +10,17 @@ implicit none
 private
 public :: import_decision_tables, consult_decision_table, fetch_dtbls_arguments, update_dtbls_argument
 
+integer, parameter :: token_literal = 1, token_keyword = 2, token_operator = 3
+integer, parameter :: op_lparen = 0, op_add = 1, op_sub = 2, op_mul = 3, op_div = 4, op_pow = 5, op_neg = 6
+integer, parameter :: sign_lt = 1, sign_le = 2, sign_gt = 3, sign_ge = 4, sign_eq = 5, sign_ne = 6
+
+type :: expr_token
+    integer :: kind
+    real(rk) :: literal
+    integer :: keyword_idx
+    integer :: op_code
+end type
+
 type keyword
     character(len=32) :: name = ""
     real(rk)          :: value = 0._rk
@@ -17,8 +28,11 @@ type keyword
 end type keyword
 
 type :: condition
-    character(len=2)  :: sign = ''        ! e.g. '>=', '<=', '==', etc.
-    character(len=64) :: value
+    integer :: sign_code
+    integer :: expr_start = 0
+    integer :: expr_len = 0
+    character(len=2)  :: sign             ! e.g. '>=', '<=', '==', etc.
+    character(len=128) :: value
 end type
 
 type :: cond_cell
@@ -32,11 +46,25 @@ type :: outputs_raw
     character(len=256), allocatable :: val3(:)
 end type outputs_raw
 
+type :: outputs_compiled
+    logical, allocatable :: has1(:)
+    logical, allocatable :: has2(:)
+    logical, allocatable :: has3(:)
+    integer, allocatable :: start1(:)
+    integer, allocatable :: start2(:)
+    integer, allocatable :: start3(:)
+    integer, allocatable :: len1(:)
+    integer, allocatable :: len2(:)
+    integer, allocatable :: len3(:)
+end type outputs_compiled
+
 type decision_table
     character(len=32) :: name = ""              ! Name of the decision table (i.e. action to be performed)
     type(keyword), allocatable :: kwords(:)     ! List of all the keywords used in the table (e.g. sowdatemin, fc1)
     type(cond_cell), allocatable :: cell(:,:)   ! List of all the conditions in the table
     type(outputs_raw) :: out                    ! raw output columns (strings)end type decision_table
+    type(outputs_compiled) :: out_expr
+    type(expr_token), allocatable :: expr_token_list(:)
 end type
 
 type(decision_table), allocatable :: dtbls(:) ! accessible at the module level
@@ -59,7 +87,7 @@ subroutine import_decision_tables(filename)
     logical :: header_seen
     character(len=32),  allocatable :: actions(:), default_names(:)
     character(len=256), allocatable :: tok(:), cell
-    character(len=130), allocatable :: parts(:)
+    character(len=256), allocatable :: parts(:)
     character(len=128) :: val
     character(len=2)   :: sign
 
@@ -203,6 +231,7 @@ subroutine import_decision_tables(filename)
                 call parse_sign_and_value(trim(parts(i)), sign, val)
                 dtbls(t)%cell(r,c)%items(i)%sign  = trim(sign)
                 dtbls(t)%cell(r,c)%items(i)%value = trim(val)
+                dtbls(t)%cell(r,c)%items(i)%sign_code = sign_to_code(sign)
             end do
             deallocate(parts)
         end do
@@ -212,6 +241,7 @@ subroutine import_decision_tables(filename)
     ! ---------- keywords per table ----------
     do t = 1, size(dtbls)
         call collect_keywords_from_table(dtbls(t))
+        call compile_table_expressions(dtbls(t))
     end do
 end subroutine import_decision_tables
 
@@ -286,8 +316,8 @@ end subroutine append_action
 ! Split a string on 'AND' (case-insensitive) or '&', return trimmed parts(:)
 subroutine split_cell_conditions(cell, parts)
     character(len=*), intent(in)  :: cell
-    character(len=130), allocatable :: parts(:)
-    character(len=130) :: work, left, right
+    character(len=256), allocatable :: parts(:)
+    character(len=256) :: work, left, right
     integer :: pos_and, pos_amp, p
     logical :: did
     work = trim(cell)
@@ -358,35 +388,566 @@ end subroutine collect_keywords_from_table
 subroutine maybe_add_fragments(s, kwords_list)
     character(len=*), intent(in) :: s
     character(len=32), allocatable, intent(inout) :: kwords_list(:)
-    character(len=64), allocatable :: frag(:)
-    real(rk) :: a_real_number
-    integer :: sp, ios, j
-    character(len=64) :: t
+    integer :: i, n, start
+    character(len=32) :: keyword_name
+    character(len=256) :: t
+
     t = trim(s)
     if (t == '' .or. t == '-' .or. t == '~') return
 
-    sp = max(index(t,'+'), index(t,'-'), index(t,'*'), index(t,'/'), index(t,'^'))
-
-    if (allocated(frag)) deallocate(frag)
-    if (sp > 0) then
-        allocate(frag(2))
-        frag(1) = trim(adjustl(t(:sp-1)))
-        frag(2) = trim(adjustl(t(sp+1:)))
-    else
-        allocate(frag(1)); frag(1) = t
-    end if
-
-    do j = 1, size(frag)
-        read(frag(j), *, iostat=ios) a_real_number
-        if (ios == 0) cycle                ! numeric
-        if (frag(j) == '' .or. frag(j) == '-' .or. frag(j) == '~') cycle
-        if (.not. any(trim(frag(j)) == trim_array(kwords_list))) then
-            call resize_1d_array(kwords_list, size(kwords_list)+1)
-            kwords_list(size(kwords_list)) = trim(frag(j))
+    i = 1
+    n = len_trim(t)
+    do while (i <= n)
+        if (is_number_start(t, i, n)) then
+            call skip_number(t, i, n)
+        else if (is_identifier_start(t(i:i))) then
+            start = i
+            i = i + 1
+            do while (i <= n .and. is_identifier_char(t(i:i)))
+                i = i + 1
+            end do
+            if (i - start > len(keyword_name)) then
+                call loge('Keyword "'//trim(t(start:i-1))//'" is too long in decision table expression "'//trim(t)//'".')
+                call pause_and_stop()
+            end if
+            keyword_name = t(start:i-1)
+            if (find_key(kwords_list, trim(keyword_name)) == 0) then
+                call resize_1d_array(kwords_list, size(kwords_list)+1)
+                kwords_list(size(kwords_list)) = trim(keyword_name)
+            end if
+        else
+            i = i + 1
         end if
     end do
-    deallocate(frag)
 end subroutine maybe_add_fragments
+
+subroutine compile_table_expressions(tab)
+    type(decision_table), intent(inout) :: tab
+    integer :: r, c, k, nrows
+    type(expr_token), allocatable :: expr(:)
+
+    if (allocated(tab%expr_token_list)) deallocate(tab%expr_token_list)
+    allocate(tab%expr_token_list(0))
+
+    do r = 1, size(tab%cell,1)
+        do c = 1, size(tab%cell,2)
+            if (tab%cell(r,c)%dontcare) cycle
+            if (.not. allocated(tab%cell(r,c)%items)) cycle
+            do k = 1, size(tab%cell(r,c)%items)
+                call compile_expression(tab%cell(r,c)%items(k)%value, tab%kwords(:)%name, expr)
+                call append_compiled_expression(tab%expr_token_list, expr, &
+                                              & tab%cell(r,c)%items(k)%expr_start, tab%cell(r,c)%items(k)%expr_len)
+            end do
+        end do
+    end do
+
+    nrows = size(tab%out%val1)
+    if (allocated(tab%out_expr%has1)) deallocate(tab%out_expr%has1, tab%out_expr%has2, tab%out_expr%has3)
+    if (allocated(tab%out_expr%start1)) deallocate(tab%out_expr%start1, tab%out_expr%start2, tab%out_expr%start3)
+    if (allocated(tab%out_expr%len1)) deallocate(tab%out_expr%len1, tab%out_expr%len2, tab%out_expr%len3)
+    allocate(tab%out_expr%has1(nrows), tab%out_expr%has2(nrows), tab%out_expr%has3(nrows))
+    allocate(tab%out_expr%start1(nrows), tab%out_expr%start2(nrows), tab%out_expr%start3(nrows))
+    allocate(tab%out_expr%len1(nrows), tab%out_expr%len2(nrows), tab%out_expr%len3(nrows))
+    tab%out_expr%start1 = 0; tab%out_expr%start2 = 0; tab%out_expr%start3 = 0
+    tab%out_expr%len1 = 0; tab%out_expr%len2 = 0; tab%out_expr%len3 = 0
+
+    do r = 1, nrows
+        tab%out_expr%has1(r) = expression_is_present(tab%out%val1(r))
+        tab%out_expr%has2(r) = expression_is_present(tab%out%val2(r))
+        tab%out_expr%has3(r) = expression_is_present(tab%out%val3(r))
+        if (tab%out_expr%has1(r)) then
+            call compile_expression(tab%out%val1(r), tab%kwords(:)%name, expr)
+            call append_compiled_expression(tab%expr_token_list, expr, tab%out_expr%start1(r), tab%out_expr%len1(r))
+        end if
+        if (tab%out_expr%has2(r)) then
+            call compile_expression(tab%out%val2(r), tab%kwords(:)%name, expr)
+            call append_compiled_expression(tab%expr_token_list, expr, tab%out_expr%start2(r), tab%out_expr%len2(r))
+        end if
+        if (tab%out_expr%has3(r)) then
+            call compile_expression(tab%out%val3(r), tab%kwords(:)%name, expr)
+            call append_compiled_expression(tab%expr_token_list, expr, tab%out_expr%start3(r), tab%out_expr%len3(r))
+        end if
+    end do
+end subroutine compile_table_expressions
+
+logical function expression_is_present(s) result(is_present)
+    character(len=*), intent(in) :: s
+    character(len=256) :: t
+
+    t = trim(adjustl(s))
+    is_present = (t /= '' .and. t /= '-' .and. t /= '~')
+end function expression_is_present
+
+subroutine compile_expression(expression, kwords_names, expr)
+    character(len=*), intent(in) :: expression
+    character(len=32), intent(in) :: kwords_names(:)
+    type(expr_token), allocatable, intent(out) :: expr(:)
+
+    integer, allocatable :: op_stack(:)
+    integer :: i, n, n_ops, idx, op
+    character(len=256) :: work
+    character(len=32) :: keyword_name
+    logical :: expect_operand
+
+    work = trim(adjustl(expression))
+    n = len_trim(work)
+    if (n == 0) then
+        call loge('Found an empty decision table expression.')
+        call pause_and_stop()
+    end if
+
+    if (allocated(expr)) deallocate(expr)
+    allocate(expr(0))
+    allocate(op_stack(max(1, n+1)))
+    n_ops = 0
+    i = 1
+    expect_operand = .true.
+
+    do while (i <= n)
+        if (work(i:i) == ' ' .or. work(i:i) == char(9)) then
+            i = i + 1
+        else if (is_number_start(work, i, n)) then
+            call append_number_token(work, i, n, expr)
+            expect_operand = .false.
+        else if (is_identifier_start(work(i:i))) then
+            call read_identifier(work, i, n, keyword_name)
+            idx = find_key(kwords_names, trim(keyword_name))
+            if (idx == 0) then
+                call loge('Unknown keyword "'//trim(keyword_name)//'" in decision table expression "'//trim(work)//'".')
+                call pause_and_stop()
+            end if
+            call append_keyword_token(expr, idx)
+            expect_operand = .false.
+        else if (work(i:i) == '(') then
+            n_ops = n_ops + 1
+            op_stack(n_ops) = op_lparen
+            expect_operand = .true.
+            i = i + 1
+        else if (work(i:i) == ')') then
+            call close_parenthesis(work, op_stack, n_ops, expr)
+            expect_operand = .false.
+            i = i + 1
+        else if (is_operator_char(work(i:i))) then
+            if (expect_operand) then
+                select case (work(i:i))
+                    case('+')
+                        i = i + 1
+                        cycle
+                    case('-')
+                        op = op_neg
+                    case default
+                        call loge('Unexpected operator "'//work(i:i)//'" in decision table expression "'//trim(work)//'".')
+                        call pause_and_stop()
+                end select
+            else
+                op = operator_to_code(work(i:i))
+            end if
+            call push_operator(op, op_stack, n_ops, expr)
+            expect_operand = .true.
+            i = i + 1
+        else
+            call loge('Unexpected character "'//work(i:i)//'" in decision table expression "'//trim(work)//'".')
+            call pause_and_stop()
+        end if
+    end do
+
+    if (expect_operand) then
+        call loge('Decision table expression "'//trim(work)//'" ends with an operator.')
+        call pause_and_stop()
+    end if
+
+    do while (n_ops > 0)
+        if (op_stack(n_ops) == op_lparen) then
+            call loge('Unclosed parenthesis in decision table expression "'//trim(work)//'".')
+            call pause_and_stop()
+        end if
+        call append_operator_token(expr, op_stack(n_ops))
+        n_ops = n_ops - 1
+    end do
+end subroutine compile_expression
+
+subroutine append_number_token(expression, i, n, tokens)
+    character(len=*), intent(in) :: expression
+    integer, intent(inout) :: i
+    integer, intent(in) :: n
+    type(expr_token), allocatable, intent(inout) :: tokens(:)
+
+    integer :: start, ios
+    real(rk) :: value
+    type(expr_token) :: token
+
+    start = i
+    call skip_number(expression, i, n)
+    read(expression(start:i-1), *, iostat=ios) value
+    if (ios /= 0) then
+        call loge('Unable to parse numeric literal "'//trim(expression(start:i-1))//'" in decision table expression.')
+        call pause_and_stop()
+    end if
+
+    token%kind = token_literal
+    token%literal = value
+    token%keyword_idx = 0
+    token%op_code = 0
+    call append_expr_token(tokens, token)
+end subroutine append_number_token
+
+subroutine append_keyword_token(tokens, keyword_idx)
+    type(expr_token), allocatable, intent(inout) :: tokens(:)
+    integer, intent(in) :: keyword_idx
+    type(expr_token) :: token
+
+    token%kind = token_keyword
+    token%literal = 0._rk
+    token%keyword_idx = keyword_idx
+    token%op_code = 0
+    call append_expr_token(tokens, token)
+end subroutine append_keyword_token
+
+subroutine append_operator_token(tokens, op_code)
+    type(expr_token), allocatable, intent(inout) :: tokens(:)
+    integer, intent(in) :: op_code
+    type(expr_token) :: token
+
+    token%kind = token_operator
+    token%literal = 0._rk
+    token%keyword_idx = 0
+    token%op_code = op_code
+    call append_expr_token(tokens, token)
+end subroutine append_operator_token
+
+subroutine append_expr_token(tokens, token)
+    type(expr_token), allocatable, intent(inout) :: tokens(:)
+    type(expr_token), intent(in) :: token
+    type(expr_token), allocatable :: tmp(:)
+    integer :: n
+
+    n = 0
+    if (allocated(tokens)) n = size(tokens)
+    allocate(tmp(n+1))
+    if (n > 0) tmp(1:n) = tokens
+    tmp(n+1) = token
+    call move_alloc(tmp, tokens)
+end subroutine append_expr_token
+
+subroutine append_compiled_expression(pool, expr, expr_start, expr_len)
+    type(expr_token), allocatable, intent(inout) :: pool(:)
+    type(expr_token), intent(in) :: expr(:)
+    integer, intent(out) :: expr_start, expr_len
+
+    type(expr_token), allocatable :: tmp(:)
+    integer :: old_size
+
+    if (size(expr) == 0) then
+        call loge('Attempted to store an empty compiled decision table expression.')
+        call pause_and_stop()
+    end if
+
+    old_size = 0
+    if (allocated(pool)) old_size = size(pool)
+    expr_start = old_size + 1
+    expr_len = size(expr)
+
+    allocate(tmp(old_size + expr_len))
+    if (old_size > 0) tmp(1:old_size) = pool
+    tmp(expr_start:expr_start+expr_len-1) = expr
+    call move_alloc(tmp, pool)
+end subroutine append_compiled_expression
+
+subroutine push_operator(op, op_stack, n_ops, output)
+    integer, intent(in) :: op
+    integer, intent(inout) :: op_stack(:), n_ops
+    type(expr_token), allocatable, intent(inout) :: output(:)
+
+    do while (n_ops > 0 .and. op_stack(n_ops) /= op_lparen)
+        if (should_pop_operator(op_stack(n_ops), op)) then
+            call append_operator_token(output, op_stack(n_ops))
+            n_ops = n_ops - 1
+        else
+            exit
+        end if
+    end do
+
+    n_ops = n_ops + 1
+    op_stack(n_ops) = op
+end subroutine push_operator
+
+subroutine close_parenthesis(expression, op_stack, n_ops, output)
+    character(len=*), intent(in) :: expression
+    integer, intent(inout) :: op_stack(:), n_ops
+    type(expr_token), allocatable, intent(inout) :: output(:)
+    logical :: found_open
+
+    found_open = .false.
+    do while (n_ops > 0)
+        if (op_stack(n_ops) == op_lparen) then
+            found_open = .true.
+            n_ops = n_ops - 1
+            exit
+        end if
+        call append_operator_token(output, op_stack(n_ops))
+        n_ops = n_ops - 1
+    end do
+
+    if (.not. found_open) then
+        call loge('Unmatched closing parenthesis in decision table expression "'//trim(expression)//'".')
+        call pause_and_stop()
+    end if
+end subroutine close_parenthesis
+
+logical function should_pop_operator(top_op, incoming_op) result(should_pop)
+    integer, intent(in) :: top_op, incoming_op
+
+    if (is_right_associative(incoming_op)) then
+        should_pop = operator_precedence(incoming_op) < operator_precedence(top_op)
+    else
+        should_pop = operator_precedence(incoming_op) <= operator_precedence(top_op)
+    end if
+end function should_pop_operator
+
+integer function operator_precedence(op) result(precedence)
+    integer, intent(in) :: op
+
+    select case (op)
+        case(op_add, op_sub)
+            precedence = 2
+        case(op_mul, op_div)
+            precedence = 3
+        case(op_neg)
+            precedence = 4
+        case(op_pow)
+            precedence = 5
+        case default
+            precedence = -1
+    end select
+end function operator_precedence
+
+logical function is_right_associative(op) result(is_right)
+    integer, intent(in) :: op
+
+    is_right = (op == op_pow .or. op == op_neg)
+end function is_right_associative
+
+integer function operator_to_code(ch) result(op)
+    character(len=1), intent(in) :: ch
+
+    select case (ch)
+        case('+')
+            op = op_add
+        case('-')
+            op = op_sub
+        case('*')
+            op = op_mul
+        case('/')
+            op = op_div
+        case('^')
+            op = op_pow
+        case default
+            call loge('Unknown operator "'//ch//'" in decision table expression.')
+            call pause_and_stop()
+            op = 0
+    end select
+end function operator_to_code
+
+real(rk) function evaluate_expression(expr, kword_values) result(value)
+    type(expr_token), intent(in) :: expr(:)
+    real(rk), intent(in) :: kword_values(:)
+
+    real(rk), allocatable :: stack(:)
+    real(rk) :: lhs, rhs
+    integer :: i, n_stack
+
+    value = 0._rk
+    if (size(expr) == 0) then
+        call loge('Attempted to evaluate an empty decision table expression.')
+        call pause_and_stop()
+    end if
+
+    allocate(stack(size(expr)))
+    n_stack = 0
+    do i = 1, size(expr)
+        select case (expr(i)%kind)
+            case(token_literal)
+                n_stack = n_stack + 1
+                stack(n_stack) = expr(i)%literal
+            case(token_keyword)
+                if (expr(i)%keyword_idx < 1 .or. expr(i)%keyword_idx > size(kword_values)) then
+                    call loge('Decision table expression references an invalid keyword index.')
+                    call pause_and_stop()
+                end if
+                n_stack = n_stack + 1
+                stack(n_stack) = kword_values(expr(i)%keyword_idx)
+            case(token_operator)
+                select case (expr(i)%op_code)
+                    case(op_neg)
+                        if (n_stack < 1) call malformed_compiled_expression()
+                        stack(n_stack) = -stack(n_stack)
+                    case(op_add, op_sub, op_mul, op_div, op_pow)
+                        if (n_stack < 2) call malformed_compiled_expression()
+                        rhs = stack(n_stack)
+                        lhs = stack(n_stack-1)
+                        n_stack = n_stack - 1
+                        select case (expr(i)%op_code)
+                            case(op_add)
+                                stack(n_stack) = lhs + rhs
+                            case(op_sub)
+                                stack(n_stack) = lhs - rhs
+                            case(op_mul)
+                                stack(n_stack) = lhs * rhs
+                            case(op_div)
+                                if (rhs == 0._rk) then
+                                    call loge('Division by zero in decision table expression.')
+                                    call pause_and_stop()
+                                end if
+                                stack(n_stack) = lhs / rhs
+                            case(op_pow)
+                                stack(n_stack) = lhs ** rhs
+                        end select
+                    case default
+                        call loge('Decision table expression contains an unknown compiled operator.')
+                        call pause_and_stop()
+                end select
+            case default
+                call loge('Decision table expression contains an unknown compiled token.')
+                call pause_and_stop()
+        end select
+    end do
+
+    if (n_stack /= 1) call malformed_compiled_expression()
+    value = stack(1)
+end function evaluate_expression
+
+real(rk) function evaluate_expression_slice(expr_token_list, expr_start, expr_len, kword_values) result(value)
+    type(expr_token), intent(in) :: expr_token_list(:)
+    integer, intent(in) :: expr_start, expr_len
+    real(rk), intent(in) :: kword_values(:)
+    integer :: expr_end
+
+    if (expr_start < 1 .or. expr_len < 1) then
+        call loge('Decision table expression points to an empty compiled token range.')
+        call pause_and_stop()
+    end if
+
+    expr_end = expr_start + expr_len - 1
+    if (expr_end > size(expr_token_list)) then
+        call loge('Decision table expression points outside the compiled token pool.')
+        call pause_and_stop()
+    end if
+
+    value = evaluate_expression(expr_token_list(expr_start:expr_end), kword_values)
+end function evaluate_expression_slice
+
+subroutine malformed_compiled_expression()
+    call loge('Malformed compiled decision table expression.')
+    call pause_and_stop()
+end subroutine malformed_compiled_expression
+
+subroutine read_identifier(expression, i, n, keyword_name)
+    character(len=*), intent(in) :: expression
+    integer, intent(inout) :: i
+    integer, intent(in) :: n
+    character(len=32), intent(out) :: keyword_name
+    integer :: start
+
+    start = i
+    i = i + 1
+    do while (i <= n .and. is_identifier_char(expression(i:i)))
+        i = i + 1
+    end do
+
+    if (i - start > len(keyword_name)) then
+        call loge('Keyword "'//trim(expression(start:i-1))//'" is too long in decision table expression "'//trim(expression)//'".')
+        call pause_and_stop()
+    end if
+    keyword_name = expression(start:i-1)
+end subroutine read_identifier
+
+logical function is_number_start(s, i, n) result(is_start)
+    character(len=*), intent(in) :: s
+    integer, intent(in) :: i, n
+
+    is_start = is_digit(s(i:i)) .or. (s(i:i) == '.' .and. i < n .and. is_digit(s(i+1:i+1)))
+end function is_number_start
+
+subroutine skip_number(s, i, n)
+    character(len=*), intent(in) :: s
+    integer, intent(inout) :: i
+    integer, intent(in) :: n
+    integer :: exp_pos, exp_digit_start
+
+    do while (i <= n .and. is_digit(s(i:i)))
+        i = i + 1
+    end do
+
+    if (i <= n .and. s(i:i) == '.') then
+        i = i + 1
+        do while (i <= n .and. is_digit(s(i:i)))
+            i = i + 1
+        end do
+    end if
+
+    if (i <= n .and. (s(i:i) == 'e' .or. s(i:i) == 'E')) then
+        exp_pos = i
+        i = i + 1
+        if (i <= n .and. (s(i:i) == '+' .or. s(i:i) == '-')) i = i + 1
+        exp_digit_start = i
+        do while (i <= n .and. is_digit(s(i:i)))
+            i = i + 1
+        end do
+        if (i == exp_digit_start) i = exp_pos
+    end if
+end subroutine skip_number
+
+logical function is_digit(ch) result(is_num)
+    character(len=1), intent(in) :: ch
+    integer :: code
+
+    code = iachar(ch)
+    is_num = (code >= iachar('0') .and. code <= iachar('9'))
+end function is_digit
+
+logical function is_identifier_start(ch) result(is_start)
+    character(len=1), intent(in) :: ch
+    integer :: code
+
+    code = iachar(ch)
+    is_start = (code >= iachar('a') .and. code <= iachar('z')) .or. &
+             & (code >= iachar('A') .and. code <= iachar('Z')) .or. ch == '_'
+end function is_identifier_start
+
+logical function is_identifier_char(ch) result(is_ident)
+    character(len=1), intent(in) :: ch
+
+    is_ident = is_identifier_start(ch) .or. is_digit(ch)
+end function is_identifier_char
+
+logical function is_operator_char(ch) result(is_operator)
+    character(len=1), intent(in) :: ch
+
+    is_operator = (ch == '+' .or. ch == '-' .or. ch == '*' .or. ch == '/' .or. ch == '^')
+end function is_operator_char
+
+integer function sign_to_code(sign) result(code)
+    character(len=*), intent(in) :: sign
+
+    select case (trim(sign))
+        case('<', '<<')
+            code = sign_lt
+        case('<=')
+            code = sign_le
+        case('>', '>>')
+            code = sign_gt
+        case('>=')
+            code = sign_ge
+        case('=', '==')
+            code = sign_eq
+        case('/=', '!=', '=/=', '<>')
+            code = sign_ne
+        case default
+            call loge('Found an unknown sign ("'//trim(sign)//'") when interpreting decision table.')
+            call pause_and_stop()
+            code = 0
+    end select
+end function sign_to_code
 
 
 subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1, out2, out3,  &
@@ -403,7 +964,6 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     integer :: t, r, c, i
     integer(kind=8) :: timer_clock_start
     real(rk), allocatable :: kword_values(:)
-    character(len=256) :: s
     logical :: row_is_satisfied, cell_is_satisfied
 
     call timer_start(timer_clock_start)
@@ -436,8 +996,8 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
 
                 if (.not. table%cell(r,c)%dontcare) then
                     do i = 1, size(table%cell(r,c)%items)
-                        cell_is_satisfied = compare_condition(arguments(c), table%kwords(:)%name,   &
-                                                            & kword_values, table%cell(r,c)%items(i))
+                        cell_is_satisfied = compare_condition(arguments(c), kword_values, table%expr_token_list, &
+                                                            & table%cell(r,c)%items(i))
                         if (.not. cell_is_satisfied) exit
                     end do
                 end if
@@ -455,21 +1015,15 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
                 end if
 
                 ! Evaluate outputs on demand
-                if (present(out1)) then
-                    s = trim(table%out%val1(r))
-                    if (s /= '' .and. s /= '-' .and. s /= '~') &
-                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out1)
-                end if
-                if (present(out2)) then
-                    s = trim(table%out%val2(r))
-                    if (s /= '' .and. s /= '-' .and. s /= '~') &
-                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out2)
-                end if
-                if (present(out3)) then
-                    s = trim(table%out%val3(r))
-                    if (s /= '' .and. s /= '-' .and. s /= '~') &
-                        call parse_condition_string(s, table%kwords(:)%name, kword_values, out3)
-                end if
+                if (present(out1) .and. table%out_expr%has1(r)) &
+                    out1 = evaluate_expression_slice(table%expr_token_list, table%out_expr%start1(r), &
+                                                   & table%out_expr%len1(r), kword_values)
+                if (present(out2) .and. table%out_expr%has2(r)) &
+                    out2 = evaluate_expression_slice(table%expr_token_list, table%out_expr%start2(r), &
+                                                   & table%out_expr%len2(r), kword_values)
+                if (present(out3) .and. table%out_expr%has3(r)) &
+                    out3 = evaluate_expression_slice(table%expr_token_list, table%out_expr%start3(r), &
+                                                   & table%out_expr%len3(r), kword_values)
 
                 exit
             end if
@@ -481,32 +1035,31 @@ end subroutine consult_decision_table
 
 ! Compares the value of "argument" (a column of the decision table) against "cond%value" (usually some kind of threshold)
 ! ("cond%value" can be either a numerical value or a keyword whose value needs to be looked up. It can also be a simple expression, e.g. kword1+30).
-logical function compare_condition(argument, kwords_names, kwords_values, cond) result(is_satisfied)
+logical function compare_condition(argument, kwords_values, expr_token_list, cond) result(is_satisfied)
     real(rk), intent(in) :: argument
-    character(len=32), intent(in) :: kwords_names(:)
     real(rk), intent(in) :: kwords_values(:)
+    type(expr_token), intent(in) :: expr_token_list(:)
     type(condition), intent(in) :: cond
 
     real(rk) :: num_value
 
     is_satisfied = .false.
 
-    ! Interprets "cond%value" (string) and returns a numeric value (rk)
-    call parse_condition_string(cond%value, kwords_names, kwords_values, num_value)
+    num_value = evaluate_expression_slice(expr_token_list, cond%expr_start, cond%expr_len, kwords_values)
 
     ! Compares the numeric value with the argument according to cond%sign
-    select case (trim(cond%sign))
-        case('<', '<<')
+    select case (cond%sign_code)
+        case(sign_lt)
             is_satisfied = (argument <  num_value)
-        case('<=')
+        case(sign_le)
             is_satisfied = (argument <= num_value)
-        case('>', '>>')
+        case(sign_gt)
             is_satisfied = (argument >  num_value)
-        case('>=')
+        case(sign_ge)
             is_satisfied = (argument >= num_value)
-        case('=', '==')
+        case(sign_eq)
             is_satisfied = (argument == num_value)
-        case('/=', '!=', '=/=', '<>')
+        case(sign_ne)
             is_satisfied = (argument /= num_value)
         case default
             call loge('Found an unknown sign ("'//trim(cond%sign)//'")when interpreting decision table.')
@@ -514,57 +1067,6 @@ logical function compare_condition(argument, kwords_names, kwords_values, cond) 
     end select
 
 end function compare_condition
-
-subroutine parse_condition_string(string, kwords_names, kwords_values, num_value)
-    character(len=*), intent(in) :: string
-    character(len=32), intent(in) :: kwords_names(:)
-    real(rk), intent(in) :: kwords_values(:)
-    real(rk), intent(out) :: num_value
-
-    integer :: split, i, kword_idx, ios
-    character(len=128) :: expr
-    character(len=1) :: operator
-    character(len=64), allocatable :: part(:)
-    real(rk), allocatable :: val(:)
-
-    allocate(part(1), val(1))
-    part(1) = string
-    val(1)  = 0.0_rk
-
-    ! Find operator (single-operator expressions)
-    split = max(index(string, '+'), index(string, '-'), index(string, '*'), index(string, '/'), index(string, '^'))
-
-    if (split > 0) then
-        expr = string
-        operator = string(split:split)
-        deallocate(part, val)
-        allocate(part(2), val(2))
-        val = 0.0_rk
-        call split_string(expr, operator, part(1), part(2))
-    end if
-
-    do i = 1, size(part)
-        ! 1) Try numeric
-        read(part(i), *, iostat=ios) val(i)
-        if (ios /= 0) then
-            ! 2) Try keyword
-            kword_idx = find_key(kwords_names, trim(part(i)))
-            if (kword_idx > 0) then
-                val(i) = kwords_values(kword_idx)
-            else
-                call loge('Unable to parse string "'//trim(part(i))//'" as a numeric value or keyword. &
-                         &It appears to be a non-numeric string not present in the keyword list.')
-                call pause_and_stop()
-            end if
-        end if
-    end do
-
-    if (size(part) == 1) then
-        num_value = val(1)
-    else
-        num_value = solve_simple_math(val(1), operator, val(2))
-    end if
-end subroutine parse_condition_string
 
 function find_key(keys, search_key) result(out_key)
     character(len=*), intent(in) :: keys(:)
