@@ -5,7 +5,7 @@ use, intrinsic :: ieee_exceptions
 use, intrinsic :: iso_fortran_env, only: output_unit
 implicit none
 private
-public :: get_cwd, init_fp, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, get_work_folder_name
+public :: get_cwd, set_halting_policy, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, get_work_folder_name
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -67,31 +67,31 @@ subroutine get_os_information()
     end if
 end subroutine get_os_information
 
-! for debugging (todo: verify if this actually works/is needed)
-subroutine init_fp()
-  logical :: ok
+! Useful debugging subroutine. Decides on what kind of errors the program should halt
+! This should already be handled by compiler flags, but this is more explicit.
+subroutine set_halting_policy()
+    logical :: ok
 
-  ! Flush subnormals to zero (avoid IEEE_DENORMAL noise and make runs consistent)
-  if (ieee_support_underflow_control()) call ieee_set_underflow_mode(.false.)  ! .false. = abrupt/FTZ
+    ! Doesn't halt on underflow (allows extremely tiny numbers to just get converted to zero) [--> seeing IEEE_UNDERFLOW_FLAG and IEEE_DENORMAL in the logs is usually normal and not a problem]
+    ! For instance, it is normal in percolation calculations to get very small fluxes when the soil is very dry, and we don't want the program to halt because of that.
+    if (ieee_support_underflow_control()) call ieee_set_underflow_mode(.false.)  ! .false. = abrupt/FTZ
+    ok = ieee_support_halting(ieee_underflow);      if (ok) call ieee_set_halting_mode(ieee_underflow, .false.)
 
-  ! Don’t halt on underflow (we just flush)
-  ok = ieee_support_halting(ieee_underflow); if (ok) call ieee_set_halting_mode(ieee_underflow, .false.)
-
-  ! Trap on the real bugs (keep these during debug)
-  ok = ieee_support_halting(ieee_invalid);        if (ok) call ieee_set_halting_mode(ieee_invalid, .true.)
-  ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
-  ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
+    ! Halts on invalid operations, division by zero and overflow (values becoming too large to be represented)
+    ok = ieee_support_halting(ieee_invalid);        if (ok) call ieee_set_halting_mode(ieee_invalid, .true.)
+    ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
+    ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
 end subroutine
 
 pure function c_to_f_string(carr) result(s)
   use iso_c_binding
-  character(kind=c_char), intent(in) :: carr(:)
-  integer :: n
-  character(len=:), allocatable :: s
+    character(kind=c_char), intent(in) :: carr(:)
+    integer :: n
+    character(len=:), allocatable :: s
 
-  n = findloc(carr, c_null_char, dim=1); if (n==0) n = size(carr)+1
-  allocate(character(len=n-1) :: s)
-  if (n>1) s = transfer(carr(1:n-1), repeat(' ', n-1))
+    n = findloc(carr, c_null_char, dim=1); if (n==0) n = size(carr)+1
+    allocate(character(len=n-1) :: s)
+    if (n>1) s = transfer(carr(1:n-1), repeat(' ', n-1))
 end function
 
 ! Used whenever a “Press any key to continue” is neeeded - works when fortran is called from a different language

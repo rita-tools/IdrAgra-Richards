@@ -2,7 +2,7 @@ program standalone_main
 use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy, get_daylight_hrs
 use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, import_time_series, &
                      & open_input_file, split_into_tokens, array_to_string, get_sim_duration
-use mod_technical, only: get_os_information, get_cwd, init_fp
+use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db, land_db, irr_db
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops, update_crop_status
@@ -60,7 +60,7 @@ character(len=1024) :: sim_path
 
 call system_clock(clock_start)
 call reset_runtime_timers()
-call init_fp()
+call set_halting_policy()
 
 print *, ''
 print *, "======================================================================="
@@ -98,7 +98,7 @@ print *, ''
 initialization_time_s = time_since_start(clock_start)
 call execute_standalone_loop()
 call finalize_standalone()
-call pause_and_stop()
+call wait_for_input()
 
 contains
 
