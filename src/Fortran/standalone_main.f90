@@ -8,7 +8,8 @@ use mod_databases, only: import_databases, soil_db, land_db, irr_db
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops, update_crop_status
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
-use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument
+use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, &
+                             & dtbl_crop_id, dtbl_t_soil_weighted
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
                     & timer_start, timer_stop_add, percent_string
@@ -401,7 +402,7 @@ subroutine start_loop(doy, year)
     allocate(wind(opts%tot_cells), hum_min(opts%tot_cells))
     allocate(et0(opts%tot_cells), h_rain(opts%tot_cells))
     allocate(gdd_prev(opts%tot_cells), crop_id_prev_day(opts%tot_cells))
-    allocate(dtbl_args(opts%dtbls_col_n))
+    allocate(dtbl_args(dtbl_col_n))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -486,10 +487,10 @@ subroutine run_one_day(doy, year)
         call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
                                & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
         call timer_stop_add(timer_clock_start, update_crop_status_time_s)
-        call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%crop_id, c_ts%id(d,c))
+        call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(d,c))
 
         call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
-        call update_dtbls_argument(dtbl_args, opts%dtbls_col_idx%t_soil_weighted, soil(c)%t_average)
+        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_average)
 
         call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &

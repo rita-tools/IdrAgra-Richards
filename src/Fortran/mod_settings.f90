@@ -6,8 +6,7 @@ use mod_spacetime, only: date, fill_date, parse_date
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
 private
-public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, dtbls_column_indices, &
-        & is_control_cell
+public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, is_control_cell
 
 type parameters
     real(rk) :: cell_size_m2    ! Global cell size in m2
@@ -60,12 +59,6 @@ type file_paths
 end type
 type(file_paths) :: paths           !GLOBAL VARIABLE!
 
-! Set once in import_decision_tables() and used throughout the simulation
-type dtbls_column_indices
-    integer :: doy = 0, gdd = 0, h_pond = 0, h_lyr1 = 0, h_forecast = 0, t_soil_weighted = 0
-    integer :: temp_avg = 0, irr_method = 0, crop_id = 0
-end type
-
 type simulation_options
     ! read in input
     character(len=64) :: proj_name = ''     ! name of the project
@@ -88,8 +81,6 @@ type simulation_options
     integer :: sim_length
     integer :: tot_cells
     integer :: warmup_days
-    type(dtbls_column_indices) :: dtbls_col_idx ! Indices of the columns in the decision tables
-    integer :: dtbls_col_n = 0                  ! Canonical number of columns in decision tables - set in import_decision_tables()
 end type
 type(simulation_options) :: opts !GLOBAL VARIABLE!
 

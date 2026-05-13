@@ -1172,9 +1172,9 @@ end subroutine move_back_one_line
 subroutine parse_sign_and_value(string, sign, val)
     character(len=*), intent(in) :: string
     character(len=2), intent(out) :: sign
-    character(len=128), intent(out) :: val
+    character(len=*), intent(out) :: val
 
-    character(len=128) :: str
+    character(len=len(string)) :: str
 
     str = adjustl(trim(string))
     sign = ''
@@ -1254,7 +1254,7 @@ subroutine parse_by_quotes(line, fields)
   ! - Supports '...' and "..." with doubled-quote escapes:  'it''s', "a ""quote"""
   ! - Unquoted chunks (if present) split on space or tab.
   character(len=*), intent(in)                  :: line
-  character(len=256), allocatable, intent(out) :: fields(:)
+  character(len=512), allocatable, intent(out) :: fields(:)
 
   integer :: i, L, start, n, new_n
   character(len=1) :: q
@@ -1297,7 +1297,7 @@ subroutine parse_by_quotes(line, fields)
 
       new_n = size(fields) + 1
       call resize_1d_array(fields, new_n)
-      fields(new_n) = tok(1:n)   ! padded/truncated to len=128 automatically
+      fields(new_n) = tok(1:n)   ! padded/truncated to len(fields) automatically
 
     else
       ! -------- unquoted field (fallback) --------
