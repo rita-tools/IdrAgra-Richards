@@ -12,7 +12,7 @@ use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_pres
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics, &
                     & write_nonconvergence_diagnostics
-use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
+use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add, percent_string
 implicit none
 private
 public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
@@ -32,6 +32,31 @@ end type iteration_diagnostics_buffer
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
 integer(kind=8), allocatable :: cell_hour_counts(:), nonconvergence_counts(:)
+integer, parameter :: max_line_search_attempts = 8
+integer(kind=8) :: profile_substep_attempts = 0_8
+integer(kind=8) :: profile_substep_accepts = 0_8
+integer(kind=8) :: profile_stable_accepts = 0_8
+integer(kind=8) :: profile_finest_unstable_accepts = 0_8
+integer(kind=8) :: profile_refine_retries = 0_8
+integer(kind=8) :: profile_stuck_refine_retries = 0_8
+integer(kind=8) :: profile_max_iteration_refine_retries = 0_8
+integer(kind=8) :: profile_picard_iterations = 0_8
+integer(kind=8) :: profile_line_search_attempts = 0_8
+integer(kind=8) :: profile_no_acceptable_damping_count = 0_8
+integer(kind=8) :: profile_ls_selected_counts(max_line_search_attempts) = 0_8
+integer(kind=8) :: profile_ls_attempt_counts(max_line_search_attempts) = 0_8
+integer(kind=8), allocatable :: profile_picard_iteration_counts(:)
+real(rk) :: profile_balance_total_time_s = 0._rk
+real(rk) :: profile_setup_time_s = 0._rk
+real(rk) :: profile_sink_terms_time_s = 0._rk
+real(rk) :: profile_old_residual_time_s = 0._rk
+real(rk) :: profile_storage_slope_time_s = 0._rk
+real(rk) :: profile_richards_solve_time_s = 0._rk
+real(rk) :: profile_damping_time_s = 0._rk
+real(rk) :: profile_convergence_checks_time_s = 0._rk
+real(rk) :: profile_stabilize_time_s = 0._rk
+real(rk) :: profile_finalize_time_s = 0._rk
+real(rk) :: profile_diagnostics_time_s = 0._rk
 real(rk), parameter :: nonconvergence_warning_threshold = 0.01_rk
 real(rk), parameter :: max_prescribed_wtable_depth_m = 1000._rk
 
@@ -235,14 +260,89 @@ subroutine ensure_timestep_usage_counters()
     call move_alloc(tmp, unstable_hour_counts)
 end subroutine ensure_timestep_usage_counters
 
+subroutine ensure_profile_balance_counters()
+    integer(kind=8), allocatable :: tmp(:)
+    integer :: copy_size, required_size
+
+    required_size = max(1, pars%n_iterations)
+
+    if (.not. allocated(profile_picard_iteration_counts)) then
+        allocate(profile_picard_iteration_counts(required_size))
+        profile_picard_iteration_counts(:) = 0_8
+        return
+    end if
+
+    if (size(profile_picard_iteration_counts) == required_size) return
+
+    allocate(tmp(required_size))
+    tmp(:) = 0_8
+    copy_size = min(size(profile_picard_iteration_counts), required_size)
+    tmp(1:copy_size) = profile_picard_iteration_counts(1:copy_size)
+    call move_alloc(tmp, profile_picard_iteration_counts)
+end subroutine ensure_profile_balance_counters
+
+subroutine reset_profile_balance_counters()
+    call ensure_profile_balance_counters()
+    profile_substep_attempts = 0_8
+    profile_substep_accepts = 0_8
+    profile_stable_accepts = 0_8
+    profile_finest_unstable_accepts = 0_8
+    profile_refine_retries = 0_8
+    profile_stuck_refine_retries = 0_8
+    profile_max_iteration_refine_retries = 0_8
+    profile_picard_iterations = 0_8
+    profile_line_search_attempts = 0_8
+    profile_no_acceptable_damping_count = 0_8
+    profile_ls_selected_counts(:) = 0_8
+    profile_ls_attempt_counts(:) = 0_8
+    profile_picard_iteration_counts(:) = 0_8
+
+    profile_balance_total_time_s = 0._rk
+    profile_setup_time_s = 0._rk
+    profile_sink_terms_time_s = 0._rk
+    profile_old_residual_time_s = 0._rk
+    profile_storage_slope_time_s = 0._rk
+    profile_richards_solve_time_s = 0._rk
+    profile_damping_time_s = 0._rk
+    profile_convergence_checks_time_s = 0._rk
+    profile_stabilize_time_s = 0._rk
+    profile_finalize_time_s = 0._rk
+    profile_diagnostics_time_s = 0._rk
+end subroutine reset_profile_balance_counters
+
 subroutine reset_timestep_usage_counters()
     call ensure_timestep_usage_counters()
     call ensure_cell_convergence_counters()
+    call reset_profile_balance_counters()
     accepted_hour_counts(:) = 0_8
     unstable_hour_counts(:) = 0_8
     cell_hour_counts(:) = 0_8
     nonconvergence_counts(:) = 0_8
 end subroutine reset_timestep_usage_counters
+
+subroutine register_profile_picard_count(iterations_used)
+    integer, intent(in) :: iterations_used
+    integer :: bucket
+
+    call ensure_profile_balance_counters()
+    bucket = min(max(iterations_used, 1), size(profile_picard_iteration_counts))
+    profile_picard_iteration_counts(bucket) = profile_picard_iteration_counts(bucket) + 1_8
+end subroutine register_profile_picard_count
+
+subroutine register_profile_line_search(ls_iter_selected, ls_attempts_used, no_acceptable_candidate)
+    integer, intent(in) :: ls_iter_selected, ls_attempts_used
+    logical, intent(in) :: no_acceptable_candidate
+    integer :: selected_bucket, attempts_bucket
+
+    profile_line_search_attempts = profile_line_search_attempts + int(max(0, ls_attempts_used), kind=8)
+
+    selected_bucket = min(max(ls_iter_selected, 1), max_line_search_attempts)
+    attempts_bucket = min(max(ls_attempts_used, 1), max_line_search_attempts)
+    profile_ls_selected_counts(selected_bucket) = profile_ls_selected_counts(selected_bucket) + 1_8
+    profile_ls_attempt_counts(attempts_bucket) = profile_ls_attempt_counts(attempts_bucket) + 1_8
+
+    if (no_acceptable_candidate) profile_no_acceptable_damping_count = profile_no_acceptable_damping_count + 1_8
+end subroutine register_profile_line_search
 
 subroutine register_accepted_hour_timestep(hr_fracs, was_unstable)
     integer, intent(in) :: hr_fracs
@@ -335,6 +435,7 @@ subroutine print_timestep_usage_summary()
     call logi('Accepted hourly timestep usage (cell-hours; counters reset after warmup if warmup is enabled):')
     if (total_hours <= 0_8) then
         call logi('  no accepted hours were recorded.')
+        call print_profile_balance_summary()
         return
     end if
 
@@ -359,7 +460,105 @@ subroutine print_timestep_usage_summary()
         end if
         call logi(trim(line))
     end do
+
+    call print_profile_balance_summary()
 end subroutine print_timestep_usage_summary
+
+subroutine print_profile_balance_summary()
+    real(rk) :: avg_picard_per_attempt, avg_ls_per_picard
+    real(rk) :: bucketed_time_s, unbucketed_time_s
+
+    call ensure_profile_balance_counters()
+
+    call logi('Profile balance solver counters (reset with timestep counters):')
+    if (profile_substep_attempts <= 0_8) then
+        call logi('  no profile-balance substeps were recorded.')
+        return
+    end if
+
+    avg_picard_per_attempt = real(profile_picard_iterations, rk) / real(profile_substep_attempts, rk)
+    avg_ls_per_picard = real(profile_line_search_attempts, rk) / real(max(profile_picard_iterations, 1_8), rk)
+
+    call logi('  substep attempts: '//trim(i8toa(profile_substep_attempts)))
+    call logi('  accepted substeps: '//trim(i8toa(profile_substep_accepts))// &
+            & ' (stable: '//trim(i8toa(profile_stable_accepts))// &
+            & ', finest unstable carry-forward: '//trim(i8toa(profile_finest_unstable_accepts))//')')
+    call logi('  retry/refine exits: '//trim(i8toa(profile_refine_retries))// &
+            & ' (stuck early-refine: '//trim(i8toa(profile_stuck_refine_retries))// &
+            & ', max-iteration retry: '//trim(i8toa(profile_max_iteration_refine_retries))//')')
+    call logi('  Picard iterations: '//trim(i8toa(profile_picard_iterations))// &
+            & ' total, '//trim(real_to_text(avg_picard_per_attempt))//' per substep attempt')
+    call logi('  line-search candidate evaluations: '//trim(i8toa(profile_line_search_attempts))// &
+            & ' total, '//trim(real_to_text(avg_ls_per_picard))//' per Picard iteration')
+    call logi('  no acceptable damping candidate: '//trim(i8toa(profile_no_acceptable_damping_count))// &
+            & ' Picard iterations')
+
+    call print_profile_histogram('  Picard iterations per substep:', profile_picard_iteration_counts)
+    call print_profile_histogram('  selected line-search candidate:', profile_ls_selected_counts)
+    call print_profile_histogram('  line-search attempts used:', profile_ls_attempt_counts)
+
+    if (profile_balance_total_time_s <= 0._rk) return
+
+    bucketed_time_s = profile_setup_time_s + profile_sink_terms_time_s + profile_old_residual_time_s + &
+                    & profile_storage_slope_time_s + profile_richards_solve_time_s + profile_damping_time_s + &
+                    & profile_convergence_checks_time_s + profile_stabilize_time_s + profile_finalize_time_s + &
+                    & profile_diagnostics_time_s
+    unbucketed_time_s = max(0._rk, profile_balance_total_time_s - bucketed_time_s)
+
+    call logi('Profile balance inner timing (same reset window as counters):')
+    call log_profile_time('  total timed profile balance', profile_balance_total_time_s, profile_balance_total_time_s)
+    call log_profile_time('  setup/static state copies', profile_setup_time_s, profile_balance_total_time_s)
+    call log_profile_time('  sink terms', profile_sink_terms_time_s, profile_balance_total_time_s)
+    call log_profile_time('  old-state residual', profile_old_residual_time_s, profile_balance_total_time_s)
+    call log_profile_time('  storage slope', profile_storage_slope_time_s, profile_balance_total_time_s)
+    call log_profile_time('  Richards linear solve', profile_richards_solve_time_s, profile_balance_total_time_s)
+    call log_profile_time('  damping and trial residuals', profile_damping_time_s, profile_balance_total_time_s)
+    call log_profile_time('  convergence checks', profile_convergence_checks_time_s, profile_balance_total_time_s)
+    call log_profile_time('  unstable-state stabilization', profile_stabilize_time_s, profile_balance_total_time_s)
+    call log_profile_time('  final state write-back', profile_finalize_time_s, profile_balance_total_time_s)
+    call log_profile_time('  diagnostics hooks', profile_diagnostics_time_s, profile_balance_total_time_s)
+    call log_profile_time('  unbucketed overhead', unbucketed_time_s, profile_balance_total_time_s)
+end subroutine print_profile_balance_summary
+
+subroutine print_profile_histogram(title, counts)
+    character(len=*), intent(in) :: title
+    integer(kind=8), intent(in) :: counts(:)
+
+    integer :: i
+    logical :: has_samples
+
+    has_samples = any(counts(:) > 0_8)
+    if (.not. has_samples) return
+
+    call logi(title)
+    do i = 1, size(counts)
+        if (counts(i) <= 0_8) cycle
+        call logi('    '//trim(itop(i))//': '//trim(i8toa(counts(i))))
+    end do
+end subroutine print_profile_histogram
+
+subroutine log_profile_time(label, time_s, total_s)
+    character(len=*), intent(in) :: label
+    real(rk), intent(in) :: time_s, total_s
+
+    call logi(trim(label)//': '//trim(real_to_text(time_s))//' s ('//trim(percent_string(time_s, total_s))//')')
+end subroutine log_profile_time
+
+pure function i8toa(value) result(s)
+    integer(kind=8), intent(in) :: value
+    character(len=32) :: s
+
+    write(s, '(I0)') value
+    s = adjustl(s)
+end function i8toa
+
+pure function real_to_text(value) result(s)
+    real(rk), intent(in) :: value
+    character(len=32) :: s
+
+    write(s, '(F10.4)') value
+    s = adjustl(s)
+end function real_to_text
 
 subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,    &
                                  & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable)
@@ -372,9 +571,11 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
 
-    integer :: iteration, damping_attempt_selected, stuck_fallback_count
-    integer(kind=8) :: timer_clock_start
+    integer :: iteration, damping_attempt_selected, line_search_attempts_used, iterations_used
+    integer :: stuck_fallback_count
+    integer(kind=8) :: timer_clock_start, timer_section_start
     logical :: has_wt_data, should_refine_early, no_acceptable_candidate, has_aitken_history
+    logical :: refined_by_stuck
     type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt
@@ -399,6 +600,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: diff_h_lyr(size(lyr))
 
     call timer_start(timer_clock_start)
+    call timer_start(timer_section_start)
+    profile_substep_attempts = profile_substep_attempts + 1_8
 
     z_wt = -wtable_z * 1000._rk
 
@@ -429,52 +632,75 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     ! Builds the starting hydraulic state for the first Picard iteration.
     ! Later iterations reuse the state accepted at the end of the previous one.
     call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old)
+    call timer_stop_add(timer_section_start, profile_setup_time_s)
 
     ! Each iteration compares the current state ("_old") with a proposed state based on it ("_richards"),
     ! , and decides on a new state ("_new") that is either the Richards solution or a damped version of it.
     ! The new state can either be:
     !   accepted as the solution for the time-step;
     !   or used as a starting point for the next iteration ("_new" --> "_old").
+    iterations_used = 0
+    refined_by_stuck = .false.
     Picard: do iteration = 1, max(pars%n_iterations, 1)
+        iterations_used = iterations_used + 1
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
+        call timer_start(timer_section_start)
         call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
                                      & h_pond_0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr, h_e_pond,   &
                                      & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
+        call timer_stop_add(timer_section_start, profile_sink_terms_time_s)
 
         ! Evaluates the _old soil state, computing the residual baseline used later to accept or reject updates
         ! Asks: how well does the current state match Darcy's law?
         !   or: If we were to accept the current state as the solution, how big would the imbalance be?
+        call timer_start(timer_section_start)
         call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,     &
                                   & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data,  &
                                   & z_wt, h_sink, q_face_old, global_residual_old, resid_tolerance             )
+        call timer_stop_add(timer_section_start, profile_old_residual_time_s)
 
         ! Computes the storage slope term for the current state to use in the Richards solver
+        call timer_start(timer_section_start)
         call compute_storage_slope(s_id, psi_old, thickness, q_face_old, h_sink, storage_slope_old)
+        call timer_stop_add(timer_section_start, profile_storage_slope_time_s)
 
         ! Solves the Richards system, proposing a new state (psi_richards)
+        call timer_start(timer_section_start)
         call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, &
                           & h_pond_mean, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, psi_richards)
+        call timer_stop_add(timer_section_start, profile_richards_solve_time_s)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
+        call timer_start(timer_section_start)
         call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond_0,            &
                                   & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt,        &
                                   & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
                                   & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,              &
-                                  & bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,            &
-                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
+                                  & bal_residual_lyr, omega, damping_attempt_selected, line_search_attempts_used,           &
+                                  & no_acceptable_candidate, global_residual_new, max_dpsi_raw, max_dpsi_selected           )
+        call timer_stop_add(timer_section_start, profile_damping_time_s)
+        call register_profile_line_search(damping_attempt_selected, line_search_attempts_used, no_acceptable_candidate)
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
+        call timer_start(timer_section_start)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual_new, diff_h_lyr, diff_p, diff_b, is_stable)
         call store_iteration_diagnostics(diagnostics, iteration, bal_residual_lyr, diff_h_lyr, diff_p, diff_b,          &
                                        & global_residual_old, omega, damping_attempt_selected, no_acceptable_candidate, &
                                        & global_residual_new, max_dpsi_raw, max_dpsi_selected                           )
-        if (is_stable) exit
+        if (is_stable) then
+            call timer_stop_add(timer_section_start, profile_convergence_checks_time_s)
+            exit
+        end if
 
         ! If the simulation stopped progressing towards a solution, might decide to refine the timestep early
         call recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping_attempt_selected, global_residual_new, &
                                       & global_residual_old, resid_tolerance, stuck_fallback_count, should_refine_early   )
-        if (should_refine_early) exit
+        call timer_stop_add(timer_section_start, profile_convergence_checks_time_s)
+        if (should_refine_early) then
+            refined_by_stuck = .true.
+            exit
+        end if
 
         ! Prepares the next iteration
         h_old(:)      = h_new(:)
@@ -487,25 +713,48 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         h_mean(:)     = 0.5_rk * (h_0(:)   + h_new(:)  )
 
     end do Picard
+    profile_picard_iterations = profile_picard_iterations + int(iterations_used, kind=8)
+    call register_profile_picard_count(iterations_used)
 
+    call timer_start(timer_section_start)
     call write_failure_diagnostics(date, hr, step, dt_hr, cell, diagnostics, is_stable)
+    call timer_stop_add(timer_section_start, profile_diagnostics_time_s)
 
     if (.not. is_stable) then
         if (hr_fracs >= 2**pars%max_hr_splits) then
             ! At the finest allowed split, ensure that the state we carry forward at least preserves the mass balance
+            profile_finest_unstable_accepts = profile_finest_unstable_accepts + 1_8
+            call timer_start(timer_section_start)
             call stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, h_new, &
                                         & q_face_new, h_pond_new, bal_residual_lyr           )
+            call timer_stop_add(timer_section_start, profile_stabilize_time_s)
         else
+            profile_refine_retries = profile_refine_retries + 1_8
+            if (refined_by_stuck) then
+                profile_stuck_refine_retries = profile_stuck_refine_retries + 1_8
+            else
+                profile_max_iteration_refine_retries = profile_max_iteration_refine_retries + 1_8
+            end if
+            call timer_stop_add(timer_clock_start, profile_balance_total_time_s)
             call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return
         end if
+    else
+        profile_stable_accepts = profile_stable_accepts + 1_8
     end if
+    profile_substep_accepts = profile_substep_accepts + 1_8
 
+    call timer_start(timer_section_start)
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour             )
-    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, min(iteration, pars%n_iterations), &
-                                        & cell, s_id, k_sat, has_wt_data, h_new, psi_new, q_face_new)
+    call timer_stop_add(timer_section_start, profile_finalize_time_s)
 
+    call timer_start(timer_section_start)
+    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, iterations_used, &
+                                        & cell, s_id, k_sat, has_wt_data, h_new, psi_new, q_face_new)
+    call timer_stop_add(timer_section_start, profile_diagnostics_time_s)
+
+    call timer_stop_add(timer_clock_start, profile_balance_total_time_s)
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
 end subroutine iterate_profile_balance

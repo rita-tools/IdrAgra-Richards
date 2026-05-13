@@ -352,8 +352,8 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt,                     &
                                  & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
                                  & resid_tol, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,                    &
-                                 & balance_residual_lyr, omega_selected, ls_iter_selected, no_acceptable_candidate,       &
-                                 & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
+                                 & balance_residual_lyr, omega_selected, ls_iter_selected, ls_attempts_used,              &
+                                 & no_acceptable_candidate, global_residual_new, max_dpsi_raw, max_dpsi_selected          )
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
@@ -365,7 +365,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), prev_picard_correction(:)
     real(rk), intent(out) :: q_face_new(:), h_pond_new, balance_residual_lyr(:)
     real(rk), intent(out) :: global_residual_new, max_dpsi_raw, max_dpsi_selected
-    integer, intent(out) :: ls_iter_selected
+    integer, intent(out) :: ls_iter_selected, ls_attempts_used
     logical, intent(out) :: no_acceptable_candidate
 
     real(rk) :: psi_best(size(psi_old)), h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
@@ -379,6 +379,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     global_residual_best = huge(1._rk)
     omega_best = 0._rk
     ls_iter_best = 0
+    ls_attempts_used = 0
     no_acceptable_candidate = .false.
     picard_correction(:) = psi_richards(:) - psi_old(:)
     max_dpsi_raw = maxval(abs(picard_correction(:)))
@@ -399,6 +400,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
 
     ! Line search: finds the new solution on the "line" between the old and richards-proposed state by trying different omega values.
     do ls_iter = 1, 8
+        ls_attempts_used = ls_iter
 
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
         call update_psi(psi_old, psi_richards, omega, psi_new)
