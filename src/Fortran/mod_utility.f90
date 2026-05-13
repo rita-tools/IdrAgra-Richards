@@ -1442,6 +1442,11 @@ pure function compact_real_string(value) result(string)
 
     abs_value = abs(value)
 
+    if (abs_value /= 0._rk .and. abs_value < 1.e-99_rk) then
+        string = '0.0000'
+        return
+    end if
+
     if (abs_value /= 0._rk .and. (abs_value < 1.e-3_rk .or. abs_value >= 1.e4_rk)) then
         write(dummy, '(ES10.3E2)') value
     else

@@ -117,7 +117,7 @@ pure function ET_reference(T_max, T_min, HUM_max, HUM_min, Wind_vel, Rad_sol, la
     h_et0=(W1+W2)/W3
 
     ! Ensures h_et0 is positive
-    h_et0 = positive(h_et0)
+    if (h_et0 < 0._rk) h_et0 = 0._rk
 
 end function ET_reference
 
