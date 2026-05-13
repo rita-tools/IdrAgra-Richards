@@ -28,14 +28,15 @@ integer, parameter :: dtbl_temp_avg = dtbl_t_soil_weighted + 1
 integer, parameter :: dtbl_irr_method = dtbl_temp_avg + 1
 integer, parameter :: dtbl_crop_id = dtbl_irr_method + 1
 integer, parameter :: dtbl_col_n = dtbl_crop_id
-integer, parameter :: dtbl_expr_len = 512
 character(len=32), parameter :: canonical_dtbl_names(dtbl_col_n) = [character(len=32) :: &
     'DOY', 'GDD', 'h_pond', 'h_lyr1', 'h_forecast', 't_soil_weighted', 'temp_avg', 'irr_method', 'crop_id']
+
+! Maximum length of strings in the decision table expressions
+integer, parameter :: dtbl_expr_len = 512
 
 type keyword
     character(len=32) :: name = ""
     real(rk)          :: value = 0._rk
-    logical           :: static = .false. ! todo: If .true., the value isn't recalculated every time the decision table is consulted.
 end type keyword
 
 type :: condition
