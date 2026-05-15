@@ -38,7 +38,9 @@ subroutine collect_expression_keywords(s, kwords_list)
         else if (is_identifier_start(t(i:i))) then
             start = i
             i = i + 1
-            do while (i <= n .and. is_identifier_char(t(i:i)))
+            do
+                if (i > n) exit
+                if (.not. is_identifier_char(t(i:i))) exit
                 i = i + 1
             end do
             if (i - start > len(keyword_name)) then
@@ -288,7 +290,8 @@ subroutine push_operator(op, op_stack, n_ops, output)
     integer, intent(inout) :: op_stack(:), n_ops
     type(expr_token), allocatable, intent(inout) :: output(:)
 
-    do while (n_ops > 0 .and. op_stack(n_ops) /= op_lparen)
+    do while (n_ops > 0)
+        if (op_stack(n_ops) == op_lparen) exit
         if (should_pop_operator(op_stack(n_ops), op)) then
             call append_operator_token(output, op_stack(n_ops))
             n_ops = n_ops - 1
@@ -460,7 +463,9 @@ subroutine read_identifier(expression, i, n, keyword_name)
 
     start = i
     i = i + 1
-    do while (i <= n .and. is_identifier_char(expression(i:i)))
+    do
+        if (i > n) exit
+        if (.not. is_identifier_char(expression(i:i))) exit
         i = i + 1
     end do
 
@@ -475,7 +480,15 @@ logical function is_number_start(s, i, n) result(is_start)
     character(len=*), intent(in) :: s
     integer, intent(in) :: i, n
 
-    is_start = is_digit(s(i:i)) .or. (s(i:i) == '.' .and. i < n .and. is_digit(s(i+1:i+1)))
+    if (i < 1 .or. i > n) then
+        is_start = .false.
+    else if (is_digit(s(i:i))) then
+        is_start = .true.
+    else if (s(i:i) == '.' .and. i < n) then
+        is_start = is_digit(s(i+1:i+1))
+    else
+        is_start = .false.
+    end if
 end function is_number_start
 
 subroutine skip_number(s, i, n)
@@ -484,26 +497,38 @@ subroutine skip_number(s, i, n)
     integer, intent(in) :: n
     integer :: exp_pos, exp_digit_start
 
-    do while (i <= n .and. is_digit(s(i:i)))
+    do
+        if (i > n) exit
+        if (.not. is_digit(s(i:i))) exit
         i = i + 1
     end do
 
-    if (i <= n .and. s(i:i) == '.') then
-        i = i + 1
-        do while (i <= n .and. is_digit(s(i:i)))
+    if (i <= n) then
+        if (s(i:i) == '.') then
             i = i + 1
-        end do
+            do
+                if (i > n) exit
+                if (.not. is_digit(s(i:i))) exit
+                i = i + 1
+            end do
+        end if
     end if
 
-    if (i <= n .and. (s(i:i) == 'e' .or. s(i:i) == 'E')) then
-        exp_pos = i
-        i = i + 1
-        if (i <= n .and. (s(i:i) == '+' .or. s(i:i) == '-')) i = i + 1
-        exp_digit_start = i
-        do while (i <= n .and. is_digit(s(i:i)))
+    if (i <= n) then
+        if (s(i:i) == 'e' .or. s(i:i) == 'E') then
+            exp_pos = i
             i = i + 1
-        end do
-        if (i == exp_digit_start) i = exp_pos
+            if (i <= n) then
+                if (s(i:i) == '+' .or. s(i:i) == '-') i = i + 1
+            end if
+            exp_digit_start = i
+            do
+                if (i > n) exit
+                if (.not. is_digit(s(i:i))) exit
+                i = i + 1
+            end do
+            if (i == exp_digit_start) i = exp_pos
+        end if
     end if
 end subroutine skip_number
 

@@ -23,7 +23,7 @@ type parameters
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
-    real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1)
+    real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1) ! todo: unused?
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
 
@@ -171,7 +171,6 @@ subroutine read_user_options(sim_path, filename)
     logical :: overwriting
 
     call read_settings_file(sim_path, filename, opts, pars, paths)
-    call log_parsed_solver_settings()
 
     inquire(file = trim(paths%out_fold), exist = overwriting)
     if (overwriting) then
@@ -377,13 +376,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     end do
     close(unit)
 end subroutine read_settings_file
-
-subroutine log_parsed_solver_settings()
-    call logi('Parsed solver settings: MaxIterations='//trim(itoa(pars%n_iterations))// &
-            ', max_hour_splits='//trim(itoa(pars%max_hr_splits))// &
-            ', IterationsConverg='//trim(ftoa(pars%h_converg))// &
-            ', psi_relax='//trim(ftoa(pars%psi_relax)))
-end subroutine log_parsed_solver_settings
 
 subroutine warn_ignored_setting(label, line_n, filename)
     character(len=*), intent(in) :: label, filename

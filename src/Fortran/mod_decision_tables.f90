@@ -143,7 +143,8 @@ subroutine import_decision_tables(filename)
                 if (pos > 0) then
                     map_canon_to_file(j) = pos
                 else
-                    call logw('Column "'//trim(canonical_dtbl_names(j))//'" not found in decision table. Will be treated as dontcare')
+                    call logw('Column "'//trim(canonical_dtbl_names(j))//'" &
+                             &not found in decision table. Will be treated as dontcare')
                     map_canon_to_file(j) = 0
                 end if
             end do
@@ -602,6 +603,8 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = crop_db(c_id)%temp_base
             case('irr_method')
                 values(i) = real(irr_method, rk)
+            case('fixed_amt_method')
+                values(i) = real(irr_db(irr_method)%h_fixed, rk)
             case('irrstart', 'irr_start')
                 values(i) = real(opts%irr_s_start%doy, rk)
             case('irrend', 'irr_end')

@@ -40,7 +40,6 @@ type soil_properties_database
     real(rk), allocatable :: t_fc(:)                 ! volumetric water content (-) at field capacity.
     real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point.
     real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-).
-    real(rk), allocatable :: lambda(:)               ! pore size distribution index, used in Brooks-Corey equations.
     type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters.
     type(richards_constants), allocatable :: rich_const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
     type(soil_profile_geometry) :: geom              ! cached static layer geometry for the Richards solver
@@ -252,7 +251,6 @@ subroutine import_soil_db(db)
             allocate(db(i)%t_wp(n_layers(i)))
             allocate(db(i)%t_res(n_layers(i)))
             allocate(db(i)%vg(n_layers(i)))
-            allocate(db(i)%lambda(n_layers(i)))
         end if
     end do
 
@@ -275,7 +273,6 @@ subroutine import_soil_db(db)
         call assign_value(tokens(9), db(soil_id)%vg(layer)%n)
         call assign_value(tokens(10), db(soil_id)%vg(layer)%m)
         call assign_value(tokens(11), db(soil_id)%vg(layer)%a)
-        db(soil_id)%lambda(layer) = no_value ! currently not read in input, it is calculated at runtime according to Lenhard et al. (1989)
     end do
     close(unit)
 end subroutine import_soil_db
@@ -824,9 +821,9 @@ end subroutine read_crop_file
 ! Fills missing (i.e. not provided in input) van Genuchten n, m and alpha parameters.
 subroutine fill_missing_soil_params(db)
     type(soil_properties_database), intent(inout) :: db(:)
-    real(rk) :: k_sat, t_sat, t_fc, t_wp, t_res
+    real(rk) :: t_sat, t_fc, t_res
     real(rk) :: se_fc, psi_fc_mm
-    integer  :: p, ly, n_done, m_done, a_done, l_done
+    integer  :: p, ly, n_done, m_done, a_done
     real(rk), parameter :: g_mps2 = 9.80665_rk
 
     n_done = 0; m_done = 0; a_done = 0
@@ -838,10 +835,8 @@ subroutine fill_missing_soil_params(db)
         if (db(p)%id == 0) cycle ! Empty entry (remember that size(db) can be higher than the actual number of profiles)
 
         do ly = 1, db(p)%num_layers
-            k_sat = db(p)%k_sat(ly)
             t_sat = db(p)%t_sat(ly)
             t_fc  = db(p)%t_fc(ly)
-            t_wp  = db(p)%t_wp(ly)
             t_res = db(p)%t_res(ly)
 
             ! n is basically needed; here we just assign a reference value which is better than nothing but not recommended
@@ -862,12 +857,6 @@ subroutine fill_missing_soil_params(db)
                 db(p)%vg(ly)%a = ((se_fc**(-1._rk / db(p)%vg(ly)%m) - 1._rk) ** ( 1._rk / db(p)%vg(ly)%n)) / psi_fc_mm
                 a_done = a_done + 1
             end if
-
-            ! lambda from vg parameters according to Lenhard et al. (1989)
-            if (db(p)%lambda(ly) == no_value) then
-                db(p)%lambda(ly) = (db(p)%vg(ly)%m/(1._rk - db(p)%vg(ly)%m)) * (1._rk - 0.5_rk**(1._rk/db(p)%vg(ly)%m)) ! todo: this is valid only if m is actually obtained as 1-1/n, which is not the case if m is provided in input.
-                l_done = l_done + 1
-            end if
         end do
 
         db(p)%tew = max(0._rk, (db(p)%t_fc(1) - max(0.5_rk * db(p)%t_wp(1), db(p)%t_res(1))) * db(p)%thickness(1))
@@ -880,8 +869,6 @@ subroutine fill_missing_soil_params(db)
         if (m_done > 0) call logi('Calculated van Genuchten "m" for '//itop(m_done)//&
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
         if (a_done > 0) call logi('Calculated van Genuchten "alpha" for '//itop(a_done)//&
-            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
-        if (l_done > 0) call logi('Calculated "lambda" for '//itop(l_done)//&
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
     end if
 end subroutine fill_missing_soil_params

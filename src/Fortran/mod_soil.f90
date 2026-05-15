@@ -5,7 +5,7 @@ module mod_soil
     implicit none
     private
     public :: soil_layer_status, soil_status, initialize_layer_state_from_theta, initialize_pressure_head, soil_psi_from_se, &
-            & soil_sat_drainage_capacity, mvg_state_from_cached, get_modif_vg_slope
+            & soil_sat_drainage_capacity, get_mvg_state, get_modif_vg_slope
 
     ! Near-saturation retention splice inspired by SWAP 3.2 section 2.3:
     !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
@@ -96,8 +96,9 @@ subroutine initialize_pressure_head(s_id, h_store, thickness, psi)
 
 end subroutine initialize_pressure_head
 
-! ---------------- van Genuchten / Mualem-vG wrappers ----------------
-! `mvg_` denotes the modified retention relation used near saturation.
+! ---------------- van Genuchten / modified-vG wrappers ----------------
+! `mvg_` denotes the modified van Genuchten retention relation used near saturation,
+! not the Mualem conductivity model.
 ! It keeps the standard van Genuchten form below the splice band and smoothly
 ! connects it to theta_sat above it.
 
@@ -263,7 +264,7 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
     end if
 end function mvg_psi_from_theta
 
-pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
+pure subroutine get_mvg_theta(s_id, i, psi, theta)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta
@@ -279,7 +280,7 @@ pure subroutine mvg_theta_from_cached(s_id, i, psi, theta)
     rc = soil_db(s_id)%rich_const(i)
 
     call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
-end subroutine mvg_theta_from_cached
+end subroutine get_mvg_theta
 
 pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
     integer, intent(in) :: s_id, lyr_n
@@ -300,12 +301,13 @@ pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
     call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, c_theta)
 end subroutine get_modif_vg_slope
 
-pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
+pure subroutine get_mvg_state(s_id, lyr_n, psi, theta, kr, c_theta)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta, kr
+    real(rk), intent(out), optional :: c_theta
 
-    real(rk) :: alpha, n, m, l, theta_res, theta_sat, c_theta_dummy
+    real(rk) :: alpha, n, m, l, theta_res, theta_sat, c_theta_local
     type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
@@ -317,11 +319,12 @@ pure subroutine mvg_state_from_cached(s_id, lyr_n, psi, theta, kr)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
     ! Retention uses the modified near-saturation splice above.
-    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
+    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_local)
+    if (present(c_theta)) c_theta = c_theta_local
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.
     kr = vg_kr_from_psi(psi, alpha, n, m, l)
-end subroutine mvg_state_from_cached
+end subroutine get_mvg_state
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)
     integer, intent(in) :: s_id, i
@@ -343,10 +346,10 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     ! This is consistent in spirit with the saturated/unsaturated switching
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
-    call mvg_theta_from_cached(s_id, i, psi_spline_low, theta_edge)
+    call get_mvg_theta(s_id, i, psi_spline_low, theta_edge)
     soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
 end function soil_sat_drainage_capacity
 
-! ---------------- ^ van Genuchten / Mualem-vG wrappers ^ ----------------
+! ---------------- ^ van Genuchten / modified-vG wrappers ^ ----------------
 
 end module mod_soil

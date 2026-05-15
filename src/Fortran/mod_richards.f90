@@ -3,11 +3,11 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge, logw, logi
-use mod_soil, only: mvg_state_from_cached, get_modif_vg_slope, soil_sat_drainage_capacity
+use mod_soil, only: get_mvg_state, soil_sat_drainage_capacity
 implicit none
 private
 public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
-        & damp_richards_solution, compute_layer_balance_residuals, update_psi, compute_storage_slope
+        & damp_richards_solution, compute_layer_balance_residuals, update_psi, correct_storage_slope
 
 real(rk), parameter :: omega_aitken_min = 0.05_rk ! [-] lower bound for adaptive damping seeds
 
@@ -15,65 +15,59 @@ contains
 
 ! Gets water content, total hydraulic head, and actual hydraulic conductivity from psi for each layer.
 ! Conductivity is assumed constant (i.e., is "frozen") during the current Picard iteration.
-subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_act)
+subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_act, storage_slope)
     integer, intent(in) :: s_id
     real(rk), intent(in) :: psi(:), thickness(:), k_sat(:), z_mid(:)
     real(rk), intent(out) :: h(:)      ! Water content per layer [mm]
     real(rk), intent(out) :: head(:)   ! Total hydraulic head at layer midpoints [mm] (i.e. pressure + elevation)
     real(rk), intent(out) :: k_act(:)  ! Actual hydraulic conductivity at layer midpoints [mm/hr]
+    real(rk), intent(out), optional :: storage_slope(:) ! Base dH/dpsi before pressurized drying correction [mm/mm]
 
     integer :: i, nly
-    real(rk) :: t, kr
+    real(rk) :: t, kr, c_theta
 
     nly = size(psi)
     do i = 1, nly
 
-        ! Evaluates constitutive relations once per node and reuse the results
-        call mvg_state_from_cached(s_id, i, psi(i), t, kr)
+        ! Evaluates constitutive relations once per node and reuses the results.
+        call get_mvg_state(s_id, i, psi(i), t, kr, c_theta)
 
         h(i) = t * thickness(i)
         k_act(i) = k_sat(i) * kr
         head(i) = z_mid(i) + psi(i)
+        if (present(storage_slope)) storage_slope(i) = thickness(i) * c_theta
 
     end do
 
 end subroutine build_hydraulic_state
 
-! This term represents the change in water content with respect to psi [mm/mm] (sometimes referred to as "C")
-!   Below saturation this is basically the tangent of the van Genuchten curve at this point;
-!   at saturation it is either 0 (h should no longer change with psi) or a small positive value used as a numerical regularization trick.
+! Corrects the base dH/dpsi storage slope for saturated layers that are trying to dry out.
+! The unsaturated capacity itself is computed together with theta in build_hydraulic_state().
 ! (we assume storage_slope doesn't change during the iteration, i.e. that the relationship between
 !  storage and head is linear. Otherwise we couldn't solve Richards' equation as a linear system!)
-subroutine compute_storage_slope(s_id, psi, thickness, q_face, sink, storage_slope)
+subroutine correct_storage_slope(s_id, psi, thickness, q_face, sink, storage_slope)
     integer, intent(in) :: s_id
     real(rk), intent(in) :: psi(:), thickness(:), q_face(:), sink(:)
-    real(rk), intent(out) :: storage_slope(:)
+    real(rk), intent(inout) :: storage_slope(:)
 
     integer :: i, nly
-    real(rk) :: theta_slope, net_layer_in
+    real(rk) :: net_layer_in
 
     nly = size(psi)
     do i = 1, nly
+        if (psi(i) < 0._rk) cycle
 
-        if (psi(i) < 0._rk) then
-            ! Unpressurized* case: local slope of the van Genuchten curve
-            call get_modif_vg_slope(s_id, i, psi(i), theta_slope)
-            storage_slope(i) = thickness(i) * theta_slope
+        ! Pressurized* case: 0 by default (h no longer changes with psi at saturation)
+        storage_slope(i) = 0._rk
 
-        else
-            ! Pressurized* case: 0 by default (h no longer changes with psi at saturation)
-            storage_slope(i) = 0._rk
-
-            ! Correction for layers that are saturated but are trying to dry out during this iteration
-            net_layer_in = q_face(i) - q_face(i+1) - sink(i)
-            if (net_layer_in + pars%h_converg < 0._rk) then
-                storage_slope(i) = soil_sat_drainage_capacity(s_id, i) * thickness(i)
-            end if
-
+        ! Correction for layers that are saturated but are trying to dry out during this iteration
+        net_layer_in = q_face(i) - q_face(i+1) - sink(i)
+        if (net_layer_in + pars%h_converg < 0._rk) then
+            storage_slope(i) = soil_sat_drainage_capacity(s_id, i) * thickness(i)
         end if
     end do
 ! *: Note that this is not equivalent to "saturated" and "unsaturated", because we are using psi = -psi_air_entry_mm as that threshold.
-end subroutine compute_storage_slope
+end subroutine correct_storage_slope
 
 ! Calculates water exchanged through soil faces during the time-step (positive downwards)
 subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pond_mean, h_inf_pot, has_wt_data, z_wt, q_face)
@@ -351,9 +345,10 @@ end subroutine evaluate_current_state
 subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond0,              &
                                  & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt,                     &
                                  & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
-                                 & resid_tol, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,                    &
-                                 & balance_residual_lyr, omega_selected, ls_iter_selected, ls_attempts_used,              &
-                                 & no_acceptable_candidate, global_residual_new, max_dpsi_raw, max_dpsi_selected          )
+                                 & resid_tol, psi_new, h_new, head_new, k_new, storage_slope_new, q_face_new,             &
+                                 & h_pond_new, balance_residual_lyr, omega_selected, ls_iter_selected,                    &
+                                 & ls_attempts_used, no_acceptable_candidate, global_residual_new,                        &
+                                 & max_dpsi_raw, max_dpsi_selected                                                        )
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
@@ -362,13 +357,14 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     logical, intent(in) :: has_wt_data
     logical, intent(inout) :: has_aitken_history
     real(rk), intent(inout) :: omega_selected
-    real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), prev_picard_correction(:)
+    real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), storage_slope_new(:), prev_picard_correction(:)
     real(rk), intent(out) :: q_face_new(:), h_pond_new, balance_residual_lyr(:)
     real(rk), intent(out) :: global_residual_new, max_dpsi_raw, max_dpsi_selected
     integer, intent(out) :: ls_iter_selected, ls_attempts_used
     logical, intent(out) :: no_acceptable_candidate
 
     real(rk) :: psi_best(size(psi_old)), h_best(size(h_old)), head_best(size(h_old)), k_best(size(k_old))
+    real(rk) :: storage_slope_best(size(storage_slope_new))
     real(rk) :: q_face_best(size(q_face_new)), balance_residual_best(size(balance_residual_lyr))
     real(rk) :: omega, omega_best, global_residual_best, resid_tol_new, h_pond_best
     real(rk) :: picard_correction(size(psi_old))
@@ -389,6 +385,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     h_best(:) = h_old(:)
     head_best(:) = z_mid(:) + psi_old(:)
     k_best(:) = k_old(:)
+    storage_slope_best(:) = 0._rk
     q_face_best(:) = 0._rk
     h_pond_best = max(0._rk, h_pond0 + h_inf_pot - h_e_pond)
     balance_residual_best(:) = 0._rk
@@ -404,7 +401,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
 
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
         call update_psi(psi_old, psi_richards, omega, psi_new)
-        call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new)
+        call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new, storage_slope_new)
         call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,      &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, &
                                   & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr       )
@@ -421,6 +418,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
             h_best(:)                = h_new(:)
             head_best(:)             = head_new(:)
             k_best(:)                = k_new(:)
+            storage_slope_best(:)    = storage_slope_new(:)
             q_face_best(:)           = q_face_new(:)
             h_pond_best              = h_pond_new
             balance_residual_best(:) = balance_residual_lyr(:)
@@ -446,6 +444,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         h_new(:)                = h_best(:)
         head_new(:)             = head_best(:)
         k_new(:)                = k_best(:)
+        storage_slope_new(:)    = storage_slope_best(:)
         q_face_new(:)           = q_face_best(:)
         h_pond_new              = h_pond_best
         balance_residual_lyr(:) = balance_residual_best(:)
