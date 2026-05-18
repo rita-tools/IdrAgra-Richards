@@ -20,7 +20,6 @@ type van_genuchten_params
     real(rk) :: a ! alpha
 end type
 type richards_constants
-    real(rk) :: sc = 1._rk
     real(rk) :: theta_lo = 0._rk
     real(rk) :: c_lo = 0._rk
 end type
@@ -912,25 +911,22 @@ end subroutine initialize_richards_constants_cache
 pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, const)
     real(rk), intent(in) :: alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(out) :: const
-    real(rk) :: air_entry, psi_spline_low, se_lo
+    real(rk) :: smoothing, psi_spline_low, se_lo
 
-    air_entry = pars%psi_air_entry_mm
+    smoothing = pars%psi_sat_smoothing_mm
 
-    if (air_entry <= 0._rk) then
-        const%sc = 1._rk
+    if (smoothing <= 0._rk) then
         const%theta_lo = theta_sat
         const%c_lo = 0._rk
         return
     end if
 
-    psi_spline_low = -1.05_rk * air_entry
+    psi_spline_low = -smoothing
 
-    const%sc = (1._rk + (alpha * air_entry)**n)**(-m)
-
-    se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / const%sc
+    se_lo = (1._rk + (alpha * abs(psi_spline_low))**n)**(-m)
     const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)
     const%c_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
-               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk) / const%sc
+               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk)
 end subroutine build_richards_constants
 
 subroutine calc_hydr_soil_group(db)

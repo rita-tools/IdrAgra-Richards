@@ -3,7 +3,7 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge, logw, logi
-use mod_soil, only: get_mvg_state, soil_sat_drainage_capacity
+use mod_soil, only: get_vg_state, soil_sat_drainage_capacity
 implicit none
 private
 public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
@@ -30,7 +30,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
     do i = 1, nly
 
         ! Evaluates constitutive relations once per node and reuses the results.
-        call get_mvg_state(s_id, i, psi(i), t, kr, c_theta)
+        call get_vg_state(s_id, i, psi(i), t, kr, c_theta)
 
         h(i) = t * thickness(i)
         k_act(i) = k_sat(i) * kr
@@ -66,8 +66,8 @@ subroutine correct_storage_slope(s_id, psi, thickness, q_face, sink, storage_slo
             storage_slope(i) = soil_sat_drainage_capacity(s_id, i) * thickness(i)
         end if
     end do
-! *: Note that this is not equivalent to "saturated" and "unsaturated", because the modified VG curve
-!    uses psi = -pars%psi_air_entry_mm as its air-entry threshold when that value is positive.
+! *: Note that this is not equivalent to "saturated" and "unsaturated"; it is a linearization
+!    aid for pressurized nodes that are trying to drain back through the near-saturation splice.
 end subroutine correct_storage_slope
 
 ! Calculates water exchanged through soil faces during the time-step (positive downwards)

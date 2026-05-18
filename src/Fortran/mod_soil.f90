@@ -5,17 +5,11 @@ module mod_soil
     implicit none
     private
     public :: soil_layer_status, soil_status, initialize_layer_state_from_theta, initialize_pressure_head, soil_psi_from_se, &
-            & soil_sat_drainage_capacity, get_mvg_state, get_modif_vg_slope
+            & soil_sat_drainage_capacity, get_vg_state, get_vg_slope
 
-    ! Near-saturation retention splice inspired by SWAP 3.2 section 2.3:
-    !   Kroes et al. (2008), Alterra Report 1649, section 2.3.
-    !   Schaap, van Genuchten (2006), Vadose Zone J. 5, 27-34,
-    !   doi:10.2136/vzj2005.0005
-    !   Ippisch, Vogel, Bastian (2006), Adv. Water Resour. 29, 1780-1789,
-    !   doi:10.1016/j.advwatres.2005.12.011
-    ! This splice is used for theta(psi) and dtheta/dpsi. Hydraulic
-    ! conductivity stays on the standard Mualem-van Genuchten curve.
-    ! Internal pressure-head units here are mm.
+    ! Near-saturation numerical retention smoothing. This splice is used for
+    ! theta(psi) and dtheta/dpsi only; hydraulic conductivity stays on the
+    ! standard Mualem-van Genuchten curve. Internal pressure-head units here are mm.
 
 type soil_layer_status
     real(rk) :: h                        ! current water content in the layer (mm)
@@ -93,23 +87,24 @@ subroutine initialize_pressure_head(s_id, h_store, thickness, psi)
 
 end subroutine initialize_pressure_head
 
-! ---------------- van Genuchten / modified-vG wrappers ----------------
-! `mvg_` denotes the modified van Genuchten retention relation used near saturation, not the Mualem conductivity model.
-! It keeps the standard van Genuchten form below the splice band and smoothly connects it to theta_sat above it.
+! ---------------- van Genuchten retention wrappers ----------------
+! These use the standard van Genuchten relation except for the tiny near-saturation
+! smoothing band configured by pars%psi_sat_smoothing_mm.
 
-pure subroutine get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
-    real(rk), intent(out) :: air_entry, psi_spline_low, psi_spline_high
+pure subroutine get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
+    real(rk), intent(out) :: psi_spline_low, psi_spline_high
+    real(rk) :: smoothing
 
-    air_entry = pars%psi_air_entry_mm
+    smoothing = pars%psi_sat_smoothing_mm
 
-    if (air_entry <= 0._rk) then
-        psi_spline_low = 0._rk
+    if (smoothing > 0._rk) then
+        psi_spline_low = -smoothing
         psi_spline_high = 0._rk
     else
-        psi_spline_low = -1.05_rk * air_entry
-        psi_spline_high = -0.95_rk * air_entry
+        psi_spline_low = 0._rk
+        psi_spline_high = 0._rk
     end if
-end subroutine get_air_entry_window
+end subroutine get_saturation_smoothing_window
 
 pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     real(rk), intent(in) :: psi, alpha, n, m
@@ -169,38 +164,8 @@ pure real(rk) function vg_kr_from_psi(psi, alpha, n, m, l)
     end if
 end function vg_kr_from_psi
 
-pure real(rk) function mvg_se_from_psi(psi, alpha, n, m, sc)
-    real(rk), intent(in) :: psi, alpha, n, m, sc
-    real(rk) :: air_entry, psi_spline_low, psi_spline_high
-
-    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
-
-    if (air_entry <= 0._rk) then
-        mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m)
-    else if (psi >= -air_entry) then
-        mvg_se_from_psi = 1._rk
-    else
-        mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m) / sc
-    end if
-end function mvg_se_from_psi
-
-pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, sc)
-    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat, sc
-    real(rk) :: air_entry, psi_spline_low, psi_spline_high
-
-    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
-
-    if (air_entry <= 0._rk) then
-        mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
-    else if (psi >= -air_entry) then
-        mvg_dtheta_dpsi = 0._rk
-    else
-        mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / sc
-    end if
-end function mvg_dtheta_dpsi
-
 ! Cubic Hermite interpolation uses a single cubic polynomial that matches both the value and the slope at the two endpoints.
-! Here it smooths the modified air-entry transition so theta(psi) and dtheta/dpsi stay continuous.
+! Here it smooths the saturation transition so theta(psi) and dtheta/dpsi stay continuous.
 pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy)
     real(rk), intent(in) :: x, x1, x2, y1, dy1, y2, dy2
     real(rk), intent(out) :: y, dy
@@ -225,15 +190,15 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
 
-pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta)
+pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
     real(rk), intent(out) :: theta, c_theta
-    real(rk) :: air_entry, psi_spline_low, psi_spline_high, se
+    real(rk) :: psi_spline_low, psi_spline_high, se
 
-    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
 
-    if (air_entry <= 0._rk) then
+    if (psi_spline_low >= psi_spline_high) then
         se = vg_se_from_psi(psi, alpha, n, m)
         theta = theta_res + se * (theta_sat - theta_res)
         c_theta = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
@@ -241,38 +206,38 @@ pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_s
         theta = theta_sat
         c_theta = 0._rk
     else if (psi > psi_spline_low) then
-        ! Replace the hard air-entry kink with a short splice band. We keep the
-        ! modified van Genuchten curve below the band, the saturated limit above
-        ! it, and bridge the two with a cubic Hermite interpolant.
+        ! Replace the hard capacity switch at saturation with a short splice band.
+        ! We keep the standard van Genuchten curve below the band, the saturated
+        ! limit above it, and bridge the two with a cubic Hermite interpolant.
         call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
                                          & rc%c_lo, theta_sat, 0._rk, theta, c_theta          )
     else
-        se = mvg_se_from_psi(psi, alpha, n, m, rc%sc)
+        se = vg_se_from_psi(psi, alpha, n, m)
         theta = theta_res + se * (theta_sat - theta_res)
-        c_theta = mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, rc%sc)
+        c_theta = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
     end if
-end subroutine mvg_theta_capacity_from_psi
+end subroutine vg_theta_capacity_from_psi
 
-pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat, rc)
+pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat, rc)
     real(rk), intent(in) :: theta, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
     real(rk) :: theta_target, theta_mid, c_mid
-    real(rk) :: air_entry, se_mod, psi_spline_low, psi_spline_high, psi_lo, psi_hi, psi_mid
+    real(rk) :: se_mod, psi_spline_low, psi_spline_high, psi_lo, psi_hi, psi_mid
     integer :: iter
 
-    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
 
     theta_target = min(theta_sat, max(theta_res, theta))
 
     if (theta_target >= theta_sat) then
-        mvg_psi_from_theta = 0._rk
+        vg_psi_from_theta = 0._rk
         return
     end if
 
-    if (air_entry <= 0._rk) then
+    if (psi_spline_low >= psi_spline_high) then
         se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
         se_mod = min(1._rk, max(tiny(1._rk), se_mod))
-        mvg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
+        vg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
         return
     end if
 
@@ -282,7 +247,7 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
 
         do iter = 1, 40
             psi_mid = 0.5_rk * (psi_lo + psi_hi)
-            call mvg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, c_mid)
+            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, c_mid)
             if (theta_mid < theta_target) then
                 psi_lo = psi_mid
             else
@@ -290,15 +255,15 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
             end if
         end do
 
-        mvg_psi_from_theta = 0.5_rk * (psi_lo + psi_hi)
+        vg_psi_from_theta = 0.5_rk * (psi_lo + psi_hi)
     else
         se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
         se_mod = min(1._rk, max(tiny(1._rk), se_mod))
-        mvg_psi_from_theta = vg_psi_from_se(se_mod * rc%sc, alpha, n, m)
+        vg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
     end if
-end function mvg_psi_from_theta
+end function vg_psi_from_theta
 
-pure subroutine get_mvg_theta(s_id, i, psi, theta)
+pure subroutine get_vg_theta(s_id, i, psi, theta)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta
@@ -313,10 +278,10 @@ pure subroutine get_mvg_theta(s_id, i, psi, theta)
     theta_sat = soil_db(s_id)%t_sat(i)
     rc = soil_db(s_id)%rich_const(i)
 
-    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
-end subroutine get_mvg_theta
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
+end subroutine get_vg_theta
 
-pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
+pure subroutine get_vg_slope(s_id, lyr_n, psi, c_theta)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: c_theta
@@ -332,10 +297,10 @@ pure subroutine get_modif_vg_slope(s_id, lyr_n, psi, c_theta)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
-    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, c_theta)
-end subroutine get_modif_vg_slope
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, c_theta)
+end subroutine get_vg_slope
 
-pure subroutine get_mvg_state(s_id, lyr_n, psi, theta, kr, c_theta)
+pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, c_theta)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta, kr
@@ -352,13 +317,13 @@ pure subroutine get_mvg_state(s_id, lyr_n, psi, theta, kr, c_theta)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
-    ! Retention uses the modified near-saturation splice above.
-    call mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_local)
+    ! Retention/capacity use the tiny near-saturation smoothing splice above.
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_local)
     if (present(c_theta)) c_theta = c_theta_local
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.
     kr = vg_kr_from_psi(psi, alpha, n, m, l)
-end subroutine get_mvg_state
+end subroutine get_vg_state
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)
     integer, intent(in) :: s_id, i
@@ -366,31 +331,31 @@ pure real(rk) function soil_psi_from_se(s_id, i, se)
     real(rk) :: theta
 
     theta = soil_db(s_id)%t_res(i) + se * (soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
-    soil_psi_from_se = mvg_psi_from_theta(theta, soil_db(s_id)%vg(i)%a, soil_db(s_id)%vg(i)%n, soil_db(s_id)%vg(i)%m, &
-                                        & soil_db(s_id)%t_res(i), soil_db(s_id)%t_sat(i), soil_db(s_id)%rich_const(i) )
+    soil_psi_from_se = vg_psi_from_theta(theta, soil_db(s_id)%vg(i)%a, soil_db(s_id)%vg(i)%n, soil_db(s_id)%vg(i)%m, &
+                                       & soil_db(s_id)%t_res(i), soil_db(s_id)%t_sat(i), soil_db(s_id)%rich_const(i) )
 end function soil_psi_from_se
 
 pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     integer, intent(in) :: s_id, i
-    real(rk) :: air_entry, psi_spline_low, psi_spline_high, theta_edge
+    real(rk) :: psi_spline_low, psi_spline_high, theta_edge
 
     ! Switching-style linearization for saturated nodes that are draining:
     ! keep the chosen retention law unchanged, but approximate the storage
-    ! response needed to leave saturation with a secant over the air-entry band.
+    ! response needed to leave saturation with a secant over the smoothing band.
     ! This is consistent in spirit with the saturated/unsaturated switching
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
-    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
 
-    if (air_entry <= 0._rk) then
+    if (psi_spline_low >= psi_spline_high) then
         soil_sat_drainage_capacity = 0._rk
         return
     end if
 
-    call get_mvg_theta(s_id, i, psi_spline_low, theta_edge)
+    call get_vg_theta(s_id, i, psi_spline_low, theta_edge)
     soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
 end function soil_sat_drainage_capacity
 
-! ---------------- ^ van Genuchten / modified-vG wrappers ^ ----------------
+! ---------------- ^ van Genuchten retention wrappers ^ ----------------
 
 end module mod_soil

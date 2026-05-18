@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head, get_mvg_state, get_modif_vg_slope
+use mod_soil, only: soil_layer_status, initialize_pressure_head, get_vg_state, get_vg_slope
 use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
@@ -815,7 +815,7 @@ subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, ce
     if (.not. is_control_cell(cell)) return
 
     bottom_layer = size(h_new)
-    call get_mvg_state(s_id, bottom_layer, psi_new(bottom_layer), theta_bottom, kr_bottom)
+    call get_vg_state(s_id, bottom_layer, psi_new(bottom_layer), theta_bottom, kr_bottom)
     q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, has_wt_data)
 
     call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, has_wt_data, &
@@ -857,10 +857,10 @@ subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr,
     call correct_storage_slope(s_id, psi, thickness, q_face_hour, sink_hour, storage_slope)
 
     do i = 1, nly
-        call get_mvg_state(s_id, i, psi(i), theta_i, kr_i)
-        call get_mvg_state(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
-        call get_mvg_state(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
-        call get_modif_vg_slope(s_id, i, psi(i), c_theta_analytic)
+        call get_vg_state(s_id, i, psi(i), theta_i, kr_i)
+        call get_vg_state(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
+        call get_vg_state(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
+        call get_vg_slope(s_id, i, psi(i), c_theta_analytic)
 
         c_theta_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
         c_theta_solver = storage_slope(i) / positive(thickness(i))
