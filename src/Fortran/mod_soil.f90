@@ -16,9 +16,6 @@ module mod_soil
     ! This splice is used for theta(psi) and dtheta/dpsi. Hydraulic
     ! conductivity stays on the standard Mualem-van Genuchten curve.
     ! Internal pressure-head units here are mm.
-    real(rk), parameter :: psi_air_entry_mm = 40._rk
-    real(rk), parameter :: psi_spline_low = -1.05_rk * psi_air_entry_mm
-    real(rk), parameter :: psi_spline_high = -0.95_rk * psi_air_entry_mm
 
 type soil_layer_status
     real(rk) :: h                        ! current water content in the layer (mm)
@@ -97,10 +94,22 @@ subroutine initialize_pressure_head(s_id, h_store, thickness, psi)
 end subroutine initialize_pressure_head
 
 ! ---------------- van Genuchten / modified-vG wrappers ----------------
-! `mvg_` denotes the modified van Genuchten retention relation used near saturation,
-! not the Mualem conductivity model.
-! It keeps the standard van Genuchten form below the splice band and smoothly
-! connects it to theta_sat above it.
+! `mvg_` denotes the modified van Genuchten retention relation used near saturation, not the Mualem conductivity model.
+! It keeps the standard van Genuchten form below the splice band and smoothly connects it to theta_sat above it.
+
+pure subroutine get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+    real(rk), intent(out) :: air_entry, psi_spline_low, psi_spline_high
+
+    air_entry = pars%psi_air_entry_mm
+
+    if (air_entry <= 0._rk) then
+        psi_spline_low = 0._rk
+        psi_spline_high = 0._rk
+    else
+        psi_spline_low = -1.05_rk * air_entry
+        psi_spline_high = -0.95_rk * air_entry
+    end if
+end subroutine get_air_entry_window
 
 pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     real(rk), intent(in) :: psi, alpha, n, m
@@ -162,8 +171,13 @@ end function vg_kr_from_psi
 
 pure real(rk) function mvg_se_from_psi(psi, alpha, n, m, sc)
     real(rk), intent(in) :: psi, alpha, n, m, sc
+    real(rk) :: air_entry, psi_spline_low, psi_spline_high
 
-    if (psi >= -psi_air_entry_mm) then
+    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+
+    if (air_entry <= 0._rk) then
+        mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m)
+    else if (psi >= -air_entry) then
         mvg_se_from_psi = 1._rk
     else
         mvg_se_from_psi = vg_se_from_psi(psi, alpha, n, m) / sc
@@ -172,8 +186,13 @@ end function mvg_se_from_psi
 
 pure real(rk) function mvg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat, sc)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat, sc
+    real(rk) :: air_entry, psi_spline_low, psi_spline_high
 
-    if (psi >= -psi_air_entry_mm) then
+    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+
+    if (air_entry <= 0._rk) then
+        mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+    else if (psi >= -air_entry) then
         mvg_dtheta_dpsi = 0._rk
     else
         mvg_dtheta_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat) / sc
@@ -210,9 +229,15 @@ pure subroutine mvg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_s
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
     real(rk), intent(out) :: theta, c_theta
-    real(rk) :: se
+    real(rk) :: air_entry, psi_spline_low, psi_spline_high, se
 
-    if (psi >= psi_spline_high) then
+    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+
+    if (air_entry <= 0._rk) then
+        se = vg_se_from_psi(psi, alpha, n, m)
+        theta = theta_res + se * (theta_sat - theta_res)
+        c_theta = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+    else if (psi >= psi_spline_high) then
         theta = theta_sat
         c_theta = 0._rk
     else if (psi > psi_spline_low) then
@@ -232,13 +257,22 @@ pure real(rk) function mvg_psi_from_theta(theta, alpha, n, m, theta_res, theta_s
     real(rk), intent(in) :: theta, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
     real(rk) :: theta_target, theta_mid, c_mid
-    real(rk) :: se_mod, psi_lo, psi_hi, psi_mid
+    real(rk) :: air_entry, se_mod, psi_spline_low, psi_spline_high, psi_lo, psi_hi, psi_mid
     integer :: iter
+
+    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
 
     theta_target = min(theta_sat, max(theta_res, theta))
 
     if (theta_target >= theta_sat) then
         mvg_psi_from_theta = 0._rk
+        return
+    end if
+
+    if (air_entry <= 0._rk) then
+        se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
+        se_mod = min(1._rk, max(tiny(1._rk), se_mod))
+        mvg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
         return
     end if
 
@@ -338,7 +372,7 @@ end function soil_psi_from_se
 
 pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     integer, intent(in) :: s_id, i
-    real(rk) :: theta_edge
+    real(rk) :: air_entry, psi_spline_low, psi_spline_high, theta_edge
 
     ! Switching-style linearization for saturated nodes that are draining:
     ! keep the chosen retention law unchanged, but approximate the storage
@@ -346,6 +380,13 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     ! This is consistent in spirit with the saturated/unsaturated switching
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
+    call get_air_entry_window(air_entry, psi_spline_low, psi_spline_high)
+
+    if (air_entry <= 0._rk) then
+        soil_sat_drainage_capacity = 0._rk
+        return
+    end if
+
     call get_mvg_theta(s_id, i, psi_spline_low, theta_edge)
     soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
 end function soil_sat_drainage_capacity

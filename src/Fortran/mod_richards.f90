@@ -66,7 +66,8 @@ subroutine correct_storage_slope(s_id, psi, thickness, q_face, sink, storage_slo
             storage_slope(i) = soil_sat_drainage_capacity(s_id, i) * thickness(i)
         end if
     end do
-! *: Note that this is not equivalent to "saturated" and "unsaturated", because we are using psi = -psi_air_entry_mm as that threshold.
+! *: Note that this is not equivalent to "saturated" and "unsaturated", because the modified VG curve
+!    uses psi = -pars%psi_air_entry_mm as its air-entry threshold when that value is positive.
 end subroutine correct_storage_slope
 
 ! Calculates water exchanged through soil faces during the time-step (positive downwards)

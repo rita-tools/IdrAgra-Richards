@@ -132,9 +132,6 @@ type layer_info_for_HSG
     real(rk) :: h_w_tab ! (mm; water table's seasonal high)
 end type
 
-real(rk), parameter :: psi_air_entry_mm = 40._rk
-real(rk), parameter :: psi_spline_low = -1.05_rk * psi_air_entry_mm
-
 contains
 
 ! Generates the global variables soiL_db, crop_db, land_db and irr_db from input files
@@ -915,9 +912,20 @@ end subroutine initialize_richards_constants_cache
 pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, const)
     real(rk), intent(in) :: alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(out) :: const
-    real(rk) :: se_lo
+    real(rk) :: air_entry, psi_spline_low, se_lo
 
-    const%sc = (1._rk + (alpha * psi_air_entry_mm)**n)**(-m)
+    air_entry = pars%psi_air_entry_mm
+
+    if (air_entry <= 0._rk) then
+        const%sc = 1._rk
+        const%theta_lo = theta_sat
+        const%c_lo = 0._rk
+        return
+    end if
+
+    psi_spline_low = -1.05_rk * air_entry
+
+    const%sc = (1._rk + (alpha * air_entry)**n)**(-m)
 
     se_lo = ((1._rk + (alpha * abs(psi_spline_low))**n)**(-m)) / const%sc
     const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)

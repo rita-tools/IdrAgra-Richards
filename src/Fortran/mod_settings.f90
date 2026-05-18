@@ -24,6 +24,7 @@ type parameters
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
     real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1) ! todo: unused?
+    real(rk) :: psi_air_entry_mm = 40._rk ! [mm] near-saturation air-entry suction magnitude for the modified VG retention splice. Use 0 for standard VG.
 end type
 type(parameters) :: pars        !GLOBAL VARIABLE!
 
@@ -313,6 +314,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%mualem_l)
             case('psi_relax', 'psi_relaxation', 'picard_relax', 'pressure_relax')
                 call assign_value(val, par%psi_relax)
+            case('psi_air_entry_mm', 'air_entry_mm', 'vg_air_entry_mm', 'richards_air_entry_mm', 'air_entry_suction_mm')
+                call assign_value(val, par%psi_air_entry_mm)
 
             ! ########## Paths ##########
             case('outputpath')
@@ -375,6 +378,11 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
         end select
     end do
     close(unit)
+
+    if (par%psi_air_entry_mm < 0._rk) then
+        call loge('psi_air_entry_mm must be >= 0 because it is stored as a suction magnitude in mm.')
+        call pause_and_stop
+    end if
 end subroutine read_settings_file
 
 subroutine warn_ignored_setting(label, line_n, filename)

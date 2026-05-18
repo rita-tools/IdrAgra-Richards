@@ -104,8 +104,8 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     end if
     h_intercept = calc_interception(h_rain + h_irr_above, lai, c_id)
     h_intercept_day = h_intercept
-    h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
-    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
+    h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr_above)
+    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_above > 0._rk)
 
     ! Calculates runoff from rain and/or irrigation*
     is_a_dry_but_closed_paddy = .false. ! future: implement this logic (how? needs a lot of info that we don't track). Most commonly, it can happen in the case of AWD.
@@ -885,7 +885,7 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
     real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
 
     integer :: i
-    real(rk) :: k_stress, h_de_eval
+    real(rk) :: k_stress, h_de_eval, sink_allowed, sink_scale
 
     ! --- Evaporation ---
     call update_pond_evap(h_pond_0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
@@ -911,8 +911,17 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
 
     ! Theoretically the combined effect of transpiration and evaporation COULD bring h below h_res
     if (any(h_sink(:) > h_0(:) - h_res(:))) then
-        call loge("potential transpiration exceeds available water in at least one layer.", date, cell, hour=hr)
-        h_sink(:) = min(h_sink(:), h_0(:) - h_res(:))
+        call loge("potential evapotranspiration exceeds available water in at least one layer.", date, cell, hour=hr)
+
+        do i = 1, size(h_sink)
+            sink_allowed = max(0._rk, h_0(i) - h_res(i))
+            if (h_sink(i) <= sink_allowed) cycle
+
+            sink_scale = sink_allowed / max(h_sink(i), tiny(1._rk))
+            h_t(i) = h_t(i) * sink_scale
+            if (i == 1) h_e_soil = h_e_soil * sink_scale
+            h_sink(i) = sink_allowed
+        end do
     end if
 
 end subroutine update_substep_sink_terms
