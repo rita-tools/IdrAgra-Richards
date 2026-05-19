@@ -5,7 +5,7 @@ module mod_soil
     implicit none
     private
     public :: soil_layer_status, soil_status, initialize_layer_state_from_theta, initialize_pressure_head, soil_psi_from_se, &
-            & sat_dt_dpsi, get_vg_state, get_vg_slope
+            & sat_dt_dpsi, get_vg_state
 
     ! Near-saturation numerical retention smoothing. This splice is used for
     ! theta(psi) and dtheta/dpsi only; hydraulic conductivity stays on the
@@ -251,25 +251,6 @@ pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, t_res, t_sat, rc)
         vg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
     end if
 end function vg_psi_from_theta
-
-pure subroutine get_vg_slope(s_id, lyr_n, psi, dt_dpsi)
-    integer, intent(in) :: s_id, lyr_n
-    real(rk), intent(in) :: psi
-    real(rk), intent(out) :: dt_dpsi
-
-    real(rk) :: t_dummy
-    real(rk) :: alpha, n, m, t_res, t_sat
-    type(vg_smoothing_cache) :: rc
-
-    alpha = soil_db(s_id)%vg(lyr_n)%a
-    n = soil_db(s_id)%vg(lyr_n)%n
-    m = soil_db(s_id)%vg(lyr_n)%m
-    t_res = soil_db(s_id)%t_res(lyr_n)
-    t_sat = soil_db(s_id)%t_sat(lyr_n)
-    rc = soil_db(s_id)%vg_smooth(lyr_n)
-
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, t_dummy, dt_dpsi)
-end subroutine get_vg_slope
 
 pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     integer, intent(in) :: s_id, lyr_n

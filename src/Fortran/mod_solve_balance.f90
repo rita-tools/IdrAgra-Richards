@@ -1,6 +1,6 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head, get_vg_state, get_vg_slope
+use mod_soil, only: soil_layer_status, initialize_pressure_head, get_vg_state
 use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
@@ -856,10 +856,9 @@ subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr,
     call correct_dh_dpsi(s_id, psi, thickness, q_face_hour, sink_hour, dh_dpsi)
 
     do i = 1, nly
-        call get_vg_state(s_id, i, psi(i), theta_i, kr_i)
+        call get_vg_state(s_id, i, psi(i), theta_i, kr_i, dt_dpsi_analytic)
         call get_vg_state(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
         call get_vg_state(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
-        call get_vg_slope(s_id, i, psi(i), dt_dpsi_analytic)
 
         dt_dpsi_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
         dt_dpsi_solver = dh_dpsi(i) / positive(thickness(i))
