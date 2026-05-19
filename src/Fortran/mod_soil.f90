@@ -1,11 +1,11 @@
 module mod_soil
     use mod_utility, only: rk, positive
-    use mod_databases, only: soil_db, richards_constants
+    use mod_databases, only: soil_db, vg_smoothing_cache
     use mod_settings, only: pars
     implicit none
     private
     public :: soil_layer_status, soil_status, initialize_layer_state_from_theta, initialize_pressure_head, soil_psi_from_se, &
-            & soil_sat_drainage_capacity, get_vg_state, get_vg_slope
+            & sat_dt_dpsi, get_vg_state, get_vg_slope
 
     ! Near-saturation numerical retention smoothing. This splice is used for
     ! theta(psi) and dtheta/dpsi only; hydraulic conductivity stays on the
@@ -36,18 +36,18 @@ contains
 
 ! Initializes layer water storage and pressure head from volumetric water content.
 ! This keeps the stored h and the primary psi state consistent from the first timestep.
-subroutine initialize_layer_state_from_theta(s_id, theta_in, thickness, h_store, psi)
+subroutine initialize_layer_state_from_theta(s_id, t_in, thickness, h_store, psi)
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: theta_in(:), thickness(:)
+    real(rk), intent(in) :: t_in(:), thickness(:)
     real(rk), intent(out) :: h_store(:), psi(:)
 
     integer :: i, nly
     real(rk) :: theta
 
-    nly = size(theta_in)
+    nly = size(t_in)
 
     do i = 1, nly
-        theta = min(soil_db(s_id)%t_sat(i), max(soil_db(s_id)%t_res(i), theta_in(i)))
+        theta = min(soil_db(s_id)%t_sat(i), max(soil_db(s_id)%t_res(i), t_in(i)))
         h_store(i) = theta * thickness(i)
     end do
 
@@ -56,32 +56,32 @@ end subroutine initialize_layer_state_from_theta
 
 ! Used to initialize the pressure head profile from the initial water content profile.
 ! During the simulation, the opposite is true: pressure head is the primary variable and water content is derived from it.
-subroutine initialize_pressure_head(s_id, h_store, thickness, psi)
+subroutine initialize_pressure_head(s_id, h, thickness, psi)
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: h_store(:), thickness(:)
+    real(rk), intent(in) :: h(:), thickness(:)
     real(rk), intent(out) :: psi(:)
 
-    integer :: i, nly
-    real(rk) :: theta, se
+    integer :: ly, nly
+    real(rk) :: t, se
 
-    nly = size(h_store)
+    nly = size(h)
 
-    do i = 1, nly
-        theta = h_store(i) / thickness(i)
+    do ly = 1, nly
+        t = h(ly) / thickness(ly)
 
         ! Keep theta within admissible bounds before inverting retention
-        theta = min(soil_db(s_id)%t_sat(i), max(soil_db(s_id)%t_res(i), theta))
+        t = min(soil_db(s_id)%t_sat(ly), max(soil_db(s_id)%t_res(ly), t))
 
-        if (theta >= soil_db(s_id)%t_sat(i) - pars%h_converg / positive(thickness(i))) then
+        if (t >= soil_db(s_id)%t_sat(ly) - pars%h_converg / positive(thickness(ly))) then
             ! Saturated (or numerically indistinguishable from saturated):
             ! initialize at zero pressure head
-            psi(i) = 0._rk
+            psi(ly) = 0._rk
         else
-            se = (theta - soil_db(s_id)%t_res(i)) / &
-                 positive(soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
+            se = (t - soil_db(s_id)%t_res(ly)) / &
+                 positive(soil_db(s_id)%t_sat(ly) - soil_db(s_id)%t_res(ly))
 
             se = min(1._rk, max(tiny(1._rk), se))
-            psi(i) = soil_psi_from_se(s_id, i, se)
+            psi(ly) = soil_psi_from_se(s_id, ly, se)
         end if
     end do
 
@@ -91,20 +91,13 @@ end subroutine initialize_pressure_head
 ! These use the standard van Genuchten relation except for the tiny near-saturation
 ! smoothing band configured by pars%psi_sat_smoothing_mm.
 
-pure subroutine get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
-    real(rk), intent(out) :: psi_spline_low, psi_spline_high
-    real(rk) :: smoothing
-
-    smoothing = pars%psi_sat_smoothing_mm
-
-    if (smoothing > 0._rk) then
-        psi_spline_low = -smoothing
-        psi_spline_high = 0._rk
+pure real(rk) function get_saturation_smoothing_start()
+    if (pars%psi_sat_smoothing_mm > 0._rk) then
+        get_saturation_smoothing_start = -pars%psi_sat_smoothing_mm
     else
-        psi_spline_low = 0._rk
-        psi_spline_high = 0._rk
+        get_saturation_smoothing_start = 0._rk
     end if
-end subroutine get_saturation_smoothing_window
+end function get_saturation_smoothing_start
 
 pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     real(rk), intent(in) :: psi, alpha, n, m
@@ -118,8 +111,8 @@ pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
     end if
 end function vg_se_from_psi
 
-pure real(rk) function vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
-    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
+pure real(rk) function vg_dtheta_dpsi(psi, alpha, n, m, t_res, t_sat)
+    real(rk), intent(in) :: psi, alpha, n, m, t_res, t_sat
     real(rk) :: x, dsedpsi
 
     if (psi >= 0._rk) then
@@ -131,7 +124,7 @@ pure real(rk) function vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
         ! For psi < 0, d|psi|/dpsi = -1, hence dSe/dpsi is positive.
         dsedpsi = m * n * alpha * x**(n-1._rk) * (1._rk + x**n)**(-m-1._rk)
 
-        vg_dtheta_dpsi = (theta_sat - theta_res) * dsedpsi
+        vg_dtheta_dpsi = (t_sat - t_res) * dsedpsi
     end if
 end function vg_dtheta_dpsi
 
@@ -190,65 +183,61 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
 
-pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi)
-    real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
-    type(richards_constants), intent(in) :: rc
+pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi)
+    real(rk), intent(in) :: psi, alpha, n, m, t_res, t_sat
+    type(vg_smoothing_cache), intent(in) :: rc
     real(rk), intent(out) :: theta, dt_dpsi
-    real(rk) :: psi_spline_low, psi_spline_high, se
+    real(rk) :: psi_smooth_start, se
 
-    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
+    psi_smooth_start = get_saturation_smoothing_start()
 
-    if (psi_spline_low >= psi_spline_high) then
-        se = vg_se_from_psi(psi, alpha, n, m)
-        theta = theta_res + se * (theta_sat - theta_res)
-        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
-    else if (psi >= psi_spline_high) then
-        theta = theta_sat
+    if (psi >= 0._rk) then
+        theta = t_sat
         dt_dpsi = 0._rk
-    else if (psi > psi_spline_low) then
+    else if (psi_smooth_start < 0._rk .and. psi > psi_smooth_start) then
         ! Replace the hard capacity switch at saturation with a short splice band.
         ! We keep the standard van Genuchten curve below the band, the saturated
-        ! limit above it, and bridge the two with a cubic Hermite interpolant.
-        call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
-                                         & rc%dt_dpsi_lo, theta_sat, 0._rk, theta, dt_dpsi    )
+        ! limit at psi = 0, and bridge the two with a cubic Hermite interpolant.
+        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start, &
+                                         & rc%dt_dpsi_smooth_start, t_sat, 0._rk, theta, dt_dpsi    )
     else
         se = vg_se_from_psi(psi, alpha, n, m)
-        theta = theta_res + se * (theta_sat - theta_res)
-        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+        theta = t_res + se * (t_sat - t_res)
+        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, t_res, t_sat)
     end if
 end subroutine vg_theta_capacity_from_psi
 
-pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat, rc)
-    real(rk), intent(in) :: theta, alpha, n, m, theta_res, theta_sat
-    type(richards_constants), intent(in) :: rc
-    real(rk) :: theta_target, theta_mid, dt_dpsi_mid
-    real(rk) :: se_mod, psi_spline_low, psi_spline_high, psi_lo, psi_hi, psi_mid
+pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, t_res, t_sat, rc)
+    real(rk), intent(in) :: theta, alpha, n, m, t_res, t_sat
+    type(vg_smoothing_cache), intent(in) :: rc
+    real(rk) :: t_target, t_mid, dt_dpsi_mid
+    real(rk) :: se_mod, psi_smooth_start, psi_lo, psi_hi, psi_mid
     integer :: iter
 
-    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
+    psi_smooth_start = get_saturation_smoothing_start()
 
-    theta_target = min(theta_sat, max(theta_res, theta))
+    t_target = min(t_sat, max(t_res, theta))
 
-    if (theta_target >= theta_sat) then
+    if (t_target >= t_sat) then
         vg_psi_from_theta = 0._rk
         return
     end if
 
-    if (psi_spline_low >= psi_spline_high) then
-        se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
+    if (psi_smooth_start >= 0._rk) then
+        se_mod = (t_target - t_res) / positive(t_sat - t_res)
         se_mod = min(1._rk, max(tiny(1._rk), se_mod))
         vg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
         return
     end if
 
-    if (theta_target >= rc%theta_lo) then
-        psi_lo = psi_spline_low
-        psi_hi = psi_spline_high
+    if (t_target >= rc%t_smooth_start) then
+        psi_lo = psi_smooth_start
+        psi_hi = 0._rk
 
         do iter = 1, 40
             psi_mid = 0.5_rk * (psi_lo + psi_hi)
-            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, dt_dpsi_mid)
-            if (theta_mid < theta_target) then
+            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, t_res, t_sat, rc, t_mid, dt_dpsi_mid)
+            if (t_mid < t_target) then
                 psi_lo = psi_mid
             else
                 psi_hi = psi_mid
@@ -257,47 +246,29 @@ pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sa
 
         vg_psi_from_theta = 0.5_rk * (psi_lo + psi_hi)
     else
-        se_mod = (theta_target - theta_res) / positive(theta_sat - theta_res)
+        se_mod = (t_target - t_res) / positive(t_sat - t_res)
         se_mod = min(1._rk, max(tiny(1._rk), se_mod))
         vg_psi_from_theta = vg_psi_from_se(se_mod, alpha, n, m)
     end if
 end function vg_psi_from_theta
-
-pure subroutine get_vg_theta(s_id, i, psi, theta)
-    integer, intent(in) :: s_id, i
-    real(rk), intent(in) :: psi
-    real(rk), intent(out) :: theta
-    real(rk) :: dt_dpsi_dummy
-    real(rk) :: alpha, n, m, theta_res, theta_sat
-    type(richards_constants) :: rc
-
-    alpha = soil_db(s_id)%vg(i)%a
-    n = soil_db(s_id)%vg(i)%n
-    m = soil_db(s_id)%vg(i)%m
-    theta_res = soil_db(s_id)%t_res(i)
-    theta_sat = soil_db(s_id)%t_sat(i)
-    rc = soil_db(s_id)%rich_const(i)
-
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi_dummy)
-end subroutine get_vg_theta
 
 pure subroutine get_vg_slope(s_id, lyr_n, psi, dt_dpsi)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: dt_dpsi
 
-    real(rk) :: theta_dummy
-    real(rk) :: alpha, n, m, theta_res, theta_sat
-    type(richards_constants) :: rc
+    real(rk) :: t_dummy
+    real(rk) :: alpha, n, m, t_res, t_sat
+    type(vg_smoothing_cache) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
     n = soil_db(s_id)%vg(lyr_n)%n
     m = soil_db(s_id)%vg(lyr_n)%m
-    theta_res = soil_db(s_id)%t_res(lyr_n)
-    theta_sat = soil_db(s_id)%t_sat(lyr_n)
-    rc = soil_db(s_id)%rich_const(lyr_n)
+    t_res = soil_db(s_id)%t_res(lyr_n)
+    t_sat = soil_db(s_id)%t_sat(lyr_n)
+    rc = soil_db(s_id)%vg_smooth(lyr_n)
 
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, dt_dpsi)
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, t_dummy, dt_dpsi)
 end subroutine get_vg_slope
 
 pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
@@ -306,19 +277,19 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     real(rk), intent(out) :: theta, kr
     real(rk), intent(out), optional :: dt_dpsi
 
-    real(rk) :: alpha, n, m, l, theta_res, theta_sat, dt_dpsi_local
-    type(richards_constants) :: rc
+    real(rk) :: alpha, n, m, l, t_res, t_sat, dt_dpsi_local
+    type(vg_smoothing_cache) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
     n = soil_db(s_id)%vg(lyr_n)%n
     m = soil_db(s_id)%vg(lyr_n)%m
     l = pars%mualem_l
-    theta_res = soil_db(s_id)%t_res(lyr_n)
-    theta_sat = soil_db(s_id)%t_sat(lyr_n)
-    rc = soil_db(s_id)%rich_const(lyr_n)
+    t_res = soil_db(s_id)%t_res(lyr_n)
+    t_sat = soil_db(s_id)%t_sat(lyr_n)
+    rc = soil_db(s_id)%vg_smooth(lyr_n)
 
     ! Retention/capacity use the tiny near-saturation smoothing splice above.
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi_local)
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi_local)
     if (present(dt_dpsi)) dt_dpsi = dt_dpsi_local
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.
@@ -332,12 +303,11 @@ pure real(rk) function soil_psi_from_se(s_id, i, se)
 
     theta = soil_db(s_id)%t_res(i) + se * (soil_db(s_id)%t_sat(i) - soil_db(s_id)%t_res(i))
     soil_psi_from_se = vg_psi_from_theta(theta, soil_db(s_id)%vg(i)%a, soil_db(s_id)%vg(i)%n, soil_db(s_id)%vg(i)%m, &
-                                       & soil_db(s_id)%t_res(i), soil_db(s_id)%t_sat(i), soil_db(s_id)%rich_const(i) )
+                                       & soil_db(s_id)%t_res(i), soil_db(s_id)%t_sat(i), soil_db(s_id)%vg_smooth(i) )
 end function soil_psi_from_se
 
-pure real(rk) function soil_sat_drainage_capacity(s_id, i)
-    integer, intent(in) :: s_id, i
-    real(rk) :: psi_spline_low, psi_spline_high, theta_edge
+pure real(rk) function sat_dt_dpsi(s_id, ly)
+    integer, intent(in) :: s_id, ly
 
     ! Switching-style linearization for saturated nodes that are draining:
     ! keep the chosen retention law unchanged, but approximate the storage
@@ -345,16 +315,14 @@ pure real(rk) function soil_sat_drainage_capacity(s_id, i)
     ! This is consistent in spirit with the saturated/unsaturated switching
     ! literature (Diersch & Perrochet, 1999; Huang et al., 2005) while staying
     ! local to the Picard linearization.
-    call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
 
-    if (psi_spline_low >= psi_spline_high) then
-        soil_sat_drainage_capacity = 0._rk
+    if (pars%psi_sat_smoothing_mm <= 0._rk) then
+        sat_dt_dpsi = 0._rk
         return
     end if
 
-    call get_vg_theta(s_id, i, psi_spline_low, theta_edge)
-    soil_sat_drainage_capacity = max(0._rk, soil_db(s_id)%t_sat(i) - theta_edge) / abs(psi_spline_low)
-end function soil_sat_drainage_capacity
+    sat_dt_dpsi = (soil_db(s_id)%t_sat(ly) - soil_db(s_id)%vg_smooth(ly)%t_smooth_start) / pars%psi_sat_smoothing_mm
+end function sat_dt_dpsi
 
 ! ---------------- ^ van Genuchten retention wrappers ^ ----------------
 

@@ -9,7 +9,7 @@ implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
           & soil_properties_database, fill_missing_soil_params, van_genuchten_params, &
-          & richards_constants, soil_profile_geometry
+          & vg_smoothing_cache, soil_profile_geometry
 
 ! All database entries are ordered so that their id is the same as their position in the array
 ! This makes looking up parameters effortless.
@@ -19,9 +19,9 @@ type van_genuchten_params
     real(rk) :: m
     real(rk) :: a ! alpha
 end type
-type richards_constants
-    real(rk) :: theta_lo = 0._rk
-    real(rk) :: dt_dpsi_lo = 0._rk
+type vg_smoothing_cache
+    real(rk) :: t_smooth_start = 0._rk
+    real(rk) :: dt_dpsi_smooth_start = 0._rk
 end type
 type soil_profile_geometry
     real(rk), allocatable :: bot_mm(:)
@@ -40,7 +40,7 @@ type soil_properties_database
     real(rk), allocatable :: t_wp(:)                 ! volumetric water content (-) at wilting point.
     real(rk), allocatable :: t_res(:)                ! residual volumetric water content (-).
     type(van_genuchten_params), allocatable :: vg(:) ! van Genuchten retention curve parameters.
-    type(richards_constants), allocatable :: rich_const(:)! cached constants for hot Richards-equation constitutive calls (it'd be clearer to build them in-place, but this is faster)
+    type(vg_smoothing_cache), allocatable :: vg_smooth(:)! cached constants for vg smoothing near saturation (it'd be clearer to build them in-place, but this is faster)
     type(soil_profile_geometry) :: geom              ! cached static layer geometry for the Richards solver
 end type
 
@@ -145,7 +145,7 @@ subroutine import_databases()
     call warn_abt_missing_ids(size(soil_db), db_entries, "soil")
     call fill_missing_soil_params(soil_db)
     call initialize_soil_geometry_cache(soil_db)
-    call initialize_richards_constants_cache(soil_db)
+    call initialize_vg_smooth_cache(soil_db)
     call calc_hydr_soil_group(soil_db)
     ! todo: add a function that warns the user if the max storage of one of the layers is lower than the k_sat of another layer. This could lead to unrealistic percolation rates.
 
@@ -891,43 +891,41 @@ subroutine initialize_soil_geometry_cache(db)
     end do
 end subroutine initialize_soil_geometry_cache
 
-subroutine initialize_richards_constants_cache(db)
+subroutine initialize_vg_smooth_cache(db)
     type(soil_properties_database), intent(inout) :: db(:)
     integer :: p, ly
 
     do p = 1, size(db)
         if (db(p)%id == 0) cycle
 
-        if (allocated(db(p)%rich_const)) deallocate(db(p)%rich_const)
-        allocate(db(p)%rich_const(db(p)%num_layers))
+        if (allocated(db(p)%vg_smooth)) deallocate(db(p)%vg_smooth)
+        allocate(db(p)%vg_smooth(db(p)%num_layers))
 
         do ly = 1, db(p)%num_layers
-            call build_richards_constants(db(p)%vg(ly)%a, db(p)%vg(ly)%n, db(p)%vg(ly)%m, &
-                                        & db(p)%t_res(ly), db(p)%t_sat(ly), db(p)%rich_const(ly))
+            call build_vg_smoothing_constants(db(p)%vg(ly)%a, db(p)%vg(ly)%n, db(p)%vg(ly)%m,      &
+                                            & db(p)%t_res(ly), db(p)%t_sat(ly), db(p)%vg_smooth(ly))
         end do
     end do
-end subroutine initialize_richards_constants_cache
+end subroutine initialize_vg_smooth_cache
 
-pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, const)
-    real(rk), intent(in) :: alpha, n, m, theta_res, theta_sat
-    type(richards_constants), intent(out) :: const
-    real(rk) :: smoothing, psi_spline_low, se_lo
+pure subroutine build_vg_smoothing_constants(alpha, n, m, t_res, t_sat, cache)
+    real(rk), intent(in) :: alpha, n, m, t_res, t_sat
+    type(vg_smoothing_cache), intent(out) :: cache
+    real(rk) :: psi_smooth_start, se_smooth_start ! psi (mm) and effective saturation (-) at the start of the smoothing band
 
-    smoothing = pars%psi_sat_smoothing_mm
-
-    if (smoothing <= 0._rk) then
-        const%theta_lo = theta_sat
-        const%dt_dpsi_lo = 0._rk
+    if (pars%psi_sat_smoothing_mm <= 0._rk) then
+        cache%t_smooth_start = t_sat
+        cache%dt_dpsi_smooth_start = 0._rk
         return
     end if
 
-    psi_spline_low = -smoothing
+    psi_smooth_start = -pars%psi_sat_smoothing_mm
 
-    se_lo = (1._rk + (alpha * abs(psi_spline_low))**n)**(-m)
-    const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)
-    const%dt_dpsi_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
-                     & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk)
-end subroutine build_richards_constants
+    se_smooth_start = (1._rk + (alpha * abs(psi_smooth_start))**n)**(-m)
+    cache%t_smooth_start = t_res + se_smooth_start * (t_sat - t_res)
+    cache%dt_dpsi_smooth_start = (t_sat - t_res) * m * n * alpha * (alpha * abs(psi_smooth_start))**(n-1._rk) * &
+                               & (1._rk + (alpha * abs(psi_smooth_start))**n)**(-m-1._rk)
+end subroutine build_vg_smoothing_constants
 
 subroutine calc_hydr_soil_group(db)
     type(soil_properties_database), intent(inout) :: db(:)

@@ -3,7 +3,7 @@ use mod_settings, only: pars
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge, logw, logi
-use mod_soil, only: get_vg_state, soil_sat_drainage_capacity
+use mod_soil, only: get_vg_state, sat_dt_dpsi
 implicit none
 private
 public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
@@ -21,21 +21,21 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
     real(rk), intent(out) :: h(:)      ! Water content per layer [mm]
     real(rk), intent(out) :: head(:)   ! Total hydraulic head at layer midpoints [mm] (i.e. pressure + elevation)
     real(rk), intent(out) :: k_act(:)  ! Actual hydraulic conductivity at layer midpoints [mm/hr]
-    real(rk), intent(out), optional :: dh_dpsi(:) ! Base dH/dpsi before pressurized drying correction [mm/mm]
+    real(rk), intent(out), optional :: dh_dpsi(:) ! Base dh/dpsi before pressurized drying correction [mm/mm]
 
-    integer :: i, nly
+    integer :: ly, nly
     real(rk) :: t, kr, dt_dpsi
 
     nly = size(psi)
-    do i = 1, nly
+    do ly = 1, nly
 
         ! Evaluates constitutive relations once per node and reuses the results.
-        call get_vg_state(s_id, i, psi(i), t, kr, dt_dpsi)
+        call get_vg_state(s_id, ly, psi(ly), t, kr, dt_dpsi)
 
-        h(i) = t * thickness(i)
-        k_act(i) = k_sat(i) * kr
-        head(i) = z_mid(i) + psi(i)
-        if (present(dh_dpsi)) dh_dpsi(i) = thickness(i) * dt_dpsi
+        h(ly) = t * thickness(ly)
+        k_act(ly) = k_sat(ly) * kr
+        head(ly) = z_mid(ly) + psi(ly)
+        if (present(dh_dpsi)) dh_dpsi(ly) = thickness(ly) * dt_dpsi
 
     end do
 
@@ -49,20 +49,20 @@ subroutine correct_dh_dpsi(s_id, psi, thickness, q_face, sink, dh_dpsi)
     real(rk), intent(in) :: psi(:), thickness(:), q_face(:), sink(:)
     real(rk), intent(inout) :: dh_dpsi(:)
 
-    integer :: i, nly
+    integer :: ly, nly
     real(rk) :: net_layer_in
 
     nly = size(psi)
-    do i = 1, nly
-        if (psi(i) < 0._rk) cycle
+    do ly = 1, nly
+        if (psi(ly) < 0._rk) cycle
 
         ! Pressurized case: 0 by default (h no longer changes with psi at saturation).
-        dh_dpsi(i) = 0._rk ! (should already be 0, this is just a safety check)
+        dh_dpsi(ly) = 0._rk ! (should already be 0, this is just a safety check)
 
         ! Correction for layers that are saturated but are trying to dry out during this iteration
-        net_layer_in = q_face(i) - q_face(i+1) - sink(i)
+        net_layer_in = q_face(ly) - q_face(ly+1) - sink(ly)
         if (net_layer_in + pars%h_converg < 0._rk) then
-            dh_dpsi(i) = soil_sat_drainage_capacity(s_id, i) * thickness(i)
+            dh_dpsi(ly) = sat_dt_dpsi(s_id, ly) * thickness(ly)
         end if
     end do
 end subroutine correct_dh_dpsi
@@ -75,7 +75,7 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
     logical, intent(in) :: has_wt_data
     real(rk), intent(out) :: q_face(:)
 
-    integer :: i, nly
+    integer :: ly, nly
     real(rk) :: delta_z, k_face, psi_bot
     real(rk) :: psi_top, lambda_up, lambda_dn, grav_up, grav_dn
     real(rk) :: q_face_rate(size(q_face))
@@ -91,11 +91,11 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
         q_face_rate(1) = 0._rk
     end if
 
-    ! q_face(i+1): from layer i into layer i+1
-    do i = 1, nly-1
-        delta_z = abs(z_mid(i) - z_mid(i+1))
-        k_face = interface_k(k_node(i), k_node(i+1), 0.5_rk*thickness(i), 0.5_rk*thickness(i+1))
-        q_face_rate(i+1) = k_face * (head(i) - head(i+1)) / delta_z
+    ! q_face(ly+1): from layer ly into layer ly+1
+    do ly = 1, nly-1
+        delta_z = abs(z_mid(ly) - z_mid(ly+1))
+        k_face = interface_k(k_node(ly), k_node(ly+1), 0.5_rk*thickness(ly), 0.5_rk*thickness(ly+1))
+        q_face_rate(ly+1) = k_face * (head(ly) - head(ly+1)) / delta_z
     end do
 
     ! q_face(nly+1): from layer nly to bottom boundary (out of the profile)
@@ -107,7 +107,7 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
 
 end subroutine build_soil_fluxes
 
-! We start from the idea that, for each layer:
+! We start from the idea that, for each layer i:
 !   h_new(i) ≈ h(i) + dh_dpsi(i) * (psi_new(i) - psi(i))
 ! And that our water balance is:
 !   h_new(i) = h_0(i) + dt * (q_up - q_dn) - sink(i)
@@ -120,12 +120,12 @@ end subroutine build_soil_fluxes
 !   + (dh_dpsi(i) + dt*(lambda_up + lambda_dn)) * psi_new(i)
 !   + (-dt*lambda_dn) * psi_new(i+1)
 !   =
-!   h_0(i) - h(i) + dh_dpsi(i)*psi(i) - sink(i) + dt*(grav_up - grav_dn)   [<--- known terms, i.e. the "right-hand side"]
+!   h_0(i) - h(i) + dh_dpsi(i)*psi(i) - sink(i) + dt*(grav_up - grav_dn)   [<--- known terms, i.e. the "right-hand side" (rhs)]
 
 ! or, more concisely:
 !   a(i)*psi_new(i-1) + b(i)*psi_new(i) + c(i)*psi_new(i+1) = rhs(i)
 ! Here we create and solve the linear system made of these equations for all layers at once.
-subroutine solve_richards(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, dh_dpsi,    &
+subroutine solve_richards(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, dh_dpsi,     &
                         & h_pond_mean, h_inf_pot, has_wt_data, z_wt, sink, psi_richards)
     real(rk), intent(in) :: dt_hr, h_pond_mean, h_inf_pot, z_wt
     real(rk), intent(in) :: h_0(:), h(:), psi(:), thickness(:), z_mid(:)
@@ -136,12 +136,12 @@ subroutine solve_richards(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, dh_dps
     real(rk) :: a(size(h_0)), b(size(h_0)), c(size(h_0)), rhs(size(h_0))
 
     ! Obtains the a, b, c and rhs coefficients of the system
-    call assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, dh_dpsi,   &
+    call assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat, dh_dpsi,     &
                               & h_pond_mean, h_inf_pot, has_wt_data, z_wt, sink, a, b, c, rhs)
 
     ! Solves the system to get the new state
     call ensure_system_is_solvable(a, b, c, rhs, psi)
-    call solve_tridiagonal(a, b, c, rhs, psi_richards)
+    call solve_tridiagonal_system(a, b, c, rhs, psi_richards)
 
 end subroutine solve_richards
 
@@ -288,7 +288,7 @@ subroutine assemble_linear_system(dt_hr, h_0, h, psi, thickness, z_mid, k, k_sat
 
 end subroutine assemble_linear_system
 
-subroutine solve_tridiagonal(a, b, c, rhs, x)
+subroutine solve_tridiagonal_system(a, b, c, rhs, x)
     real(rk), intent(in)  :: a(:), b(:), c(:), rhs(:)
     real(rk), intent(out) :: x(:)
 
@@ -310,7 +310,7 @@ subroutine solve_tridiagonal(a, b, c, rhs, x)
     do i = n-1, 1, -1
         x(i) = dp(i) - cp(i) * x(i+1)
     end do
-end subroutine solve_tridiagonal
+end subroutine solve_tridiagonal_system
 
 ! Judges how well the current soil state satisfies the time-step water balance
 subroutine evaluate_current_state(dt_hr, h_0, h_state, thickness, z_mid, head_state, k_state, k_sat, h_pond0, &
