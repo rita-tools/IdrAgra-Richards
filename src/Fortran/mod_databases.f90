@@ -21,7 +21,7 @@ type van_genuchten_params
 end type
 type richards_constants
     real(rk) :: theta_lo = 0._rk
-    real(rk) :: c_lo = 0._rk
+    real(rk) :: dt_dpsi_lo = 0._rk
 end type
 type soil_profile_geometry
     real(rk), allocatable :: bot_mm(:)
@@ -917,7 +917,7 @@ pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, cons
 
     if (smoothing <= 0._rk) then
         const%theta_lo = theta_sat
-        const%c_lo = 0._rk
+        const%dt_dpsi_lo = 0._rk
         return
     end if
 
@@ -925,8 +925,8 @@ pure subroutine build_richards_constants(alpha, n, m, theta_res, theta_sat, cons
 
     se_lo = (1._rk + (alpha * abs(psi_spline_low))**n)**(-m)
     const%theta_lo = theta_res + se_lo * (theta_sat - theta_res)
-    const%c_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
-               & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk)
+    const%dt_dpsi_lo = (theta_sat - theta_res) * m * n * alpha * (alpha * abs(psi_spline_low))**(n-1._rk) * &
+                     & (1._rk + (alpha * abs(psi_spline_low))**n)**(-m-1._rk)
 end subroutine build_richards_constants
 
 subroutine calc_hydr_soil_group(db)

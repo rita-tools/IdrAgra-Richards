@@ -190,10 +190,10 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
 
-pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta)
+pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi)
     real(rk), intent(in) :: psi, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
-    real(rk), intent(out) :: theta, c_theta
+    real(rk), intent(out) :: theta, dt_dpsi
     real(rk) :: psi_spline_low, psi_spline_high, se
 
     call get_saturation_smoothing_window(psi_spline_low, psi_spline_high)
@@ -201,27 +201,27 @@ pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sa
     if (psi_spline_low >= psi_spline_high) then
         se = vg_se_from_psi(psi, alpha, n, m)
         theta = theta_res + se * (theta_sat - theta_res)
-        c_theta = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
     else if (psi >= psi_spline_high) then
         theta = theta_sat
-        c_theta = 0._rk
+        dt_dpsi = 0._rk
     else if (psi > psi_spline_low) then
         ! Replace the hard capacity switch at saturation with a short splice band.
         ! We keep the standard van Genuchten curve below the band, the saturated
         ! limit above it, and bridge the two with a cubic Hermite interpolant.
         call cubic_hermite_value_and_slope(psi, psi_spline_low, psi_spline_high, rc%theta_lo, &
-                                         & rc%c_lo, theta_sat, 0._rk, theta, c_theta          )
+                                         & rc%dt_dpsi_lo, theta_sat, 0._rk, theta, dt_dpsi    )
     else
         se = vg_se_from_psi(psi, alpha, n, m)
         theta = theta_res + se * (theta_sat - theta_res)
-        c_theta = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
+        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, theta_res, theta_sat)
     end if
 end subroutine vg_theta_capacity_from_psi
 
 pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sat, rc)
     real(rk), intent(in) :: theta, alpha, n, m, theta_res, theta_sat
     type(richards_constants), intent(in) :: rc
-    real(rk) :: theta_target, theta_mid, c_mid
+    real(rk) :: theta_target, theta_mid, dt_dpsi_mid
     real(rk) :: se_mod, psi_spline_low, psi_spline_high, psi_lo, psi_hi, psi_mid
     integer :: iter
 
@@ -247,7 +247,7 @@ pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, theta_res, theta_sa
 
         do iter = 1, 40
             psi_mid = 0.5_rk * (psi_lo + psi_hi)
-            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, c_mid)
+            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, theta_res, theta_sat, rc, theta_mid, dt_dpsi_mid)
             if (theta_mid < theta_target) then
                 psi_lo = psi_mid
             else
@@ -267,7 +267,7 @@ pure subroutine get_vg_theta(s_id, i, psi, theta)
     integer, intent(in) :: s_id, i
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta
-    real(rk) :: c_theta_dummy
+    real(rk) :: dt_dpsi_dummy
     real(rk) :: alpha, n, m, theta_res, theta_sat
     type(richards_constants) :: rc
 
@@ -278,13 +278,13 @@ pure subroutine get_vg_theta(s_id, i, psi, theta)
     theta_sat = soil_db(s_id)%t_sat(i)
     rc = soil_db(s_id)%rich_const(i)
 
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_dummy)
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi_dummy)
 end subroutine get_vg_theta
 
-pure subroutine get_vg_slope(s_id, lyr_n, psi, c_theta)
+pure subroutine get_vg_slope(s_id, lyr_n, psi, dt_dpsi)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
-    real(rk), intent(out) :: c_theta
+    real(rk), intent(out) :: dt_dpsi
 
     real(rk) :: theta_dummy
     real(rk) :: alpha, n, m, theta_res, theta_sat
@@ -297,16 +297,16 @@ pure subroutine get_vg_slope(s_id, lyr_n, psi, c_theta)
     theta_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, c_theta)
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta_dummy, dt_dpsi)
 end subroutine get_vg_slope
 
-pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, c_theta)
+pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     integer, intent(in) :: s_id, lyr_n
     real(rk), intent(in) :: psi
     real(rk), intent(out) :: theta, kr
-    real(rk), intent(out), optional :: c_theta
+    real(rk), intent(out), optional :: dt_dpsi
 
-    real(rk) :: alpha, n, m, l, theta_res, theta_sat, c_theta_local
+    real(rk) :: alpha, n, m, l, theta_res, theta_sat, dt_dpsi_local
     type(richards_constants) :: rc
 
     alpha = soil_db(s_id)%vg(lyr_n)%a
@@ -318,8 +318,8 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, c_theta)
     rc = soil_db(s_id)%rich_const(lyr_n)
 
     ! Retention/capacity use the tiny near-saturation smoothing splice above.
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, c_theta_local)
-    if (present(c_theta)) c_theta = c_theta_local
+    call vg_theta_capacity_from_psi(psi, alpha, n, m, theta_res, theta_sat, rc, theta, dt_dpsi_local)
+    if (present(dt_dpsi)) dt_dpsi = dt_dpsi_local
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.
     kr = vg_kr_from_psi(psi, alpha, n, m, l)

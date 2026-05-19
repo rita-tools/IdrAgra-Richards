@@ -119,12 +119,12 @@ subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, laye
 end subroutine print_substep_bottom_diagnostics
 
 subroutine print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, layer, psi, theta,         &
-                                          & c_theta_analytic, c_theta_fd, c_theta_solver,       &
-                                          & storage_slope, net_layer_in)
+                                          & dt_dpsi_analytic, dt_dpsi_fd, dt_dpsi_solver,       &
+                                          & dh_dpsi, net_layer_in)
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, hr_fracs, cell, layer
-    real(rk), intent(in) :: psi, theta, c_theta_analytic, c_theta_fd, c_theta_solver
-    real(rk), intent(in) :: storage_slope, net_layer_in
+    real(rk), intent(in) :: psi, theta, dt_dpsi_analytic, dt_dpsi_fd, dt_dpsi_solver
+    real(rk), intent(in) :: dh_dpsi, net_layer_in
     integer :: unit
     character(len=:), allocatable :: line
 
@@ -138,10 +138,10 @@ subroutine print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, layer, psi
     call append_output_field(line, int_output_field(layer))
     call append_output_field(line, real_output_field(psi, '(ES14.6)'))
     call append_output_field(line, real_output_field(theta, '(F10.6)'))
-    call append_output_field(line, real_output_field(c_theta_analytic, '(ES14.6)'))
-    call append_output_field(line, real_output_field(c_theta_fd, '(ES14.6)'))
-    call append_output_field(line, real_output_field(c_theta_solver, '(ES14.6)'))
-    call append_output_field(line, real_output_field(storage_slope, '(ES14.6)'))
+    call append_output_field(line, real_output_field(dt_dpsi_analytic, '(ES14.6)'))
+    call append_output_field(line, real_output_field(dt_dpsi_fd, '(ES14.6)'))
+    call append_output_field(line, real_output_field(dt_dpsi_solver, '(ES14.6)'))
+    call append_output_field(line, real_output_field(dh_dpsi, '(ES14.6)'))
     call append_output_field(line, real_output_field(net_layer_in, '(F10.4)'))
     write(unit, '(A)') trim(line)
 end subroutine print_hourly_storage_diagnostics
