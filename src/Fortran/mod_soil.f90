@@ -99,35 +99,6 @@ pure real(rk) function get_saturation_smoothing_start()
     end if
 end function get_saturation_smoothing_start
 
-pure real(rk) function vg_se_from_psi(psi, alpha, n, m)
-    real(rk), intent(in) :: psi, alpha, n, m
-    real(rk) :: x
-
-    if (psi >= 0._rk) then
-        vg_se_from_psi = 1._rk
-    else
-        x = alpha * abs(psi)
-        vg_se_from_psi = (1._rk + x**n)**(-m)
-    end if
-end function vg_se_from_psi
-
-pure real(rk) function vg_dtheta_dpsi(psi, alpha, n, m, t_res, t_sat)
-    real(rk), intent(in) :: psi, alpha, n, m, t_res, t_sat
-    real(rk) :: x, dsedpsi
-
-    if (psi >= 0._rk) then
-        vg_dtheta_dpsi = 0._rk
-    else
-        x = alpha * abs(psi)
-
-        ! Se = (1 + (alpha*|psi|)^n)^(-m)
-        ! For psi < 0, d|psi|/dpsi = -1, hence dSe/dpsi is positive.
-        dsedpsi = m * n * alpha * x**(n-1._rk) * (1._rk + x**n)**(-m-1._rk)
-
-        vg_dtheta_dpsi = (t_sat - t_res) * dsedpsi
-    end if
-end function vg_dtheta_dpsi
-
 pure real(rk) function vg_psi_from_se(se, alpha, n, m)
     real(rk), intent(in) :: se, alpha, n, m
     real(rk) :: se_b
@@ -183,11 +154,11 @@ pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy
     dy = (dh00 * y1 + dh10 * dx * dy1 + dh01 * y2 + dh11 * dx * dy2) / dx
 end subroutine cubic_hermite_value_and_slope
 
-pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi)
+pure subroutine get_vg_theta_and_capacity(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi)
     real(rk), intent(in) :: psi, alpha, n, m, t_res, t_sat
     type(vg_smoothing_cache), intent(in) :: rc
     real(rk), intent(out) :: theta, dt_dpsi
-    real(rk) :: psi_smooth_start, se
+    real(rk) :: psi_smooth_start, x, x_pow_n, x_pow_nm1, inv_term, se
 
     psi_smooth_start = get_saturation_smoothing_start()
 
@@ -195,17 +166,27 @@ pure subroutine vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, t
         theta = t_sat
         dt_dpsi = 0._rk
     else if (psi_smooth_start < 0._rk .and. psi > psi_smooth_start) then
-        ! Replace the hard capacity switch at saturation with a short splice band.
-        ! We keep the standard van Genuchten curve below the band, the saturated
-        ! limit at psi = 0, and bridge the two with a cubic Hermite interpolant.
-        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start, &
-                                         & rc%dt_dpsi_smooth_start, t_sat, 0._rk, theta, dt_dpsi    )
+        ! If we are very close to saturation (psi is between 0 and -pars%psi_sat_smoothing_mm), the shape of the vg curve is smoothed.
+        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start,     &
+                                         & rc%dt_dpsi_smooth_start, t_sat, 0._rk, theta, dt_dpsi)
     else
-        se = vg_se_from_psi(psi, alpha, n, m)
+        x = alpha * abs(psi)
+        x_pow_n = x**n
+        if (x > 0._rk) then
+            x_pow_nm1 = x_pow_n / x
+        else
+            x_pow_nm1 = 0._rk
+        end if
+        inv_term = 1._rk + x_pow_n
+        se = inv_term**(-m)
+
         theta = t_res + se * (t_sat - t_res)
-        dt_dpsi = vg_dtheta_dpsi(psi, alpha, n, m, t_res, t_sat)
+
+        ! Se = (1 + (alpha*|psi|)^n)^(-m). For psi < 0, d|psi|/dpsi = -1,
+        ! hence dSe/dpsi is positive.
+        dt_dpsi = (t_sat - t_res) * m * n * alpha * x_pow_nm1 * inv_term**(-m-1._rk)
     end if
-end subroutine vg_theta_capacity_from_psi
+end subroutine get_vg_theta_and_capacity
 
 pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, t_res, t_sat, rc)
     real(rk), intent(in) :: theta, alpha, n, m, t_res, t_sat
@@ -236,7 +217,7 @@ pure real(rk) function vg_psi_from_theta(theta, alpha, n, m, t_res, t_sat, rc)
 
         do iter = 1, 40
             psi_mid = 0.5_rk * (psi_lo + psi_hi)
-            call vg_theta_capacity_from_psi(psi_mid, alpha, n, m, t_res, t_sat, rc, t_mid, dt_dpsi_mid)
+            call get_vg_theta_and_capacity(psi_mid, alpha, n, m, t_res, t_sat, rc, t_mid, dt_dpsi_mid)
             if (t_mid < t_target) then
                 psi_lo = psi_mid
             else
@@ -261,16 +242,25 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     real(rk) :: alpha, n, m, l, t_res, t_sat, dt_dpsi_local
     type(vg_smoothing_cache) :: rc
 
+    t_sat = soil_db(s_id)%t_sat(lyr_n)
+
+    ! Saturated fast path: we know the state exactly and can skip all the van Genuchten calculations.
+    if (psi >= 0._rk) then
+        theta = t_sat
+        kr = 1._rk
+        if (present(dt_dpsi)) dt_dpsi = 0._rk
+        return
+    end if
+
     alpha = soil_db(s_id)%vg(lyr_n)%a
     n = soil_db(s_id)%vg(lyr_n)%n
     m = soil_db(s_id)%vg(lyr_n)%m
     l = pars%mualem_l
     t_res = soil_db(s_id)%t_res(lyr_n)
-    t_sat = soil_db(s_id)%t_sat(lyr_n)
     rc = soil_db(s_id)%vg_smooth(lyr_n)
 
     ! Retention/capacity use the tiny near-saturation smoothing splice above.
-    call vg_theta_capacity_from_psi(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi_local)
+    call get_vg_theta_and_capacity(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi_local)
     if (present(dt_dpsi)) dt_dpsi = dt_dpsi_local
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.

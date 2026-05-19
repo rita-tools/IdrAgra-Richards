@@ -13,8 +13,9 @@ real(rk), parameter :: omega_aitken_min = 0.05_rk ! [-] lower bound for adaptive
 
 contains
 
-! Gets water content, total hydraulic head, and actual hydraulic conductivity from psi for each layer.
-! Conductivity is assumed constant (i.e., is "frozen") during the current Picard iteration.
+! For each layer, according to its pressure head, gets 1)water content, 2)total hydraulic head,
+! 3)hydraulic conductivity, and 4)capacity (how much water content changes with pressure head).
+! Conductivity and capacity are assumed constant (i.e., are "frozen") during each Picard iteration.
 subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_act, dh_dpsi)
     integer, intent(in) :: s_id
     real(rk), intent(in) :: psi(:), thickness(:), k_sat(:), z_mid(:)
@@ -29,7 +30,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
     nly = size(psi)
     do ly = 1, nly
 
-        ! Evaluates constitutive relations once per node and reuses the results.
+        ! Gets soil state for this layer at the current pressure head
         call get_vg_state(s_id, ly, psi(ly), t, kr, dt_dpsi)
 
         h(ly) = t * thickness(ly)
