@@ -112,22 +112,6 @@ pure real(rk) function vg_psi_from_se(se, alpha, n, m)
     end if
 end function vg_psi_from_se
 
-pure real(rk) function vg_kr_from_psi(psi, alpha, n, m, l)
-    real(rk), intent(in) :: psi, alpha, n, m, l
-    real(rk) :: x, x_pow_n, inv_term, se, f_se
-
-    if (psi >= 0._rk) then
-        vg_kr_from_psi = 1._rk
-    else
-        x = alpha * abs(psi)
-        x_pow_n = x**n
-        inv_term = 1._rk + x_pow_n
-        se = inv_term**(-m)
-        f_se = 1._rk - (x_pow_n / inv_term)**m
-        vg_kr_from_psi = se**l * f_se**2
-    end if
-end function vg_kr_from_psi
-
 ! Cubic Hermite interpolation uses a single cubic polynomial that matches both the value and the slope at the two endpoints.
 ! Here it smooths the saturation transition so theta(psi) and dtheta/dpsi stay continuous.
 pure subroutine cubic_hermite_value_and_slope(x, x1, x2, y1, dy1, y2, dy2, y, dy)
@@ -240,6 +224,7 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     real(rk), intent(out), optional :: dt_dpsi
 
     real(rk) :: alpha, n, m, l, t_res, t_sat, dt_dpsi_local
+    real(rk) :: psi_smooth_start, x, x_pow_n, x_pow_nm1, inv_term, se, f_se
     type(vg_smoothing_cache) :: rc
 
     t_sat = soil_db(s_id)%t_sat(lyr_n)
@@ -258,13 +243,31 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
     l = pars%mualem_l
     t_res = soil_db(s_id)%t_res(lyr_n)
     rc = soil_db(s_id)%vg_smooth(lyr_n)
+    psi_smooth_start = get_saturation_smoothing_start()
 
-    ! Retention/capacity use the tiny near-saturation smoothing splice above.
-    call get_vg_theta_and_capacity(psi, alpha, n, m, t_res, t_sat, rc, theta, dt_dpsi_local)
-    if (present(dt_dpsi)) dt_dpsi = dt_dpsi_local
+    x = alpha * abs(psi)
+    x_pow_n = x**n
+    inv_term = 1._rk + x_pow_n
+    se = inv_term**(-m)
+
+    if (psi_smooth_start < 0._rk .and. psi > psi_smooth_start) then
+        ! Retention/capacity use the tiny near-saturation smoothing splice.
+        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start,     &
+                                         & rc%dt_dpsi_smooth_start, t_sat, 0._rk, theta, dt_dpsi_local)
+    else
+        theta = t_res + se * (t_sat - t_res)
+
+        x_pow_nm1 = x_pow_n / x
+        ! Se = (1 + (alpha*|psi|)^n)^(-m). For psi < 0, d|psi|/dpsi = -1,
+        ! hence dSe/dpsi is positive.
+        dt_dpsi_local = (t_sat - t_res) * m * n * alpha * x_pow_nm1 * inv_term**(-m-1._rk)
+    end if
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.
-    kr = vg_kr_from_psi(psi, alpha, n, m, l)
+    f_se = 1._rk - (x_pow_n / inv_term)**m
+    kr = se**l * f_se**2
+
+    if (present(dt_dpsi)) dt_dpsi = dt_dpsi_local
 end subroutine get_vg_state
 
 pure real(rk) function soil_psi_from_se(s_id, i, se)

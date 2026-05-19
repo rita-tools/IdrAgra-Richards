@@ -4,6 +4,7 @@ use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge, logw, logi
 use mod_soil, only: get_vg_state, sat_dt_dpsi
+use mod_timing, only: timer_start, timer_stop_add
 implicit none
 private
 public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
@@ -347,7 +348,8 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
                                  & resid_tol, psi_new, h_new, head_new, k_new, dh_dpsi_new, q_face_new,                   &
                                  & h_pond_new, balance_residual_lyr, omega_selected, ls_iter_selected,                    &
                                  & ls_attempts_used, no_acceptable_candidate, global_residual_new,                        &
-                                 & max_dpsi_raw, max_dpsi_selected                                                        )
+                                 & max_dpsi_raw, max_dpsi_selected, time_update_psi_s, time_state_s,                      &
+                                 & time_residual_s, time_best_copy_s                                                      )
 
     integer, intent(in) :: s_id
     real(rk), intent(in) :: h_0(:), h_old(:), psi_old(:), thickness(:), z_mid(:), k_old(:), k_sat(:)
@@ -359,6 +361,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     real(rk), intent(out) :: psi_new(:), h_new(:), head_new(:), k_new(:), dh_dpsi_new(:), prev_picard_correction(:)
     real(rk), intent(out) :: q_face_new(:), h_pond_new, balance_residual_lyr(:)
     real(rk), intent(out) :: global_residual_new, max_dpsi_raw, max_dpsi_selected
+    real(rk), intent(inout), optional :: time_update_psi_s, time_state_s, time_residual_s, time_best_copy_s
     integer, intent(out) :: ls_iter_selected, ls_attempts_used
     logical, intent(out) :: no_acceptable_candidate
 
@@ -367,6 +370,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     real(rk) :: q_face_best(size(q_face_new)), balance_residual_best(size(balance_residual_lyr))
     real(rk) :: omega, omega_best, global_residual_best, resid_tol_new, h_pond_best
     real(rk) :: picard_correction(size(psi_old))
+    integer(kind=8) :: timer_clock_start
     integer :: ls_iter, ls_iter_best
     logical :: accepted_step, is_best_candidate, is_acceptable
 
@@ -399,17 +403,26 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         ls_attempts_used = ls_iter
 
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
+        if (present(time_update_psi_s)) call timer_start(timer_clock_start)
         call update_psi(psi_old, psi_richards, omega, psi_new)
+        if (present(time_update_psi_s)) call timer_stop_add(timer_clock_start, time_update_psi_s)
+
+        if (present(time_state_s)) call timer_start(timer_clock_start)
         call build_hydraulic_state(s_id, psi_new, thickness, k_sat, z_mid, h_new, head_new, k_new, dh_dpsi_new)
+        if (present(time_state_s)) call timer_stop_add(timer_clock_start, time_state_s)
+
+        if (present(time_residual_s)) call timer_start(timer_clock_start)
         call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,      &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, &
                                   & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr       )
         h_pond_new = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face_new(1))
+        if (present(time_residual_s)) call timer_stop_add(timer_clock_start, time_residual_s)
 
         is_best_candidate = (global_residual_new < global_residual_best)
         is_acceptable = (global_residual_new <= global_residual_old + resid_tol)
 
         if (is_best_candidate) then
+            if (present(time_best_copy_s)) call timer_start(timer_clock_start)
             global_residual_best     = global_residual_new
             omega_best               = omega
             ls_iter_best             = ls_iter
@@ -421,6 +434,7 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
             q_face_best(:)           = q_face_new(:)
             h_pond_best              = h_pond_new
             balance_residual_best(:) = balance_residual_lyr(:)
+            if (present(time_best_copy_s)) call timer_stop_add(timer_clock_start, time_best_copy_s)
         end if
 
         ! Solver is progressing towards a solution (not necessarily stable yet, but better than last Picard iteration)

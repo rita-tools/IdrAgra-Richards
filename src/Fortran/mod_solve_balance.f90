@@ -53,6 +53,10 @@ real(rk) :: profile_old_residual_time_s = 0._rk
 real(rk) :: profile_dh_dpsi_time_s = 0._rk
 real(rk) :: profile_richards_solve_time_s = 0._rk
 real(rk) :: profile_damping_time_s = 0._rk
+real(rk) :: profile_damping_update_psi_time_s = 0._rk
+real(rk) :: profile_damping_state_time_s = 0._rk
+real(rk) :: profile_damping_residual_time_s = 0._rk
+real(rk) :: profile_damping_best_copy_time_s = 0._rk
 real(rk) :: profile_convergence_checks_time_s = 0._rk
 real(rk) :: profile_stabilize_time_s = 0._rk
 real(rk) :: profile_finalize_time_s = 0._rk
@@ -304,6 +308,10 @@ subroutine reset_profile_balance_counters()
     profile_dh_dpsi_time_s = 0._rk
     profile_richards_solve_time_s = 0._rk
     profile_damping_time_s = 0._rk
+    profile_damping_update_psi_time_s = 0._rk
+    profile_damping_state_time_s = 0._rk
+    profile_damping_residual_time_s = 0._rk
+    profile_damping_best_copy_time_s = 0._rk
     profile_convergence_checks_time_s = 0._rk
     profile_stabilize_time_s = 0._rk
     profile_finalize_time_s = 0._rk
@@ -467,6 +475,7 @@ end subroutine print_timestep_usage_summary
 subroutine print_profile_balance_summary()
     real(rk) :: avg_picard_per_attempt, avg_ls_per_picard
     real(rk) :: bucketed_time_s, unbucketed_time_s
+    real(rk) :: damping_bucketed_time_s, damping_other_time_s
 
     call ensure_profile_balance_counters()
 
@@ -503,6 +512,9 @@ subroutine print_profile_balance_summary()
                     & profile_convergence_checks_time_s + profile_stabilize_time_s + profile_finalize_time_s + &
                     & profile_diagnostics_time_s
     unbucketed_time_s = max(0._rk, profile_balance_total_time_s - bucketed_time_s)
+    damping_bucketed_time_s = profile_damping_update_psi_time_s + profile_damping_state_time_s + &
+                            & profile_damping_residual_time_s + profile_damping_best_copy_time_s
+    damping_other_time_s = max(0._rk, profile_damping_time_s - damping_bucketed_time_s)
 
     call logi('Profile balance inner timing (same reset window as counters):')
     call log_profile_time('  total timed profile balance', profile_balance_total_time_s, profile_balance_total_time_s)
@@ -512,6 +524,11 @@ subroutine print_profile_balance_summary()
     call log_profile_time('  dh/dpsi correction', profile_dh_dpsi_time_s, profile_balance_total_time_s)
     call log_profile_time('  Richards linear solve', profile_richards_solve_time_s, profile_balance_total_time_s)
     call log_profile_time('  damping and trial residuals', profile_damping_time_s, profile_balance_total_time_s)
+    call log_profile_time('    damping: pressure update', profile_damping_update_psi_time_s, profile_balance_total_time_s)
+    call log_profile_time('    damping: hydraulic state', profile_damping_state_time_s, profile_balance_total_time_s)
+    call log_profile_time('    damping: trial residual', profile_damping_residual_time_s, profile_balance_total_time_s)
+    call log_profile_time('    damping: best-candidate copies', profile_damping_best_copy_time_s, profile_balance_total_time_s)
+    call log_profile_time('    damping: other overhead', damping_other_time_s, profile_balance_total_time_s)
     call log_profile_time('  convergence checks', profile_convergence_checks_time_s, profile_balance_total_time_s)
     call log_profile_time('  unstable-state stabilization', profile_stabilize_time_s, profile_balance_total_time_s)
     call log_profile_time('  final state write-back', profile_finalize_time_s, profile_balance_total_time_s)
@@ -677,7 +694,9 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
                                   & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,    &
                                   & resid_tolerance, psi_new, h_new, head_new, k_new, dh_dpsi_new, q_face_new,                &
                                   & h_pond_new, bal_residual_lyr, omega, damping_attempt_selected, line_search_attempts_used, &
-                                  & no_acceptable_candidate, global_residual_new, max_dpsi_raw, max_dpsi_selected             )
+                                  & no_acceptable_candidate, global_residual_new, max_dpsi_raw, max_dpsi_selected,            &
+                                  & profile_damping_update_psi_time_s, profile_damping_state_time_s,                          &
+                                  & profile_damping_residual_time_s, profile_damping_best_copy_time_s                         )
         call timer_stop_add(timer_section_start, profile_damping_time_s)
         call register_profile_line_search(damping_attempt_selected, line_search_attempts_used, no_acceptable_candidate)
 
