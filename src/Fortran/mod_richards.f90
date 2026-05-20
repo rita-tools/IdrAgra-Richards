@@ -23,7 +23,7 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
     real(rk), intent(out) :: h(:)      ! Water content per layer [mm]
     real(rk), intent(out) :: head(:)   ! Total hydraulic head at layer midpoints [mm] (i.e. pressure + elevation)
     real(rk), intent(out) :: k_act(:)  ! Actual hydraulic conductivity at layer midpoints [mm/hr]
-    real(rk), intent(out), optional :: dh_dpsi(:) ! Base dh/dpsi before pressurized drying correction [mm/mm]
+    real(rk), intent(out) :: dh_dpsi(:)! Base dh/dpsi before pressurized drying correction [mm/mm]
 
     integer :: ly, nly
     real(rk) :: t, kr, dt_dpsi
@@ -37,10 +37,9 @@ subroutine build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h, head, k_
         h(ly) = t * thickness(ly)
         k_act(ly) = k_sat(ly) * kr
         head(ly) = z_mid(ly) + psi(ly)
-        if (present(dh_dpsi)) dh_dpsi(ly) = thickness(ly) * dt_dpsi
+        dh_dpsi(ly) = thickness(ly) * dt_dpsi
 
     end do
-
 end subroutine build_hydraulic_state
 
 ! Corrects the base dh_dpsi term (computed in build_hydraulic_state) for saturated layers that are trying to dry out.
@@ -383,23 +382,13 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     picard_correction(:) = psi_richards(:) - psi_old(:)
     max_dpsi_raw = maxval(abs(picard_correction(:)))
 
-    ! Defensive fallback for the rare case every trial state turns invalid
-    psi_best(:) = psi_old(:)
-    h_best(:) = h_old(:)
-    head_best(:) = z_mid(:) + psi_old(:)
-    k_best(:) = k_old(:)
-    dh_dpsi_best(:) = 0._rk
-    q_face_best(:) = 0._rk
-    h_pond_best = max(0._rk, h_pond0 + h_inf_pot - h_e_pond)
-    balance_residual_best(:) = 0._rk
-
     ! If we have history from previous iterations, choose starting omega using Aitken's method;
     ! Else, use 1 for normal conditions or 0.5 for cases that are expected to be hard to solve (i.e. pressurized/ponded)
     call choose_starting_omega(h_pond_mean, h_inf_pot, psi_old, picard_correction,               &
                               & prev_picard_correction, omega_selected, has_aitken_history, omega)
 
     ! Line search: finds the new solution on the "line" between the old and richards-proposed state by trying different omega values.
-    do ls_iter = 1, 8
+    do ls_iter = 1, pars%max_line_search_attempts
         ls_attempts_used = ls_iter
 
         ! Blends psi_old and psi_richards (according to omega) to get psi_new; then evaluates the new state
@@ -421,6 +410,15 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         is_best_candidate = (global_residual_new < global_residual_best)
         is_acceptable = (global_residual_new <= global_residual_old + resid_tol)
 
+        ! Solver is progressing towards a solution (not necessarily stable yet, but better than last Picard iteration)
+        ! (i.e. found a _new state that is better than the starting _old one; goes back to the main loop and uses it as the starting point for the next iteration)
+        if (is_acceptable) then
+            accepted_step = .true.
+            omega_selected = omega
+            ls_iter_selected = ls_iter
+            exit
+        end if
+
         if (is_best_candidate) then
             if (present(time_best_copy_s)) call timer_start(timer_clock_start)
             global_residual_best     = global_residual_new
@@ -437,15 +435,6 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
             if (present(time_best_copy_s)) call timer_stop_add(timer_clock_start, time_best_copy_s)
         end if
 
-        ! Solver is progressing towards a solution (not necessarily stable yet, but better than last Picard iteration)
-        ! (i.e. found a _new state that is better than the starting _old one; goes back to the main loop and uses it as the starting point for the next iteration)
-        if (is_acceptable) then
-            accepted_step = .true.
-            omega_selected = omega
-            ls_iter_selected = ls_iter
-            exit
-        end if
-
         ! Solution wasn't acceptable; retries with a lower omega (i.e. more damping, closer to old state)
         omega = 0.5_rk * omega
     end do
@@ -453,17 +442,32 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
     ! No solution was better than last iteration (i.e. new state isn't better than old); chooses the "least bad" solution
     if (.not. accepted_step) then
         no_acceptable_candidate = .true.
-        psi_new(:)              = psi_best(:)
-        h_new(:)                = h_best(:)
-        head_new(:)             = head_best(:)
-        k_new(:)                = k_best(:)
-        dh_dpsi_new(:)          = dh_dpsi_best(:)
-        q_face_new(:)           = q_face_best(:)
-        h_pond_new              = h_pond_best
-        balance_residual_lyr(:) = balance_residual_best(:)
-        omega_selected          = omega_best
-        ls_iter_selected        = ls_iter_best
-        global_residual_new     = global_residual_best
+        if (ls_iter_best > 0) then
+            psi_new(:)              = psi_best(:)
+            h_new(:)                = h_best(:)
+            head_new(:)             = head_best(:)
+            k_new(:)                = k_best(:)
+            dh_dpsi_new(:)          = dh_dpsi_best(:)
+            q_face_new(:)           = q_face_best(:)
+            h_pond_new              = h_pond_best
+            balance_residual_lyr(:) = balance_residual_best(:)
+            omega_selected          = omega_best
+            ls_iter_selected        = ls_iter_best
+            global_residual_new     = global_residual_best
+        else
+            ! Defensive fallback for the rare case every trial residual is non-finite.
+            psi_new(:)              = psi_old(:)
+            h_new(:)                = h_old(:)
+            head_new(:)             = z_mid(:) + psi_old(:)
+            k_new(:)                = k_old(:)
+            dh_dpsi_new(:)          = 0._rk
+            q_face_new(:)           = 0._rk
+            h_pond_new              = max(0._rk, h_pond0 + h_inf_pot - h_e_pond)
+            balance_residual_lyr(:) = 0._rk
+            omega_selected          = 0._rk
+            ls_iter_selected        = 0
+            global_residual_new     = global_residual_best
+        end if
     end if
 
     max_dpsi_selected = maxval(abs(psi_new(:) - psi_old(:)))

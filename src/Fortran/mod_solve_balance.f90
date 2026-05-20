@@ -1114,7 +1114,7 @@ subroutine recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping
 
     residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
     has_clear_progress = (residual_ratio < 0.95_rk)
-    is_stuck = no_acceptable_candidate .and. damping_attempt_selected >= 7 .and. &
+    is_stuck = no_acceptable_candidate .and. damping_attempt_selected >= max(1, pars%max_line_search_attempts - 1) .and. &
                       & (selected_balance_norm > global_residual_old + resid_tolerance .or. residual_ratio >= 0.999_rk)
 
     if (is_stuck) then

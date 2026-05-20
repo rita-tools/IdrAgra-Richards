@@ -252,15 +252,15 @@ pure subroutine get_vg_state(s_id, lyr_n, psi, theta, kr, dt_dpsi)
 
     if (psi_smooth_start < 0._rk .and. psi > psi_smooth_start) then
         ! Retention/capacity use the tiny near-saturation smoothing splice.
-        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start,     &
+        call cubic_hermite_value_and_slope(psi, psi_smooth_start, 0._rk, rc%t_smooth_start,           &
                                          & rc%dt_dpsi_smooth_start, t_sat, 0._rk, theta, dt_dpsi_local)
     else
         theta = t_res + se * (t_sat - t_res)
 
-        x_pow_nm1 = x_pow_n / x
-        ! Se = (1 + (alpha*|psi|)^n)^(-m). For psi < 0, d|psi|/dpsi = -1,
-        ! hence dSe/dpsi is positive.
-        dt_dpsi_local = (t_sat - t_res) * m * n * alpha * x_pow_nm1 * inv_term**(-m-1._rk)
+        if (present(dt_dpsi)) then
+            x_pow_nm1 = x_pow_n / x
+            dt_dpsi_local = (t_sat - t_res) * m * n * alpha * x_pow_nm1 * inv_term**(-m-1._rk)
+        end if
     end if
 
     ! Conductivity stays on the plain Mualem-van Genuchten curve.

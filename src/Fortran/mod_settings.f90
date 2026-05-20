@@ -21,6 +21,7 @@ type parameters
 
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
+    integer :: max_line_search_attempts = 8 ! [-] Maximum damping candidates tested inside each Picard iteration.
     real(rk) :: h_converg   ! [mm] Steady state is assumed to have been reached when when layer moisture in two subsequent iterations differ by less than this value.
     real(rk) :: mualem_l = 0.5_rk ! mualem's pore-connectivity parameter, used to calculate hydraulic conductivity from soil moisture. 0.5 is a common default. todo: consider exposing this and/or moving it to soil parameters
     real(rk) :: psi_relax = 0.5_rk ! [-] under-relaxation factor for Picard pressure-head updates (0.05<psi_relax<=1) ! todo: unused?
@@ -304,6 +305,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%cell_size_m2)
             case('max_hour_splits', 'max_hr_splits', 'max_time_splits', 'max_timestep_splits', 'max_hour_halvings')
                 call assign_value(val, par%max_hr_splits)
+            case('max_line_search_attempts', 'max_damping_attempts', 'line_search_attempts', 'damping_attempts')
+                call assign_value(val, par%max_line_search_attempts)
             case('max_pond_height', 'h_pond_max', 'h_max_pond', 'h_pond_threshold', 'weir_height', 'h_weir', 'h_pond_weir')
                 call assign_value(val, par%h_pond_max)
             case('pond_drain_rate', 'pond_drain_rate_hr', 'pond_outlet_rate', 'pond_drain_base_intensity')
@@ -381,6 +384,10 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
 
     if (par%psi_sat_smoothing_mm < 0._rk) then
         call loge('psi_sat_smoothing_mm must be >= 0 because it is stored as a suction magnitude in mm.')
+        call pause_and_stop
+    end if
+    if (par%max_line_search_attempts < 1 .or. par%max_line_search_attempts > 8) then
+        call loge('max_line_search_attempts must be between 1 and 8.')
         call pause_and_stop
     end if
 end subroutine read_settings_file
