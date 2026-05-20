@@ -7,7 +7,7 @@ use mod_soil, only: get_vg_state, sat_dt_dpsi
 use mod_timing, only: timer_start, timer_stop_add
 implicit none
 private
-public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state,       &
+public :: build_hydraulic_state, build_soil_fluxes, assemble_linear_system, solve_richards, evaluate_current_state, &
         & damp_richards_solution, compute_layer_balance_residuals, update_psi, correct_dh_dpsi
 
 real(rk), parameter :: omega_aitken_min = 0.05_rk ! [-] lower bound for adaptive damping seeds
@@ -79,32 +79,31 @@ subroutine build_soil_fluxes(dt_hr, thickness, z_mid, head, k_node, k_sat, h_pon
     integer :: ly, nly
     real(rk) :: delta_z, k_face, psi_bot
     real(rk) :: psi_top, lambda_up, lambda_dn, grav_up, grav_dn
-    real(rk) :: q_face_rate(size(q_face))
 
     nly = size(head)
 
     ! q_face(1): top boundary into layer 1
     if (h_inf_pot > 0._rk) then
         psi_top = head(1) - z_mid(1)
-        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1),     &
-                                  & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_face_rate(1))
+        call surface_boundary_terms(thickness(1), z_mid(1), psi_top, k_node(1), k_sat(1), &
+                                  & h_pond_mean, h_inf_pot, lambda_up, grav_up, q_face(1) )
+        q_face(1) = q_face(1) * dt_hr
     else
-        q_face_rate(1) = 0._rk
+        q_face(1) = 0._rk
     end if
 
     ! q_face(ly+1): from layer ly into layer ly+1
     do ly = 1, nly-1
         delta_z = abs(z_mid(ly) - z_mid(ly+1))
         k_face = interface_k(k_node(ly), k_node(ly+1), 0.5_rk*thickness(ly), 0.5_rk*thickness(ly+1))
-        q_face_rate(ly+1) = k_face * (head(ly) - head(ly+1)) / delta_z
+        q_face(ly+1) = dt_hr * k_face * (head(ly) - head(ly+1)) / delta_z
     end do
 
     ! q_face(nly+1): from layer nly to bottom boundary (out of the profile)
     psi_bot = head(nly) - z_mid(nly)
     call bottom_boundary_terms(thickness(nly), z_mid(nly), psi_bot, k_node(nly), k_sat(nly), &
-                             & has_wt_data, z_wt, lambda_dn, grav_dn, q_face_rate(nly+1)     )
-
-    q_face(:) = q_face_rate(:) * dt_hr
+                             & has_wt_data, z_wt, lambda_dn, grav_dn, q_face(nly+1)          )
+    q_face(nly+1) = q_face(nly+1) * dt_hr
 
 end subroutine build_soil_fluxes
 
@@ -508,17 +507,22 @@ end subroutine choose_starting_omega
 real(rk) function aitken_relaxation_seed(prev_picard_correction, picard_correction, prev_omega, omega_fallback)
     real(rk), intent(in) :: prev_picard_correction(:), picard_correction(:), prev_omega, omega_fallback
 
-    real(rk) :: correction_delta(size(picard_correction))
-    real(rk) :: denom, omega_candidate
+    integer :: i
+    real(rk) :: correction_delta, denom, numer, omega_candidate
 
     aitken_relaxation_seed = omega_fallback
     if (prev_omega <= 0._rk) return
 
-    correction_delta(:) = picard_correction(:) - prev_picard_correction(:)
-    denom = dot_product(correction_delta(:), correction_delta(:))
+    denom = 0._rk
+    numer = 0._rk
+    do i = 1, size(picard_correction)
+        correction_delta = picard_correction(i) - prev_picard_correction(i)
+        denom = denom + correction_delta * correction_delta
+        numer = numer + prev_picard_correction(i) * correction_delta
+    end do
     if (denom <= tiny(1._rk)) return
 
-    omega_candidate = -prev_omega * dot_product(prev_picard_correction(:), correction_delta(:)) / denom
+    omega_candidate = -prev_omega * numer / denom
     if (omega_candidate /= omega_candidate) return
 
     ! Dynamic Aitken relaxation updates only the scalar damping factor while
