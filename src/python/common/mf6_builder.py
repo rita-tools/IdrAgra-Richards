@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 from pathlib import Path
-from typing import Optional, Sequence
-import sys
+from typing import Callable, Optional, Sequence
 import flopy
-from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 from common.runtime_paths import mf6_model_dir
 from common.mf6_params_reader import ModflowParams, load_modflow_params
 
-MF6_READY_FLAG = "mf6_ready.flag"
+LogFn = Callable[[str], None]
 
-loge, logw, logi = get_fortran_logger()
-ensure_fortran_argv_registered()
+def _default_log(msg: str) -> None:
+    print(msg)
 
 def _format_vector(values: Sequence[float], max_items: int = 20) -> str:
     """
@@ -37,6 +35,7 @@ def maybe_log_mf6_exchange(
     day_index: int,
     recharge_m_per_day: Sequence[float],
     head_m: Sequence[float],
+    logi: LogFn | None = None,
 ) -> None:
     """
     Call this from your *coupling loop* (the place where you actually send recharge to MF6
@@ -49,6 +48,7 @@ def maybe_log_mf6_exchange(
     if not params.debug_print_exchange:
         return
 
+    logi = logi or _default_log
     logi(f"MF6 exchange [day={day_index}]: recharge (m/day) = {_format_vector(recharge_m_per_day)}")
     logi(f"MF6 exchange [day={day_index}]: head (m)         = {_format_vector(head_m)}")
 
@@ -58,6 +58,8 @@ def build_simple_mf6_model(
     total_days: int,
     sim_name: str = "idragra_gw",
     params_path: Optional[Path] = None,
+    logi: LogFn | None = None,
+    logw: LogFn | None = None,
 ) -> Path:
     """
     Build a simple 1D MODFLOW 6 groundwater model:
@@ -67,6 +69,8 @@ def build_simple_mf6_model(
     - 1 stress period per day (total_days)
     - RCH package present (values updated at runtime by IdrAgra coupling)
     """
+    logi = logi or _default_log
+    logw = logw or _default_log
     p = load_modflow_params(params_path)
     ws = mf6_model_dir()
 
@@ -184,14 +188,5 @@ def build_simple_mf6_model(
     # ---------- 13) Write input ----------
     logi(f"MF6 builder: writing simulation in {ws}")
     sim.write_simulation()
-
-    # ---------- 14) Ready flag ----------
-    ready_flag = ws / MF6_READY_FLAG
-    try:
-        ready_flag.unlink()
-    except FileNotFoundError:
-        pass
-    ready_flag.write_text("ok", encoding="ascii")
-    logi(f"MF6 builder: wrote ready flag {ready_flag}")
 
     return ws

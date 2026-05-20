@@ -1,10 +1,9 @@
 # parent.py
 # Note: the fortran logging procedures are not available here; use regular prints or the tee helpers.
 
-import os, sys, subprocess, threading
+import os, sys
 from pathlib import Path
-from common.runtime_paths import ensure_cwd, desired_cwd, is_frozen, reset_temp_root, bundle_dir
-from common.logger import log_path, tee_line_stream
+from common.runtime_paths import ensure_cwd, desired_cwd, reset_temp_root, bundle_dir
 
 # Deals with Windows DLL search path issues #todo: is this actually needed?
 def _bootstrap_windows_dll_dirs():
@@ -69,93 +68,19 @@ if __package__ in (None, ""):
         sys.path.insert(0, str(_pkg_root))
 
 
-# Launches a subprocess for the given role
-def launch_role_subprocess(role: str, extra_args: list[str] | None = None, *,
-                           stdin=None, capture_io: bool = True) -> subprocess.Popen:
-    user_args = [a for a in sys.argv[1:]
-                 if a not in ("--as-worker", "--role", "idragra", "modflow", "logger")]
-    if extra_args:
-        user_args.extend(extra_args)
-
-    creationflags = 0
-    if os.name == "nt" and hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
-        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
-
-    # ensure unbuffered stdio in children
-    env = os.environ.copy()
-    env["PYTHONUNBUFFERED"] = "1"                # Python unbuffered
-    env.setdefault("GFORTRAN_UNBUFFERED_ALL", "1")  # helps many MinGW gfortran builds
-
-    if is_frozen():
-        # Frozen (i.e. exe file, release): re-run the bundled exe with a role flag
-        cmd = [sys.executable, "--role", role, *user_args]
-    else:
-        # Dev: run this .py file as a script, not as a module
-        script = Path(__file__).resolve()
-        cmd = [sys.executable, "-u", str(script), "--role", role, *user_args]
-
-    cwd = str(desired_cwd())
-
-    return subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        stdin=stdin,
-        stdout=(subprocess.PIPE if capture_io else None),
-        stderr=(subprocess.PIPE if capture_io else None),
-        bufsize=0,
-        creationflags=creationflags,
-        env=env,
-    )
-
-# supervisor main; starts and monitors all roles
+# supervisor main; runs the coupled IdrAgra/MODFLOW workflow in one process
 def supervise():
     cwd = desired_cwd()
-    lp = log_path()
     print("")
     print(f"[PARENT] EXE is {sys.executable}")
     print(f"[PARENT] working directory is {cwd}")
-    print(f"[PARENT] logging at {lp}")
+    print("[PARENT] running IdrAgra and MODFLOW in one process")
     print("")
-    lp.parent.mkdir(parents=True, exist_ok=True)
 
-    # Start IdrAgra and MODFLOW workers (roles) with their own pipes.
-    idragra = launch_role_subprocess("idragra")
-    modflow = launch_role_subprocess("modflow")
-
-    threads = []
-    with open(lp, "wb", buffering=0) as log_fh:
-        # Tee IDRAGRA (stdout & stderr)
-        if idragra.stdout:
-            threads.append(threading.Thread(
-                target=tee_line_stream, args=(idragra.stdout, sys.stdout, log_fh, "[IDRAGRA] "), daemon=False))
-        if idragra.stderr:
-            threads.append(threading.Thread(
-                target=tee_line_stream, args=(idragra.stderr, sys.stderr, log_fh, "[IDRAGRA][ERR] "), daemon=False))
-
-        # Tee MODFLOW (stdout & stderr)
-        if modflow.stdout:
-            threads.append(threading.Thread(
-                target=tee_line_stream, args=(modflow.stdout, sys.stdout, log_fh, "[MODFLOW] "), daemon=False))
-        if modflow.stderr:
-            threads.append(threading.Thread(
-                target=tee_line_stream, args=(modflow.stderr, sys.stderr, log_fh, "[MODFLOW][ERR] "), daemon=False))
-
-        for t in threads:
-            t.start()
-
-        rc_idra = rc_mod = 0
-        try:
-            rc_idra = idragra.wait()
-            rc_mod  = modflow.wait()
-        finally:
-            for t in threads:
-                try:
-                    t.join(timeout=3)
-                except Exception:
-                    pass
-
-    print(f"[PARENT]: IdrAgra rc={rc_idra}  MODFLOW rc={rc_mod}")
-    return 0 if (rc_idra == 0 and rc_mod == 0) else 1
+    from roles.idragra import main as _main
+    rc = _main()
+    print(f"[PARENT]: IdrAgra rc={rc}")
+    return 0 if rc is None else int(rc)
 
 # Role dispatcher: when run with --role <name>, import and run that role in-process.
 def dispatch_role():
@@ -169,8 +94,8 @@ def dispatch_role():
             from roles.idragra import main as _main
             return _main()
         elif role == "modflow":
-            from roles.modflow import main as _main
-            return _main()
+            print("[PARENT] The MODFLOW worker role is obsolete; MODFLOW now runs in-process with IdrAgra.")
+            return 2
         else:
             print("[PARENT] Unknown role. Valid roles: idragra | modflow")
             return 2

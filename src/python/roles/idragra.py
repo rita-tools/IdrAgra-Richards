@@ -1,15 +1,12 @@
 # roles/idragra.py
 
-import os, sys, time, json, array
+import os, sys, time
 from cffi import FFI
 from pathlib import Path
 import csv
 
-from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, is_frozen, bundle_dir
+from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, bundle_dir
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
-from common.coupling import static_info_path, perc_path, perc_ready_path, wt_path, wt_ready_path
-from common.mf6_builder import build_simple_mf6_model
-from common.mf6_params_reader import load_modflow_params
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
@@ -216,29 +213,6 @@ def get_date_string(year: int, in_doy: int) -> str:
     d = doy if doy > 0 else 1
     return f"{y:04d}-{m:02d}-{d:02d}"
 
-# Waits for the Modflow process to pass data; prints a message if this is taking a while
-def _read_heads_for_day(day: int, n_cells: int, logi, logw, loge, date) -> list[float]:
-    ready = wt_ready_path(day)
-    wt_file = wt_path(day)
-
-    elapsed = 0
-    while not ready.exists():
-        time.sleep(0.001)
-        elapsed += 0.001
-        if elapsed >= 5.0:
-            logi(f"Waiting for MODFLOW to pass groundwater heads for day {day}...", date=date)
-            elapsed = 0.0
-
-    arr = array.array("d")
-    with wt_file.open("rb") as f:
-        arr.fromfile(f, n_cells)
-
-    if len(arr) != n_cells: #todo: eventually remove after testing
-        loge(f"wt file for day {day} has {len(arr)} cells, expected {n_cells}")
-
-    heads = [float(x) for x in arr]
-    return heads
-
 # -------------todo: move to dedicated output module ---------------
 
 def print_wt_output(cell: int, doy: int, wtable_z: float, h_perc: float) -> None:
@@ -311,23 +285,15 @@ def main():
 
     total_days = sim_length + warmup_days
 
-    # Sets up Modflow simulation if needed
+    # Sets up MODFLOW simulation if needed. The coupling is synchronous and in-process:
+    # IdrAgra produces percolation for one day, MODFLOW advances that day, then returns
+    # the water table for IdrAgra's next day.
+    modflow = None
     if needs_modflow_sim:
-        mf6_ws = build_simple_mf6_model(tot_cells, total_days)
-        logi(f"Built MF6 model in {mf6_ws}")
-        static_info = {
-            "tot_cells": tot_cells,
-            "sim_length_days": sim_length,
-            "warmup_days": warmup_days,
-            "total_days": total_days,
-        }
-        mf6p = load_modflow_params()
-        wtable0 = max(mf6p.top_elev - mf6p.strt_head, 0.0) # water table's depth below soil surface (positive)
-        wtable_z = [wtable0] * tot_cells
-    else:
-        static_info = {"shutdown_modflow": True}
-    sip = static_info_path()
-    sip.write_text(json.dumps(static_info), encoding="utf-8")
+        from common.modflow_coupler import ModflowCoupler
+
+        modflow = ModflowCoupler(tot_cells, total_days, logi=logi, logw=logw, loge=loge)
+        wtable_z = modflow.initial_wtable_z()
 
 
     # todo: can this be merged with get_sim_info?
@@ -340,8 +306,6 @@ def main():
 
     # Main simulation loop
     for day in range(total_days):
-
-        date = get_date_string(year, doy)
 
         # Runs IdrAgra for today (cells from 1 to tot_cells, in order)
         # (also sets doy and year to tomorrow's values)
@@ -366,18 +330,16 @@ def main():
         if needs_modflow_sim:
             perc_today = [float(h_perc[c]) for c in range(tot_cells)]
 
-            p = perc_path(day)
-            with p.open("wb") as f:
-                arr = array.array("d", perc_today) # 'd' = C double
-                arr.tofile(f)
-            perc_ready_path(day).touch()
-
-            wtable_z = _read_heads_for_day(day, tot_cells, logi, logw, loge, date)
+            if modflow is None:
+                raise RuntimeError("MODFLOW coupling was requested but not initialized")
+            wtable_z = modflow.advance_one_day(day, perc_today)
 
             c = 3
             print_wt_output(c, doy, wtable_z[c], float(h_perc[c]))
 
     logi("Reached the end of the simulation period")
+    if modflow is not None:
+        modflow.close()
     idragra.finalize_sim()
 
     elapsed = time.time() - start_time
