@@ -1,14 +1,102 @@
-# roles/idragra.py
+# idragra.py
 
 import os, sys, time
 from cffi import FFI
 from pathlib import Path
 import csv
+from typing import NamedTuple, Sequence
 
 from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, bundle_dir
 from common.logger import get_fortran_logger, ensure_fortran_argv_registered
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
+
+
+class SimInfo(NamedTuple):
+    sim_length: int
+    warmup_days: int
+    tot_cells: int
+    needs_modflow_sim: bool
+
+
+class LoopDate(NamedTuple):
+    doy: int
+    year: int
+
+
+class SimResults(NamedTuple):
+    h_perc: list[float]
+
+
+class IdrAgraDll:
+    def __init__(self, ffi: FFI, lib):
+        self._ffi = ffi
+        self._lib = lib
+
+    def __getattr__(self, name: str):
+        return getattr(self._lib, name)
+
+    def initialize_sim(self, sim_root: Path) -> None:
+        sim_root_c = self._ffi.new("char[]", os.fsencode(os.fspath(sim_root)))
+        self._lib.initialize_sim(sim_root_c)
+
+    def get_sim_info(self) -> SimInfo:
+        sim_length = self._ffi.new("int*")
+        warmup_days = self._ffi.new("int*")
+        tot_cells = self._ffi.new("int*")
+        needs_modflow_sim = self._ffi.new("_Bool*")
+
+        self._lib.get_sim_info(sim_length, warmup_days, tot_cells, needs_modflow_sim)
+
+        return SimInfo(
+            sim_length=int(sim_length[0]),
+            warmup_days=int(warmup_days[0]),
+            tot_cells=int(tot_cells[0]),
+            needs_modflow_sim=bool(needs_modflow_sim[0]),
+        )
+
+    def start_loop(self) -> LoopDate:
+        doy = self._ffi.new("int*")
+        year = self._ffi.new("int*")
+
+        self._lib.start_loop(doy, year)
+
+        return LoopDate(doy=int(doy[0]), year=int(year[0]))
+
+    def run_one_day(
+        self,
+        date: LoopDate,
+        tot_cells: int,
+        wtable_z: Sequence[float] | None = None,
+    ) -> LoopDate:
+        doy = self._ffi.new("int*", date.doy)
+        year = self._ffi.new("int*", date.year)
+        wtable_z_ptr = (
+            self._ffi.new("double[]", list(wtable_z))
+            if wtable_z is not None
+            else self._ffi.NULL
+        )
+
+        self._lib.run_one_day(doy, year, int(tot_cells), wtable_z_ptr)
+
+        return LoopDate(doy=int(doy[0]), year=int(year[0]))
+
+    def get_results(self, tot_cells: int) -> SimResults:
+        h_perc = self._ffi.new(f"double[{tot_cells}]")
+
+        self._lib.get_results(
+            int(tot_cells),
+            self._ffi.NULL,  # mask
+            self._ffi.NULL,  # h_irr
+            h_perc,
+            self._ffi.NULL,  # h_t
+            self._ffi.NULL,  # h_e
+        )
+
+        return SimResults(h_perc=[float(h_perc[c]) for c in range(tot_cells)])
+
+    def finalize_sim(self) -> None:
+        self._lib.finalize_sim()
 
 # ---------- paths & environment ----------
 
@@ -81,13 +169,7 @@ void start_loop(int* doy, int* year);
 void run_one_day(int* doy, int* year, int tot_cells, double* wtable_modflow);
 void finalize_sim(void);
 const char* last_error(void);
-
-void get_results(int tot_cells,
-                 const int* mask,
-                 double* h_irr,
-                 double* h_perc,
-                 double* h_t,
-                 double* h_e);
+void get_results(int tot_cells, const int* mask, double* h_irr, double* h_perc, double* h_t, double* h_e);
 
 
 /* Optional libgfortran symbols (toolchain dependent) */
@@ -124,7 +206,7 @@ def load_header_text() -> str:
                                                                                                               # alternatively, consider loading the cffi earlier, i.e. in the parent.py
     return _FALLBACK_PROTOS + "\n" + _LOGGER_PROTOS
 
-def build_ffi_and_open() -> tuple[FFI, any]:
+def build_ffi_and_open() -> tuple[FFI, IdrAgraDll]:
     hdr = load_header_text()
     ffi = FFI()
     ffi.cdef(hdr)
@@ -132,26 +214,14 @@ def build_ffi_and_open() -> tuple[FFI, any]:
     so = dll_path()
     try_add_search_dirs()
     lib = ffi.dlopen(str(so))
-    return ffi, lib
+    return ffi, IdrAgraDll(ffi, lib)
 
 # ---------- command line arguments ----------
 
-# Removes "--as-worker" and role flags from the list of command line arguments and makes sure Fortran runtime can access it
+# Makes sure Fortran runtime can access the command line arguments.
 def set_gfortran_argv_if_available(ffi, lib) -> None:
     program_name = sys.argv[0]
-    rest = []
-    skip_next = False
-    for a in sys.argv[1:]:
-        if skip_next:
-            skip_next = False
-            continue
-        if a in ("--as-worker",):
-            continue
-        if a == "--role":
-            skip_next = True
-            continue
-        rest.append(a)
-    args = [program_name, *rest]
+    args = [program_name, *sys.argv[1:]]
     argv_bufs = [ffi.new("char[]", a.encode("utf-8")) for a in args]
     c_argv    = ffi.new("char*[]", argv_bufs)
     argc      = len(argv_bufs)
@@ -197,21 +267,6 @@ def make_log_functions(ffi: FFI, lib):
     def logi(msg: str, **kw): flog(2, msg, **kw)
     return loge, logw, logi
 
-
-# ---------- local helpers ----------
-
-# Converts year and doy to "YYYY-MM-DD" string
-def get_date_string(year: int, in_doy: int) -> str:
-    doy = int(in_doy)
-    y = int(year)
-    is_leap = (y % 4 == 0) and ((y % 100 != 0) or (y % 400 == 0))
-    dim = [31, 29 if is_leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    m = 1
-    while m <= 12 and doy > dim[m - 1]:
-        doy -= dim[m - 1]
-        m += 1
-    d = doy if doy > 0 else 1
-    return f"{y:04d}-{m:02d}-{d:02d}"
 
 # -------------todo: move to dedicated output module ---------------
 
@@ -262,24 +317,12 @@ def main():
 
     logi("Calling mod_interop_init.f90 from idragra.py...")
 
-    # os.fspath() keeps Path/str handling clean.
-    sim_root_c = ffi.new("char[]", os.fsencode(os.fspath(sim_root)))
-    idragra.initialize_sim(sim_root_c)
+    idragra.initialize_sim(sim_root)
 
-    # Retrieves some static information about the simulation
-    # (passed as pointers [_ptr], then converted as plain values)
-    # todo: eventually clean this main up, by having each function being a line only (calling an helper?)
+    # Retrieves some static information about the simulation.
     print("")
     logi("Retrieving simulation info [fortran --> python]...")
-    sim_length_ptr        = ffi.new("int*")
-    warmup_days_ptr       = ffi.new("int*")
-    tot_cells_ptr         = ffi.new("int*")
-    needs_modflow_sim_ptr = ffi.new("_Bool*")
-    idragra.get_sim_info(sim_length_ptr, warmup_days_ptr, tot_cells_ptr, needs_modflow_sim_ptr)
-    sim_length        = int(sim_length_ptr[0])
-    warmup_days       = int(warmup_days_ptr[0])
-    tot_cells         = int(tot_cells_ptr[0])
-    needs_modflow_sim = bool(needs_modflow_sim_ptr[0])
+    sim_length, warmup_days, tot_cells, needs_modflow_sim = idragra.get_sim_info()
     logi("Simulation info retrieved!")
     print("")
 
@@ -290,19 +333,14 @@ def main():
     # the water table for IdrAgra's next day.
     modflow = None
     if needs_modflow_sim:
-        from common.modflow_coupler import ModflowCoupler
+        from modflow import ModflowCoupler
 
         modflow = ModflowCoupler(tot_cells, total_days, logi=logi, logw=logw, loge=loge)
         wtable_z = modflow.initial_wtable_z()
 
 
     # todo: can this be merged with get_sim_info?
-    doy_ptr  = ffi.new("int*")
-    year_ptr = ffi.new("int*")
-    idragra.start_loop(doy_ptr, year_ptr)
-    doy = int(doy_ptr[0])
-    year = int(year_ptr[0])
-
+    current_date = idragra.start_loop()
 
     # Main simulation loop
     for day in range(total_days):
@@ -310,32 +348,21 @@ def main():
         # Runs IdrAgra for today (cells from 1 to tot_cells, in order)
         # (also sets doy and year to tomorrow's values)
         if needs_modflow_sim:
-            wtable_z_ptr = ffi.new("double[]", wtable_z)
-            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, wtable_z_ptr)
+            current_date = idragra.run_one_day(current_date, tot_cells, wtable_z)
         else:
-            idragra.run_one_day(doy_ptr, year_ptr, tot_cells, ffi.NULL)
-
-        doy = int(doy_ptr[0])
-        year = int(year_ptr[0])
+            current_date = idragra.run_one_day(current_date, tot_cells)
 
         # Receives some outputs from the fortran part
-        mask   = ffi.NULL
-        h_irr  = ffi.NULL
-        h_perc = ffi.new(f"double[{tot_cells}]")
-        h_t    = ffi.NULL
-        h_e    = ffi.NULL
-        idragra.get_results(tot_cells, mask, h_irr, h_perc, h_t, h_e)
+        results = idragra.get_results(tot_cells)
 
         # Sends percolation to MODFLOW and receives groundwater heads back
         if needs_modflow_sim:
-            perc_today = [float(h_perc[c]) for c in range(tot_cells)]
-
             if modflow is None:
                 raise RuntimeError("MODFLOW coupling was requested but not initialized")
-            wtable_z = modflow.advance_one_day(day, perc_today)
+            wtable_z = modflow.advance_one_day(day, results.h_perc)
 
             c = 3
-            print_wt_output(c, doy, wtable_z[c], float(h_perc[c]))
+            print_wt_output(c, current_date.doy, wtable_z[c], results.h_perc[c])
 
     logi("Reached the end of the simulation period")
     if modflow is not None:

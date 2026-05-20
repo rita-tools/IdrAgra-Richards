@@ -68,8 +68,7 @@ if __package__ in (None, ""):
         sys.path.insert(0, str(_pkg_root))
 
 
-# supervisor main; runs the coupled IdrAgra/MODFLOW workflow in one process
-def supervise():
+def main():
     cwd = desired_cwd()
     print("")
     print(f"[PARENT] EXE is {sys.executable}")
@@ -77,38 +76,16 @@ def supervise():
     print("[PARENT] running IdrAgra and MODFLOW in one process")
     print("")
 
-    from roles.idragra import main as _main
+    from idragra import main as _main
     rc = _main()
     print(f"[PARENT]: IdrAgra rc={rc}")
     return 0 if rc is None else int(rc)
 
-# Role dispatcher: when run with --role <name>, import and run that role in-process.
-def dispatch_role():
-    if "--role" in sys.argv:
-        try:
-            i = sys.argv.index("--role")
-            role = sys.argv[i+1] if i+1 < len(sys.argv) else ""
-        except Exception:
-            role = ""
-        if role == "idragra":
-            from roles.idragra import main as _main
-            return _main()
-        elif role == "modflow":
-            print("[PARENT] The MODFLOW worker role is obsolete; MODFLOW now runs in-process with IdrAgra.")
-            return 2
-        else:
-            print("[PARENT] Unknown role. Valid roles: idragra | modflow")
-            return 2
-    else:
-        return supervise()
-
 if __name__ == "__main__":
     ensure_cwd()
 
-    # these trigger only once (this main can be called more times)
-    if "--role" not in sys.argv:
-        print_header()
-        reset_temp_root() # cleans the temporary folder (might contain last simulation's files)
+    print_header()
+    reset_temp_root() # cleans the temporary folder (might contain last simulation's files)
 
-    rc = dispatch_role()
+    rc = main()
     os._exit(0 if rc is None else int(rc))

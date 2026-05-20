@@ -177,8 +177,8 @@ bundle: buildinfo $(DLL)
 		--add-binary="$(PYI_DLLABS):." \
 		--add-binary="$(PYI_WINPTHREADABS):." \
 		--add-data="$(PYM6_RES):pymf6/resources" \
-		--hidden-import=roles.idragra \
-		--hidden-import=roles.modflow \
+		--hidden-import=idragra \
+		--hidden-import=modflow \
 		--hidden-import=cffi
 
 bundle-dir: buildinfo $(DLL)

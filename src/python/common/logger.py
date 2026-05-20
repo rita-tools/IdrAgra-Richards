@@ -199,21 +199,8 @@ def ensure_fortran_argv_registered(ffi: FFI | None = None, lib=None):
         lib = _lib
     assert ffi is not None and lib is not None
 
-    # Strip framework flags; keep user args
     program_name = sys.argv[0]
-    rest = []
-    skip = False
-    for a in sys.argv[1:]:
-        if skip:  # skip arg after --role
-            skip = False
-            continue
-        if a in ("--as-worker",):
-            continue
-        if a == "--role":
-            skip = True
-            continue
-        rest.append(a)
-    args = [program_name, *rest]
+    args = [program_name, *sys.argv[1:]]
 
     argv_bufs = [ffi.new("char[]", a.encode("utf-8")) for a in args]
     c_argv    = ffi.new("char*[]", argv_bufs)
