@@ -1,12 +1,12 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head, mvg_state_from_cached, get_modif_vg_slope
+use mod_soil, only: soil_layer_status, initialize_pressure_head, get_vg_state
 use mod_settings, only: pars, arg, opts, is_control_cell
 use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
-use mod_richards, only: build_hydraulic_state, evaluate_current_state, compute_storage_slope,     &
+use mod_richards, only: build_hydraulic_state, evaluate_current_state, correct_dh_dpsi,           &
                       & solve_richards, damp_richards_solution, compute_layer_balance_residuals
 use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
@@ -79,8 +79,8 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     end if
     h_intercept = calc_interception(h_rain + h_irr_above, lai, c_id)
     h_intercept_day = h_intercept
-    h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr)
-    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_ground==0._rk)
+    h_rain_ground = h_rain - h_intercept * proportion(h_rain, h_irr_above)
+    h_irr_ground = merge(h_irr_above - h_intercept * proportion(h_irr_above, h_rain), h_irr_ground, h_irr_above > 0._rk)
 
     ! Calculates runoff from rain and/or irrigation*
     is_a_dry_but_closed_paddy = .false. ! future: implement this logic (how? needs a lot of info that we don't track). Most commonly, it can happen in the case of AWD.
@@ -359,6 +359,7 @@ subroutine print_timestep_usage_summary()
         end if
         call logi(trim(line))
     end do
+
 end subroutine print_timestep_usage_summary
 
 subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,    &
@@ -372,7 +373,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
 
-    integer :: iteration, damping_attempt_selected, stuck_fallback_count
+    integer :: iteration, damping_attempt_selected, iterations_used
+    integer :: stuck_fallback_count
     integer(kind=8) :: timer_clock_start
     logical :: has_wt_data, should_refine_early, no_acceptable_candidate, has_aitken_history
     type(iteration_diagnostics_buffer) :: diagnostics
@@ -391,7 +393,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: prev_picard_correction(size(lyr))
     real(rk) :: head_old(size(lyr)), head_new(size(lyr))
     real(rk) :: k_old(size(lyr)), k_new(size(lyr))
-    real(rk) :: storage_slope_old(size(lyr))
+    real(rk) :: dh_dpsi_old(size(lyr)), dh_dpsi_new(size(lyr))
 
     real(rk) :: h_t(size(lyr)), h_sink(size(lyr))
     real(rk) :: q_face_old(size(lyr)+1), q_face_new(size(lyr)+1)
@@ -428,53 +430,60 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     ! Builds the starting hydraulic state for the first Picard iteration.
     ! Later iterations reuse the state accepted at the end of the previous one.
-    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old)
+    call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old, dh_dpsi_old)
 
     ! Each iteration compares the current state ("_old") with a proposed state based on it ("_richards"),
     ! , and decides on a new state ("_new") that is either the Richards solution or a damped version of it.
     ! The new state can either be:
     !   accepted as the solution for the time-step;
     !   or used as a starting point for the next iteration ("_new" --> "_old").
+    iterations_used = 0
     Picard: do iteration = 1, max(pars%n_iterations, 1)
+        iterations_used = iterations_used + 1
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
-        call update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                     & h_pond_0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr, h_e_pond,   &
-                                     & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
+        call update_sinks(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
+                        & h_pond_0, h_pond_mean, h_de, h_mean, h_0, h_res, lyr, h_e_pond,   &
+                        & h_pond_after_evap, pond_time_frac, h_t, h_e_soil_used, h_sink     )
 
         ! Evaluates the _old soil state, computing the residual baseline used later to accept or reject updates
         ! Asks: how well does the current state match Darcy's law?
         !   or: If we were to accept the current state as the solution, how big would the imbalance be?
-        call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,     &
-                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data,  &
-                                  & z_wt, h_sink, q_face_old, global_residual_old, resid_tolerance             )
+        call evaluate_current_state(dt_hr, h_0, h_old, thickness, z_mid, head_old, k_old, k_sat, h_pond_0,    &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, &
+                                  & z_wt, h_sink, q_face_old, global_residual_old, resid_tolerance            )
 
-        ! Computes the storage slope term for the current state to use in the Richards solver
-        call compute_storage_slope(s_id, psi_old, thickness, q_face_old, h_sink, storage_slope_old)
+        ! Corrects dh/dpsi for the current state to use in the Richards solver
+        call correct_dh_dpsi(s_id, psi_old, thickness, q_face_old, h_sink, dh_dpsi_old)
 
         ! Solves the Richards system, proposing a new state (psi_richards)
-        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, storage_slope_old, &
+        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, dh_dpsi_old, &
                           & h_pond_mean, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
-        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond_0,            &
-                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt,        &
-                                  & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old, &
-                                  & resid_tolerance, psi_new, h_new, head_new, k_new, q_face_new, h_pond_new,              &
-                                  & bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,            &
-                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                   )
+        call damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, h_pond_0,               &
+                                  & h_pond_mean, h_inf_pot, h_e_pond, h_pond_after_evap / dt_hr, has_wt_data, z_wt,           &
+                                  & h_sink, psi_richards, prev_picard_correction, has_aitken_history, global_residual_old,    &
+                                  & resid_tolerance, psi_new, h_new, head_new, k_new, dh_dpsi_new, q_face_new,                &
+                                  & h_pond_new, bal_residual_lyr, omega, damping_attempt_selected, no_acceptable_candidate,   &
+                                  & global_residual_new, max_dpsi_raw, max_dpsi_selected                                      )
 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
-        call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual_new, diff_h_lyr, diff_p, diff_b, is_stable)
+        call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual_new, &
+                                 & diff_h_lyr, diff_p, diff_b, is_stable                      )
         call store_iteration_diagnostics(diagnostics, iteration, bal_residual_lyr, diff_h_lyr, diff_p, diff_b,          &
                                        & global_residual_old, omega, damping_attempt_selected, no_acceptable_candidate, &
                                        & global_residual_new, max_dpsi_raw, max_dpsi_selected                           )
-        if (is_stable) exit
+        if (is_stable) then
+            exit
+        end if
 
         ! If the simulation stopped progressing towards a solution, might decide to refine the timestep early
         call recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping_attempt_selected, global_residual_new, &
                                       & global_residual_old, resid_tolerance, stuck_fallback_count, should_refine_early   )
-        if (should_refine_early) exit
+        if (should_refine_early) then
+            exit
+        end if
 
         ! Prepares the next iteration
         h_old(:)      = h_new(:)
@@ -482,6 +491,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         psi_old(:)    = psi_new(:)
         head_old(:)   = head_new(:)
         k_old(:)      = k_new(:)
+        dh_dpsi_old(:) = dh_dpsi_new(:)
         q_face_old(:) = q_face_new(:)
         h_pond_mean   = 0.5_rk * (h_pond_0 + h_pond_new)
         h_mean(:)     = 0.5_rk * (h_0(:)   + h_new(:)  )
@@ -503,7 +513,8 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour             )
-    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, min(iteration, pars%n_iterations), &
+
+    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, iterations_used, &
                                         & cell, s_id, k_sat, has_wt_data, h_new, psi_new, q_face_new)
 
     call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
@@ -513,14 +524,13 @@ end subroutine iterate_profile_balance
 pure logical function has_prescribed_wtable(wtable_z)
     real(rk), intent(in) :: wtable_z
 
-    ! The no-groundwater sentinel used by standalone/interoperability code is
-    ! 9999 m. Any realistic finite depth is interpreted as a prescribed
-    ! groundwater level, even when it lies below the modelled profile.
+    ! The no-groundwater sentinel used by standalone/interoperability code is 9999 m.
+    ! Any other finite depth is interpreted as a prescribed groundwater level.
     has_prescribed_wtable = (wtable_z < max_prescribed_wtable_depth_m)
 end function has_prescribed_wtable
 
 ! Makes sure that the selected state, even if unstable, does not violate total mass balance.
-subroutine stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, &
+subroutine stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink,        &
                                   & h_new, q_face_new, h_pond_new, balance_residual_lyr)
 
     real(rk), intent(in) :: h_0(:), h_sink(:), h_new(:), h_pond_0, h_inf_pot, h_e_pond
@@ -553,23 +563,23 @@ subroutine stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, 
 end subroutine stabilize_unstable_state
 
 subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, s_id, k_sat, &
-                                          & has_wt_data, h_new, psi_new, q_face_new         )
+                                          & has_wt_data, h_new, psi_new, q_face_new              )
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, step, iteration, cell, s_id
     logical, intent(in) :: has_wt_data
     real(rk), intent(in) :: dt_hr, k_sat(:), h_new(:), psi_new(:), q_face_new(:)
 
     integer :: bottom_layer
-    real(rk) :: theta_bottom, kr_bottom, q_bot_free_drainage
+    real(rk) :: t_bottom, kr_bottom, q_bot_free_drainage
 
     if (.not. is_control_cell(cell)) return
 
     bottom_layer = size(h_new)
-    call mvg_state_from_cached(s_id, bottom_layer, psi_new(bottom_layer), theta_bottom, kr_bottom)
+    call get_vg_state(s_id, bottom_layer, psi_new(bottom_layer), t_bottom, kr_bottom)
     q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, has_wt_data)
 
-    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, has_wt_data, &
-                                        & h_new(bottom_layer), psi_new(bottom_layer), theta_bottom, kr_bottom,   &
+    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, has_wt_data,    &
+                                        & h_new(bottom_layer), psi_new(bottom_layer), t_bottom, kr_bottom,  &
                                         & k_sat(bottom_layer), q_face_new(bottom_layer + 1), q_bot_free_drainage)
 end subroutine write_substep_bottom_diagnostics
 
@@ -581,15 +591,18 @@ subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr,
 
     integer :: i, nly
     real(rk), parameter :: fd_eps_psi = 1._rk
-    real(rk) :: thickness(size(lyr)), psi(size(lyr))
-    real(rk) :: storage_slope(size(lyr)), q_face_hour(size(lyr)+1), sink_hour(size(lyr))
+    real(rk) :: thickness(size(lyr)), psi(size(lyr)), k_sat(size(lyr)), z_mid(size(lyr))
+    real(rk) :: h_state(size(lyr)), head_state(size(lyr)), k_state(size(lyr))
+    real(rk) :: dh_dpsi(size(lyr)), q_face_hour(size(lyr)+1), sink_hour(size(lyr))
     real(rk) :: theta_i, kr_i, theta_minus, theta_plus, kr_dummy
-    real(rk) :: c_theta_analytic, c_theta_fd, c_theta_solver, net_layer_in
+    real(rk) :: dt_dpsi_analytic, dt_dpsi_fd, dt_dpsi_solver, net_layer_in
 
     if (.not. is_control_cell(cell)) return
 
     nly = size(lyr)
     thickness(:) = soil_db(s_id)%thickness(:)
+    k_sat(:) = soil_db(s_id)%k_sat(:)
+    z_mid(:) = soil_db(s_id)%geom%z_mid(:)
     psi(:) = lyr(:)%psi
     sink_hour(:) = 0._rk
     q_face_hour(:) = 0._rk
@@ -600,26 +613,26 @@ subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr,
     end do
     sink_hour(1) = sink_hour(1) + h_e
 
-    call compute_storage_slope(s_id, psi, thickness, q_face_hour, sink_hour, storage_slope)
+    call build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h_state, head_state, k_state, dh_dpsi)
+    call correct_dh_dpsi(s_id, psi, thickness, q_face_hour, sink_hour, dh_dpsi)
 
     do i = 1, nly
-        call mvg_state_from_cached(s_id, i, psi(i), theta_i, kr_i)
-        call mvg_state_from_cached(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
-        call mvg_state_from_cached(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
-        call get_modif_vg_slope(s_id, i, psi(i), c_theta_analytic)
+        call get_vg_state(s_id, i, psi(i), theta_i, kr_i, dt_dpsi_analytic)
+        call get_vg_state(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
+        call get_vg_state(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
 
-        c_theta_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
-        c_theta_solver = storage_slope(i) / positive(thickness(i))
+        dt_dpsi_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
+        dt_dpsi_solver = dh_dpsi(i) / positive(thickness(i))
         net_layer_in = q_face_hour(i) - q_face_hour(i + 1) - sink_hour(i)
 
-        call print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, i, psi(i), theta_i, c_theta_analytic, &
-                                            & c_theta_fd, c_theta_solver, storage_slope(i), net_layer_in)
+        call print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, i, psi(i), theta_i, dt_dpsi_analytic, &
+                                            & dt_dpsi_fd, dt_dpsi_solver, dh_dpsi(i), net_layer_in            )
     end do
 end subroutine write_hourly_storage_diagnostics
 
-subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
-                                   & h_pond_0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr, h_e_pond,   &
-                                   & h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink          )
+subroutine update_sinks(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot,            &
+                                   & h_pond_0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr, h_e_pond, &
+                                   & h_pond_after_evap, pond_time_frac, h_t, h_e_soil, h_sink        )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell
@@ -631,7 +644,7 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
     real(rk), intent(out) :: h_t(:), h_e_soil, h_sink(:)
 
     integer :: i
-    real(rk) :: k_stress, h_de_eval
+    real(rk) :: k_stress, h_de_eval, sink_allowed, sink_scale
 
     ! --- Evaporation ---
     call update_pond_evap(h_pond_0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
@@ -657,11 +670,20 @@ subroutine update_substep_sink_terms(date, hr, cell, h_et0, kc_b, kc_max, p_raw,
 
     ! Theoretically the combined effect of transpiration and evaporation COULD bring h below h_res
     if (any(h_sink(:) > h_0(:) - h_res(:))) then
-        call loge("potential transpiration exceeds available water in at least one layer.", date, cell, hour=hr)
-        h_sink(:) = min(h_sink(:), h_0(:) - h_res(:))
+        call loge("potential evapotranspiration exceeds available water in at least one layer.", date, cell, hour=hr)
+
+        do i = 1, size(h_sink)
+            sink_allowed = max(0._rk, h_0(i) - h_res(i))
+            if (h_sink(i) <= sink_allowed) cycle
+
+            sink_scale = sink_allowed / max(h_sink(i), tiny(1._rk))
+            h_t(i) = h_t(i) * sink_scale
+            if (i == 1) h_e_soil = h_e_soil * sink_scale
+            h_sink(i) = sink_allowed
+        end do
     end if
 
-end subroutine update_substep_sink_terms
+end subroutine update_sinks
 
 subroutine initialize_iteration_diagnostics(hr_fracs, cell, diagnostics)
     integer, intent(in) :: hr_fracs, cell
@@ -690,10 +712,9 @@ subroutine initialize_iteration_diagnostics(hr_fracs, cell, diagnostics)
 
 end subroutine initialize_iteration_diagnostics
 
-subroutine store_iteration_diagnostics(diagnostics, iteration, balance_residual_lyr, diff_h_lyr, diff_p, diff_b, &
-                                     & global_residual_old, omega_selected,                       &
-                                     & line_search_iter_selected, used_best_fallback,             &
-                                     & global_residual_new, max_dpsi_raw, max_dpsi_selected)
+subroutine store_iteration_diagnostics(diagnostics, iteration, balance_residual_lyr, diff_h_lyr, diff_p, diff_b,           &
+                                     & global_residual_old, omega_selected, line_search_iter_selected, used_best_fallback, &
+                                     & global_residual_new, max_dpsi_raw, max_dpsi_selected                                )
 
     type(iteration_diagnostics_buffer), intent(inout) :: diagnostics
     integer, intent(in) :: iteration
@@ -738,19 +759,19 @@ subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, diagnostics, i
     if (is_stable .or. .not. diagnostics%is_enabled) return
 
     do sample_idx = 1, diagnostics%sample_count
-        call print_solver_trace(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell,          &
-                              & diagnostics%ls_iter(sample_idx), diagnostics%used_fallback(sample_idx),  &
-                              & diagnostics%omega(sample_idx), diagnostics%old_res_norm(sample_idx),     &
-                              & diagnostics%new_res_norm(sample_idx),                                    &
-                              & diagnostics%diff_h_max(sample_idx), diagnostics%diff_p(sample_idx),      &
-                              & diagnostics%diff_b(sample_idx), diagnostics%max_layer_res(sample_idx),   &
+        call print_solver_trace(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell,            &
+                              & diagnostics%ls_iter(sample_idx), diagnostics%used_fallback(sample_idx),    &
+                              & diagnostics%omega(sample_idx), diagnostics%old_res_norm(sample_idx),       &
+                              & diagnostics%new_res_norm(sample_idx),                                      &
+                              & diagnostics%diff_h_max(sample_idx), diagnostics%diff_p(sample_idx),        &
+                              & diagnostics%diff_b(sample_idx), diagnostics%max_layer_res(sample_idx),     &
                               & diagnostics%max_dpsi_raw(sample_idx), diagnostics%max_dpsi_used(sample_idx))
     end do
 
 end subroutine write_failure_diagnostics
 
 subroutine evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual, &
-                               & diff_h_lyr, diff_p, diff_b, is_stable                         )
+                               & diff_h_lyr, diff_p, diff_b, is_stable                  )
     real(rk), intent(in) :: h_new(:), h_old(:), h_pond_new, h_pond_old
     real(rk), intent(in) :: global_residual
     real(rk), intent(out) :: diff_h_lyr(:), diff_p, diff_b
@@ -765,7 +786,7 @@ subroutine evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_re
 end subroutine evaluate_stable_state
 
 subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
-                                & h_e_soil_used, q_face_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour        )
+                                & h_e_soil_used, q_face_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour             )
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, s_id
     real(rk), intent(in) :: thickness(:), h_res(:), h_pond_new, h_e_pond, h_e_soil_used
@@ -819,7 +840,7 @@ end subroutine update_evap_depletion
 
 ! Tracks the progress made in this iteration; if the simulation doesn't progress for more than two iterations in a row, suggests early timestep refinement
 subroutine recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping_attempt_selected, selected_balance_norm, &
-                                    & global_residual_old, resid_tolerance, stuck_in_a_row, should_refine_early     )
+                                    & global_residual_old, resid_tolerance, stuck_in_a_row, should_refine_early           )
     integer, intent(in) :: hr_fracs, damping_attempt_selected
     logical, intent(in) :: no_acceptable_candidate
     real(rk), intent(in) :: selected_balance_norm, global_residual_old, resid_tolerance
@@ -835,7 +856,7 @@ subroutine recognize_stuck_simulation(hr_fracs, no_acceptable_candidate, damping
 
     residual_ratio = selected_balance_norm / max(global_residual_old, tiny(1._rk))
     has_clear_progress = (residual_ratio < 0.95_rk)
-    is_stuck = no_acceptable_candidate .and. damping_attempt_selected >= 7 .and. &
+    is_stuck = no_acceptable_candidate .and. damping_attempt_selected >= max(1, pars%max_line_search_attempts - 1) .and. &
                       & (selected_balance_norm > global_residual_old + resid_tolerance .or. residual_ratio >= 0.999_rk)
 
     if (is_stuck) then

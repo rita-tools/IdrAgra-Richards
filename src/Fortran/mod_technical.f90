@@ -5,7 +5,8 @@ use, intrinsic :: ieee_exceptions
 use, intrinsic :: iso_fortran_env, only: output_unit
 implicit none
 private
-public :: get_cwd, set_halting_policy, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, get_work_folder_name
+public :: get_cwd, set_halting_policy, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, &
+        & get_work_folder_name
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
