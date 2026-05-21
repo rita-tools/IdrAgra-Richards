@@ -9,7 +9,7 @@ from pathlib import Path
 import os, sys
 from cffi import FFI
 from typing import BinaryIO
-from common.runtime_paths import bundle_dir, desired_cwd, exe_dir
+from runtime_paths import bundle_dir, desired_cwd, exe_dir
 
 # Prints the log file at the current working directory
 def log_path() -> Path:

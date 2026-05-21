@@ -8,11 +8,11 @@ from pathlib import Path
 import numpy as np
 from pymf6.mf6 import MF6
 
-from common.mf6_builder import build_simple_mf6_model
-from common.mf6_params_reader import load_modflow_params
-from common.utils import format_array_for_log
+from mf6_builder import build_simple_mf6_model
+from mf6_params_reader import load_modflow_params
 
-LogFn = Callable[[str], None]
+LogFn = Callable[..., None]
+DEBUG_LOG_CELL = 1
 
 
 def _heads_to_wtable_z(heads_1d: np.ndarray, top: float) -> np.ndarray:
@@ -60,20 +60,21 @@ class ModflowCoupler:
         self.mf6, self.gwf, self._loop = self._init_mf6(self.model_ws)
         self._rch_bc = None
         self._current_day = -1
+        self._last_wtable_z: np.ndarray | None = None
 
     def initial_wtable_z(self) -> list[float]:
         try:
             heads_1d = np.asarray(self.gwf.X, dtype=float).ravel()
             if heads_1d.size == self.tot_cells:
                 wtable_z = _heads_to_wtable_z(heads_1d, self.params.top_elev)
-                self._log_exchange(0, wtable_z_m=wtable_z, label="initial")
+                self._last_wtable_z = wtable_z.copy()
                 return [float(x) for x in wtable_z]
         except Exception as exc:
             self.logw(f"Could not read initial MODFLOW heads directly; using strt_head fallback: {exc}")
 
         fallback = max(self.params.top_elev - self.params.strt_head, 0.0)
         wtable_z = np.full(self.tot_cells, fallback, dtype=float)
-        self._log_exchange(0, wtable_z_m=wtable_z, label="initial fallback")
+        self._last_wtable_z = wtable_z.copy()
         return [float(x) for x in wtable_z]
 
     def advance_one_day(self, day: int, recharge_mm: Sequence[float]) -> list[float]:
@@ -103,7 +104,8 @@ class ModflowCoupler:
                         f"MODFLOW returned {heads_1d.size} heads, expected {self.tot_cells}"
                     )
                 wtable_z = _heads_to_wtable_z(heads_1d, self.params.top_elev)
-                self._log_exchange(day, wtable_z_m=wtable_z)
+                self._log_wtable_update(wtable_z)
+                self._last_wtable_z = wtable_z.copy()
                 return [float(x) for x in wtable_z]
 
         raise RuntimeError(f"MODFLOW model loop ended before completing day {day}")
@@ -163,24 +165,29 @@ class ModflowCoupler:
             )
 
         self._rch_bc.recharge = recharge_m_per_day
-        self._log_exchange(day, recharge_mm=recharge_mm)
+        self._log_recharge(recharge_m_per_day)
 
-    def _log_exchange(
-        self,
-        day: int,
-        *,
-        recharge_mm: np.ndarray | None = None,
-        wtable_z_m: np.ndarray | None = None,
-        label: str | None = None,
-    ) -> None:
+    def _debug_log_index(self, values: np.ndarray) -> int:
+        return min(max(DEBUG_LOG_CELL - 1, 0), values.size - 1)
+
+    def _log_recharge(self, recharge_m_per_day: np.ndarray) -> None:
         if not self.params.debug_print_exchange:
             return
 
-        suffix = f" ({label})" if label else ""
-        if recharge_mm is not None:
-            msg = format_array_for_log(recharge_mm, max_elems=5, precision=2)
-            self.logi(f"MF6 exchange [day={day}]{suffix}: recharge received (mm/day): {msg}")
+        idx = self._debug_log_index(recharge_m_per_day)
+        self.logi(
+            f"Modflow received recharge for {recharge_m_per_day[idx] * 1000:.6g} mm/day",
+            cell=idx + 1,
+        )
 
-        if wtable_z_m is not None:
-            msg = format_array_for_log(wtable_z_m, max_elems=5, precision=3)
-            self.logi(f"MF6 exchange [day={day}]{suffix}: wtable_z returned (m, >=0): {msg}")
+    def _log_wtable_update(self, wtable_z: np.ndarray) -> None:
+        if not self.params.debug_print_exchange:
+            return
+
+        idx = self._debug_log_index(wtable_z)
+        old = self._last_wtable_z[idx] if self._last_wtable_z is not None else float("nan")
+        new = wtable_z[idx]
+        self.logi(
+            f"Modflow updated wtable depth from {old:.6g} m to {new:.6g} m",
+            cell=idx + 1,
+        )

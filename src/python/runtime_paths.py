@@ -75,6 +75,6 @@ def reset_temp_root() -> Path:
             shutil.rmtree(root)
         except Exception as e:
             # best-effort cleanup; don't hard fail the whole run
-            print(f"[PARENT] Could not fully remove temp directory {root}: {e}")
+            print(f"Could not fully remove temp directory {root}: {e}")
     root.mkdir(parents=True, exist_ok=True)
     return root

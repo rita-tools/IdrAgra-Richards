@@ -3,7 +3,7 @@
 
 import os, sys
 from pathlib import Path
-from common.runtime_paths import ensure_cwd, desired_cwd, reset_temp_root, bundle_dir
+from runtime_paths import ensure_cwd, desired_cwd, reset_temp_root, bundle_dir
 
 # Deals with Windows DLL search path issues #todo: is this actually needed?
 def _bootstrap_windows_dll_dirs():
@@ -41,23 +41,23 @@ def _load_build_info():
         from build_info import __version__, __build_date__ # build_info is generated at compilation ("make buildinfo")
         return __version__, __build_date__
     except Exception:
-        print("[PARENT] Could not load build info; has build_info.py been generated during compilation?")
+        print("Could not load build info; has build_info.py been generated during compilation?")
         return "unknown", "unknown"
 
 def print_header():
     version, build_date = _load_build_info()
 
     print("")
-    print("[PARENT] =======================================================================")
-    print("[PARENT]                       IdrAgra v3 alpha - Welcome!                      ")
-    print("[PARENT] =======================================================================")
+    print("=======================================================================")
+    print("                      IdrAgra v3 alpha - Welcome!                      ")
+    print("=======================================================================")
     print("")
-    print(f"[PARENT] You are running version {version}, built on {build_date}.")
+    print(f"You are running version {version}, built on {build_date}.")
     print("")
-    print("[PARENT] This is a work in progress, and might not work as expected.")
-    print("[PARENT] Bugs? Issues? Suggestions? Let us know at paolo.soffietti@unimi.it")
+    print("This is a work in progress, and might not work as expected.")
+    print("Bugs? Issues? Suggestions? Let us know at paolo.soffietti@unimi.it")
     print("")
-    print("[PARENT] =======================================================================")
+    print("=======================================================================")
     print("")
 
 # Ensure package imports work when this file is executed directly as a script.
@@ -71,9 +71,9 @@ if __package__ in (None, ""):
 def main():
     cwd = desired_cwd()
     print("")
-    print(f"[PARENT] EXE is {sys.executable}")
-    print(f"[PARENT] working directory is {cwd}")
-    print("[PARENT] running IdrAgra and MODFLOW in one process")
+    print(f"EXE is {sys.executable}")
+    print(f"working directory is {cwd}")
+    print("running IdrAgra and MODFLOW in one process")
     print("")
 
     from idragra import main as _main

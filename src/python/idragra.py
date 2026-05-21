@@ -1,13 +1,12 @@
 # idragra.py
 
-import os, sys, time
-from cffi import FFI
+import os, sys, time, csv
+from cffi import FFI # Foreign Function Interface, used to call C-compatible functions in idragra.dll
 from pathlib import Path
-import csv
 from typing import NamedTuple, Sequence
 
-from common.runtime_paths import ensure_cwd, desired_cwd, exe_dir, bundle_dir
-from common.logger import get_fortran_logger, ensure_fortran_argv_registered
+from runtime_paths import ensure_cwd, desired_cwd, exe_dir, bundle_dir
+from logger import get_fortran_logger, ensure_fortran_argv_registered
 
 _CFFI_ARGV_KEEPALIVE = None  # holds (argv_bufs, c_argv) so GC won't free them
 
@@ -17,16 +16,14 @@ class SimInfo(NamedTuple):
     warmup_days: int
     tot_cells: int
     needs_modflow_sim: bool
-
+    control_cells: list[int]
 
 class LoopDate(NamedTuple):
     doy: int
     year: int
 
-
 class SimResults(NamedTuple):
     h_perc: list[float]
-
 
 class IdrAgraDll:
     def __init__(self, ffi: FFI, lib):
@@ -45,14 +42,37 @@ class IdrAgraDll:
         warmup_days = self._ffi.new("int*")
         tot_cells = self._ffi.new("int*")
         needs_modflow_sim = self._ffi.new("_Bool*")
+        control_cell_count = self._ffi.new("int*")
 
-        self._lib.get_sim_info(sim_length, warmup_days, tot_cells, needs_modflow_sim)
+        self._lib.get_sim_info(
+            sim_length,
+            warmup_days,
+            tot_cells,
+            needs_modflow_sim,
+            self._ffi.NULL,
+            0,
+            control_cell_count,
+        )
+        n_control_cells = int(control_cell_count[0])
+        control_cells = self._ffi.new(f"int[{max(n_control_cells, 1)}]")
+        if n_control_cells > 0:
+            self._lib.get_sim_info(
+                sim_length,
+                warmup_days,
+                tot_cells,
+                needs_modflow_sim,
+                control_cells,
+                n_control_cells,
+                control_cell_count,
+            )
+            n_control_cells = int(control_cell_count[0])
 
         return SimInfo(
             sim_length=int(sim_length[0]),
             warmup_days=int(warmup_days[0]),
             tot_cells=int(tot_cells[0]),
             needs_modflow_sim=bool(needs_modflow_sim[0]),
+            control_cells=[int(control_cells[i]) for i in range(n_control_cells)],
         )
 
     def start_loop(self) -> LoopDate:
@@ -164,7 +184,8 @@ def try_add_search_dirs():
 # todo: eventually move protos to a dedicated .h file
 _FALLBACK_PROTOS = r"""
 void initialize_sim(const char* sim_root);
-void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells, _Bool* needs_modflow_sim);
+void get_sim_info(int* sim_length_days, int* warmup_days, int* tot_cells, _Bool* needs_modflow_sim,
+                  int* control_cells, int max_control_cells, int* control_cell_count);
 void start_loop(int* doy, int* year);
 void run_one_day(int* doy, int* year, int tot_cells, double* wtable_modflow);
 void finalize_sim(void);
@@ -322,7 +343,13 @@ def main():
     # Retrieves some static information about the simulation.
     print("")
     logi("Retrieving simulation info [fortran --> python]...")
-    sim_length, warmup_days, tot_cells, needs_modflow_sim = idragra.get_sim_info()
+    sim_info = idragra.get_sim_info()
+    sim_length = sim_info.sim_length
+    warmup_days = sim_info.warmup_days
+    tot_cells = sim_info.tot_cells
+    needs_modflow_sim = sim_info.needs_modflow_sim
+    debug_log_cell = sim_info.control_cells[0] if sim_info.control_cells else 1
+    debug_log_cell_index = debug_log_cell - 1
     logi("Simulation info retrieved!")
     print("")
 
@@ -333,9 +360,16 @@ def main():
     # the water table for IdrAgra's next day.
     modflow = None
     if needs_modflow_sim:
-        from modflow import ModflowCoupler
+        import modflow as modflow_module
 
-        modflow = ModflowCoupler(tot_cells, total_days, logi=logi, logw=logw, loge=loge)
+        modflow_module.DEBUG_LOG_CELL = debug_log_cell
+        modflow = modflow_module.ModflowCoupler(
+            tot_cells,
+            total_days,
+            logi=logi,
+            logw=logw,
+            loge=loge,
+        )
         wtable_z = modflow.initial_wtable_z()
 
 
@@ -361,8 +395,12 @@ def main():
                 raise RuntimeError("MODFLOW coupling was requested but not initialized")
             wtable_z = modflow.advance_one_day(day, results.h_perc)
 
-            c = 3
-            print_wt_output(c, current_date.doy, wtable_z[c], results.h_perc[c])
+            print_wt_output(
+                debug_log_cell_index,
+                current_date.doy,
+                wtable_z[debug_log_cell_index],
+                results.h_perc[debug_log_cell_index],
+            )
 
     logi("Reached the end of the simulation period")
     if modflow is not None:

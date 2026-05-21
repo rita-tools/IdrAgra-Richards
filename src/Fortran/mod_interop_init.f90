@@ -31,7 +31,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
 
     character(len=:), allocatable :: sim_path
     integer :: i0
-    character(len=32) :: options_file
+    character(len=64) :: options_file
 
     print *, ''
     print*, "======================================================================="
@@ -135,14 +135,32 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call logi("Simulation initialization complete!")
 end subroutine initialize_sim
 
-subroutine get_sim_info(sim_length, warmup_days, tot_cells, needs_modflow_sim) bind(c, name = "get_sim_info")
-    integer(c_int), intent(out) :: sim_length, warmup_days, tot_cells
+subroutine get_sim_info(sim_length, warmup_days, tot_cells, needs_modflow_sim, p_control_cells, max_control_cells, &
+                       & control_cell_count) bind(c, name = "get_sim_info")
+    integer(c_int), intent(out) :: sim_length, warmup_days, tot_cells, control_cell_count
     logical(c_bool), intent(out) :: needs_modflow_sim
+    type(c_ptr), value :: p_control_cells
+    integer(c_int), value :: max_control_cells
+
+    integer(c_int), pointer :: control_cells(:) => null()
+    integer :: n_copy
 
     sim_length = opts%sim_length
     warmup_days = opts%warmup_days
     tot_cells = opts%tot_cells
     needs_modflow_sim = opts%needs_modflow_sim
+
+    if (allocated(opts%control_cells) .and. size(opts%control_cells) > 0) then
+        control_cell_count = size(opts%control_cells)
+    else
+        control_cell_count = 0
+    end if
+
+    if (c_associated(p_control_cells) .and. max_control_cells > 0 .and. control_cell_count > 0) then
+        call c_f_pointer(p_control_cells, control_cells, [max_control_cells])
+        n_copy = min(control_cell_count, max_control_cells)
+        control_cells(1:n_copy) = opts%control_cells(1:n_copy)
+    end if
 end subroutine get_sim_info
 
 ! Initializes the soil_stat variable for each cell, according to user options

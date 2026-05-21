@@ -1,7 +1,7 @@
 # common/mf6_params_reader.py
 
 from __future__ import annotations
-from common.runtime_paths import modflow_params_path
+from runtime_paths import modflow_params_path
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional

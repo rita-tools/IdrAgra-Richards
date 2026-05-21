@@ -2,56 +2,15 @@
 
 from __future__ import annotations
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional
 import flopy
-from common.runtime_paths import mf6_model_dir
-from common.mf6_params_reader import ModflowParams, load_modflow_params
+from runtime_paths import mf6_model_dir
+from mf6_params_reader import load_modflow_params
 
 LogFn = Callable[[str], None]
 
 def _default_log(msg: str) -> None:
     print(msg)
-
-def _format_vector(values: Sequence[float], max_items: int = 20) -> str:
-    """
-    Pretty-print a vector without flooding logs.
-    - If <= max_items, print all
-    - Else print min/max + first/last few
-    """
-    n = len(values)
-    if n == 0:
-        return "[]"
-    if n <= max_items:
-        return "[" + ", ".join(f"{v:.6g}" for v in values) + "]"
-    head = ", ".join(f"{v:.6g}" for v in values[:5])
-    tail = ", ".join(f"{v:.6g}" for v in values[-5:])
-    vmin = min(values)
-    vmax = max(values)
-    return f"[n={n}, min={vmin:.6g}, max={vmax:.6g}, first=[{head}], last=[{tail}]]"
-
-
-def maybe_log_mf6_exchange(
-    params: ModflowParams,
-    day_index: int,
-    recharge_m_per_day: Sequence[float],
-    head_m: Sequence[float],
-    logi: LogFn | None = None,
-) -> None:
-    """
-    Call this from your *coupling loop* (the place where you actually send recharge to MF6
-    and read heads back). The builder does not see daily recharge.
-
-    day_index: 0-based or 1-based is fine as long as you're consistent (log only).
-    recharge_m_per_day: length = ncol
-    head_m: length = ncol
-    """
-    if not params.debug_print_exchange:
-        return
-
-    logi = logi or _default_log
-    logi(f"MF6 exchange [day={day_index}]: recharge (m/day) = {_format_vector(recharge_m_per_day)}")
-    logi(f"MF6 exchange [day={day_index}]: head (m)         = {_format_vector(head_m)}")
-
 
 def build_simple_mf6_model(
     tot_cells: int,
