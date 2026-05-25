@@ -1,25 +1,17 @@
 module mod_interop_loop
 use iso_c_binding, only: c_int, c_double, c_ptr, c_associated, c_f_pointer
-use iso_fortran_env, only: output_unit
-use mod_cell, only: cell_information
-use mod_settings, only: opts, pars, arg
-use mod_crop, only: crop_time_series, update_crop_status
-use mod_weather, only: weather_time_series, calc_forecast_rain
-use mod_spacetime, only: get_date_string, update_doy, get_daylight_hrs
-use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters
+use mod_settings, only: opts, arg
+use mod_spacetime, only: get_date_string, update_doy
+use mod_solve_balance, only: reset_timestep_usage_counters
 use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
-use mod_databases, only: land_db, soil_db
-use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_soil_weighted
-use mod_irrigation, only: calc_daily_irrigation
-use mod_et, only: distribute_et
-use mod_logger, only: logi, logw, loge
+use mod_logger, only: logi
+use mod_loop, only: run_one_cell
 use mod_interop_init, only: w_ts,    & ! weather time series, containing all weather data for the simulation period
                           & c_ts,    & ! crop time series, containing phenological data for the simulation period (updated daily)
                           & wtab_ts, & ! water table time series, containing water table depth data for the simulation period (if read in input)
                           & soil,    & ! current soil status
                           & cell       ! cell information (basic info + ids to look up databases)
-use iso_c_binding
 implicit none
 private
 public :: run_one_day, get_results, start_loop
@@ -27,9 +19,6 @@ public :: run_one_day, get_results, start_loop
 logical :: warming_up
 real(rk), parameter :: default_wtable_z = 9999._rk ! [m] effectively absent water table, but still safe to convert to mm
 real(rk), allocatable :: h_irr_day(:)
-real(rk), allocatable :: temp_max(:), temp_min(:), wind(:), hum_min(:), et0(:), h_rain(:)
-real(rk), allocatable :: gdd_prev(:)
-integer, allocatable :: crop_id_prev_day(:)
 
 contains
 
@@ -47,20 +36,8 @@ subroutine start_loop(doy, year) bind(c, name = "start_loop")
     call reset_timestep_usage_counters()
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
-    if (allocated(temp_max)) deallocate(temp_max)
-    if (allocated(temp_min)) deallocate(temp_min)
-    if (allocated(wind)) deallocate(wind)
-    if (allocated(hum_min)) deallocate(hum_min)
-    if (allocated(et0)) deallocate(et0)
-    if (allocated(h_rain)) deallocate(h_rain)
-    if (allocated(gdd_prev)) deallocate(gdd_prev)
-    if (allocated(crop_id_prev_day)) deallocate(crop_id_prev_day)
 
     allocate(h_irr_day(opts%tot_cells))
-    allocate(temp_max(opts%tot_cells), temp_min(opts%tot_cells))
-    allocate(wind(opts%tot_cells), hum_min(opts%tot_cells))
-    allocate(et0(opts%tot_cells), h_rain(opts%tot_cells))
-    allocate(gdd_prev(opts%tot_cells), crop_id_prev_day(opts%tot_cells))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -108,17 +85,8 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
     date = get_date_string(year, doy)
 
-    temp_max(:) = w_ts%temp_max(:, d)
-    temp_min(:) = w_ts%temp_min(:, d)
-    wind(:) = w_ts%wind(:, d)
-    hum_min(:) = w_ts%hum_min(:, d)
-    et0(:) = w_ts%et0(:, d)
-    h_rain(:) = w_ts%h_rain(:, d)
-    gdd_prev(:) = c_ts%gdd(:, d-1)
-    crop_id_prev_day(:) = c_ts%id(:, d-1)
-
     cell_by_cell: do c = 1, opts%tot_cells
-        call run_one_cell(c, d, doy, date)
+        call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
     end do cell_by_cell
 
     ! Saves outputs for the current day
@@ -127,49 +95,6 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     d = d + 1
     call update_doy(doy, year, warming_up)
 end subroutine run_one_day
-
-subroutine run_one_cell(c, d, doy, date)
-    integer, intent(in) :: c, d, doy
-    character(len=10), intent(in) :: date
-
-    real(rk) :: dtbl_args(dtbl_col_n)
-    real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
-
-    temp_avg = 0.5_rk * (temp_max(c) + temp_min(c))
-    dlh = get_daylight_hrs(doy, cell(c)%latitude)
-
-    ! Calculates forecast rain
-    call calc_forecast_rain(w_ts%h_rain(c,:), pars%fc_days, d, size(w_ts%h_rain, dim=2), h_forecast)
-
-    ! Stores decision table arguments for the current cell (c) on the current day (d) in dtbl_args
-    call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast,        &
-                              & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
-
-    ! Updates crop phenology and variables for the current cell (c) on the current day (d), updating c_ts
-    call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
-                           & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
-    call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(c,d)) ! decision tables now have the updated crop id
-
-    ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
-    call distribute_et(c_ts%root_z(c,d), c_ts%id(c,d), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
-    call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone) ! t_rootzone is only known after distribute_et is run
-
-    ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
-    call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &!<-- weather
-                              & c_ts%id(c,d), c_ts%height(c,d), c_ts%kc_b(c,d),                        &!<-- crop
-                              & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &!<-- soil
-                              & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &!<-- soil
-                              & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &!<-- misc.
-                              & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )!<-- outputs
-
-    ! Solves the balance for the current cell (c) on the current day (d)
-    call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &!<-- weather
-                           & c_ts%id(c,d), c_ts%kc_b(c,d), c_ts%lai(c,d), c_ts%cn_pheno(c,d),                    &!<-- crop
-                           & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &!<-- soil
-                           & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &!<-- fluxes
-                           & cell(c)%slope, cell(c)%irr_method, cell(c)%wtable_z,                                &!<-- cell info
-                           & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )!<-- misc.
-end subroutine run_one_cell
 
 ! Acts as a link between the simulation loop and the output module.
 subroutine pass_outputs(d, date, soil_id)
@@ -183,7 +108,7 @@ subroutine pass_outputs(d, date, soil_id)
     end if
 
     call write_balance(d, date, soil(:), w_ts, h_irr_day, soil_id)
-    call write_control_cell_pheno(d, date, c_ts, et0)
+    call write_control_cell_pheno(d, date, c_ts, w_ts%et0(:, d))
     call write_control_cell_moisture(d, date, soil(:))
 end subroutine pass_outputs
 

@@ -1,15 +1,14 @@
 program standalone_main
-use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy, get_daylight_hrs
+use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
 use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, import_time_series, &
                      & open_input_file, split_into_tokens, array_to_string, get_sim_duration
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db, land_db, irr_db
-use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops, update_crop_status
-use mod_weather, only: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
+use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
+use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
-use mod_decision_tables, only: import_decision_tables, fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, &
-                             & dtbl_crop_id, dtbl_t_soil_weighted
+use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
                     & timer_start, timer_stop_add, percent_string
@@ -17,10 +16,9 @@ use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use mod_output, only: prepare_output_files, write_balance, write_control_cell_pheno, write_control_cell_moisture, &
                     & print_final_condition, close_output_files
-use mod_irrigation, only: calc_daily_irrigation
-use mod_et, only: distribute_et
 use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
                            & print_nonconvergence_diagnostics
+use mod_loop, only: run_one_cell
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -45,16 +43,12 @@ integer :: current_day = 1
 integer :: warmup_year = 0
 real(rk), parameter :: default_wtable_z = 9999._rk
 real(rk), allocatable :: h_irr_day(:)
-real(rk), allocatable :: temp_max(:), temp_min(:), wind(:), hum_min(:), et0(:), h_rain(:)
-real(rk), allocatable :: gdd_prev(:)
-integer, allocatable :: crop_id_prev_day(:)
 
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
 real(rk) :: exec_time_s
 real(rk) :: initialization_time_s = 0._rk
-real(rk) :: update_crop_status_time_s = 0._rk
 real(rk) :: pass_outputs_time_s = 0._rk
 character(len=1024) :: sim_path
 
@@ -386,20 +380,8 @@ subroutine start_loop(doy, year)
     call reset_timestep_usage_counters()
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
-    if (allocated(temp_max)) deallocate(temp_max)
-    if (allocated(temp_min)) deallocate(temp_min)
-    if (allocated(wind)) deallocate(wind)
-    if (allocated(hum_min)) deallocate(hum_min)
-    if (allocated(et0)) deallocate(et0)
-    if (allocated(h_rain)) deallocate(h_rain)
-    if (allocated(gdd_prev)) deallocate(gdd_prev)
-    if (allocated(crop_id_prev_day)) deallocate(crop_id_prev_day)
 
     allocate(h_irr_day(opts%tot_cells))
-    allocate(temp_max(opts%tot_cells), temp_min(opts%tot_cells))
-    allocate(wind(opts%tot_cells), hum_min(opts%tot_cells))
-    allocate(et0(opts%tot_cells), h_rain(opts%tot_cells))
-    allocate(gdd_prev(opts%tot_cells), crop_id_prev_day(opts%tot_cells))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -460,17 +442,8 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
-    temp_max(:) = w_ts%temp_max(:, d)
-    temp_min(:) = w_ts%temp_min(:, d)
-    wind(:) = w_ts%wind(:, d)
-    hum_min(:) = w_ts%hum_min(:, d)
-    et0(:) = w_ts%et0(:, d)
-    h_rain(:) = w_ts%h_rain(:, d)
-    gdd_prev(:) = c_ts%gdd(:, d-1)
-    crop_id_prev_day(:) = c_ts%id(:, d-1)
-
     do c = 1, opts%tot_cells
-        call run_one_cell(c, d, doy, date)
+        call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
     end do
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date)
@@ -478,46 +451,6 @@ subroutine run_one_day(doy, year)
     current_day = current_day + 1
     call update_doy(doy, year, warming_up)
 end subroutine run_one_day
-
-subroutine run_one_cell(c, d, doy, date)
-    integer, intent(in) :: c, d, doy
-    character(len=10), intent(in) :: date
-
-    integer(kind=8) :: timer_clock_start
-    real(rk) :: dtbl_args(dtbl_col_n)
-    real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
-
-    temp_avg = 0.5_rk * (temp_max(c) + temp_min(c))
-    dlh = get_daylight_hrs(doy, cell(c)%latitude)
-
-    call calc_forecast_rain(w_ts%h_rain(c,:), pars%fc_days, d, size(w_ts%h_rain, dim=2), h_forecast)
-
-    call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
-                              & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
-
-    call timer_start(timer_clock_start)
-    call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
-                           & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
-    call timer_stop_add(timer_clock_start, update_crop_status_time_s)
-    call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(c,d))
-
-    call distribute_et(c_ts%root_z(c,d), c_ts%id(c,d), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
-    call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone)
-
-    call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
-                              & c_ts%id(c,d), c_ts%height(c,d), c_ts%kc_b(c,d),                        &
-                              & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &
-                              & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &
-                              & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &
-                              & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )
-
-    call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &
-                           & c_ts%id(c,d), c_ts%kc_b(c,d), c_ts%lai(c,d), c_ts%cn_pheno(c,d),                    &
-                           & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &
-                           & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &
-                           & cell(c)%slope, cell(c)%irr_method, cell(c)%wtable_z,                                &
-                           & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )
-end subroutine run_one_cell
 
 subroutine pass_outputs(d, date)
     integer, intent(in) :: d
@@ -531,7 +464,7 @@ subroutine pass_outputs(d, date)
     end if
 
     call write_balance(d, date, soil(:), w_ts, h_irr_day, cell(:)%soil_id)
-    call write_control_cell_pheno(d, date, c_ts, et0)
+    call write_control_cell_pheno(d, date, c_ts, w_ts%et0(:, d))
     call write_control_cell_moisture(d, date, soil(:))
     call timer_stop_add(timer_clock_start, pass_outputs_time_s)
 end subroutine pass_outputs
@@ -558,7 +491,6 @@ subroutine finalize_standalone()
     call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
     call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
     call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
-    call logi("update_crop_status: "//trim(percent_string(update_crop_status_time_s, exec_time_s))//" of total runtime.")
     call logi("pass_outputs: "//trim(percent_string(pass_outputs_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 
