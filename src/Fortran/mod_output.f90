@@ -229,29 +229,6 @@ subroutine gather_output_info(cell_i, files_list)
         end do
     if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
 
-    name = 'solver_trace.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell',        &
-           &                     'LineSearchIter', 'UsedFallback', 'Omega', 'OldResNorm',        &
-           &                     'NewResNorm', 'ResidualRatio', 'DiffHMax',                      &
-           &                     'DiffP', 'DiffB', 'MaxLayerRes', 'MaxDPsiRaw', 'MaxDPsiUsed'     ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
-    name = 'substep_bottom_diag.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'Substep', 'DtHr', 'Iteration', 'Cell', &
-           &                     'Layer', 'UseHeadBottom', 'h', 'psi', 'Theta', 'Kr',    &
-           &                     'Ksat', 'Qbot', 'QbotFreeDrainage'                       ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
-    name = 'hourly_storage_diag.txt'
-    cols = [character(len=32) :: 'Date', 'Hour', 'HrFracs', 'Cell', 'Layer', 'psi',          &
-           &                     'Theta', 'CThetaAnalytic', 'CThetaFD',                       &
-           &                     'CThetaSolver', 'StorageSlope', 'NetLayerIn'                 ]
-    call append_output_file_info(files_list, name, cols, is_debug=.true.)
-
-    name = 'nonconvergence_diag.txt'
-    cols = [character(len=32) :: 'Cell', 'NonConvergences', 'CellHours', 'NonConvergencePct']
-    call append_output_file_info(files_list, name, cols, is_essential=.true.)
-
     ! control-cells files
     do c = 1, opts%tot_cells
 

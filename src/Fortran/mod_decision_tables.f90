@@ -4,7 +4,6 @@ use mod_utility, only: rk, pause_and_stop, split_string, no_value, clean_whitesp
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: opts, arg, is_control_cell
-use mod_timing, only: consult_decision_table_time_s, timer_start, timer_stop_add
 use mod_expression_parser, only: expr_token, collect_expression_keywords, compile_expression, append_compiled_expression,   &
                                & evaluate_expression_slice, expression_is_present, sign_to_code, sign_lt, sign_le, sign_gt, &
                                & sign_ge, sign_eq, sign_ne
@@ -452,11 +451,8 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     real(rk), optional, intent(in) :: et_frac(:), p_raw
 
     integer :: t, r, c, i
-    integer(kind=8) :: timer_clock_start
     real(rk), allocatable :: kword_values(:)
     logical :: row_is_satisfied, cell_is_satisfied
-
-    call timer_start(timer_clock_start)
 
     decision = .false.
     if (present(out1)) out1 = no_value
@@ -466,7 +462,6 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
     ! find table
     t = findloc(dtbls%name, name, dim=1)
     if (t == 0) then
-        call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
         return
     end if
 
@@ -520,7 +515,6 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
         end do
     end associate
 
-    call timer_stop_add(timer_clock_start, consult_decision_table_time_s)
 end subroutine consult_decision_table
 
 ! Compares the value of "argument" (a column of the decision table) against "cond%value" (usually some kind of threshold)

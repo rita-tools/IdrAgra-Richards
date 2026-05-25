@@ -1,8 +1,8 @@
 module mod_solve_balance
 use mod_databases, only: soil_db, crop_db, irr_db, van_genuchten_params
-use mod_soil, only: soil_layer_status, initialize_pressure_head, get_vg_state
-use mod_settings, only: pars, arg, opts, is_control_cell
-use mod_utility, only: rk, positive, no_value, itop, ftop, ftoa, proportion, pause_and_stop
+use mod_soil, only: soil_layer_status, initialize_pressure_head
+use mod_settings, only: pars, opts
+use mod_utility, only: rk, itop, ftop, ftoa, proportion
 use mod_logger, only: loge, logw, logi
 use mod_et, only: distribute_et, evaporate, get_wet_fraction, get_exposed_fraction, adjust_p, get_kc_max, calculate_stress
 use mod_runoff, only: get_cn, get_runoff, calc_interception
@@ -10,25 +10,10 @@ use mod_richards, only: build_hydraulic_state, evaluate_current_state, correct_d
                       & solve_richards, damp_richards_solution, compute_layer_balance_residuals
 use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
-use mod_output, only: print_solver_trace, print_substep_bottom_diagnostics, print_hourly_storage_diagnostics, &
-                    & write_nonconvergence_diagnostics
-use mod_timing, only: iterate_profile_balance_time_s, timer_start, timer_stop_add
 implicit none
 private
 public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
         & print_nonconvergence_diagnostics
-
-type iteration_diagnostics_buffer
-    logical :: is_enabled = .false.
-    integer :: sample_count = 0
-    integer :: max_samples = 0
-    integer, allocatable :: iteration(:)
-    integer, allocatable :: ls_iter(:), used_fallback(:)
-    real(rk), allocatable :: omega(:), old_res_norm(:), new_res_norm(:)
-    real(rk), allocatable :: diff_h_max(:), diff_p(:), diff_b(:)
-    real(rk), allocatable :: max_layer_res(:)
-    real(rk), allocatable :: max_dpsi_raw(:), max_dpsi_used(:)
-end type iteration_diagnostics_buffer
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
 integer(kind=8), allocatable :: cell_hour_counts(:), nonconvergence_counts(:)
@@ -154,6 +139,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
     unstable_flag = .false.
 
     split_level = 0
+    hr_fracs = 1
     try_fr: do while (split_level <= pars%max_hr_splits)
 
         hr_fracs = 2**split_level
@@ -172,8 +158,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
         stable_all = .true.
 
         do step = 1, hr_fracs
-            call iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot*dt_hr, h_et0*dt_hr, &
-                                       & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr(:), h_e, h_inf, is_stable                )
+            call iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot*dt_hr, h_et0*dt_hr, &
+                                       & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr(:), h_e, h_inf, is_stable          )
 
             if (.not. is_stable) then
                 if (split_level < pars%max_hr_splits) then
@@ -193,8 +179,6 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
     call register_accepted_hour_timestep(hr_fracs, unstable_flag)
 
-    call write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr(:), h_e, h_inf)
-
 end subroutine solve_profile_balance
 
 pure integer function splits_from_hour_substeps(hr_fracs)
@@ -210,29 +194,20 @@ pure integer function splits_from_hour_substeps(hr_fracs)
 end function splits_from_hour_substeps
 
 subroutine ensure_timestep_usage_counters()
-    integer(kind=8), allocatable :: tmp(:)
     integer :: required_size
 
     required_size = max(1, pars%max_hr_splits + 1)
 
-    if (.not. allocated(accepted_hour_counts)) then
-        allocate(accepted_hour_counts(required_size), unstable_hour_counts(required_size))
-        accepted_hour_counts(:) = 0_8
-        unstable_hour_counts(:) = 0_8
-        return
+    if (allocated(accepted_hour_counts)) then
+        if (size(accepted_hour_counts) == required_size .and. allocated(unstable_hour_counts) .and. &
+          & size(unstable_hour_counts) == required_size) return
+        deallocate(accepted_hour_counts)
     end if
+    if (allocated(unstable_hour_counts)) deallocate(unstable_hour_counts)
 
-    if (size(accepted_hour_counts) >= required_size) return
-
-    allocate(tmp(required_size))
-    tmp(:) = 0_8
-    tmp(1:size(accepted_hour_counts)) = accepted_hour_counts(:)
-    call move_alloc(tmp, accepted_hour_counts)
-
-    allocate(tmp(required_size))
-    tmp(:) = 0_8
-    tmp(1:size(unstable_hour_counts)) = unstable_hour_counts(:)
-    call move_alloc(tmp, unstable_hour_counts)
+    allocate(accepted_hour_counts(required_size), unstable_hour_counts(required_size))
+    accepted_hour_counts(:) = 0_8
+    unstable_hour_counts(:) = 0_8
 end subroutine ensure_timestep_usage_counters
 
 subroutine reset_timestep_usage_counters()
@@ -249,56 +224,48 @@ subroutine register_accepted_hour_timestep(hr_fracs, was_unstable)
     logical, intent(in) :: was_unstable
     integer :: split_idx
 
-    call ensure_timestep_usage_counters()
-
     split_idx = splits_from_hour_substeps(hr_fracs) + 1
+    if (.not. allocated(accepted_hour_counts) .or. .not. allocated(unstable_hour_counts)) return
     if (split_idx < 1 .or. split_idx > size(accepted_hour_counts)) return
 
+    !$omp atomic update
     accepted_hour_counts(split_idx) = accepted_hour_counts(split_idx) + 1_8
-    if (was_unstable) unstable_hour_counts(split_idx) = unstable_hour_counts(split_idx) + 1_8
+    if (was_unstable) then
+        !$omp atomic update
+        unstable_hour_counts(split_idx) = unstable_hour_counts(split_idx) + 1_8
+    end if
 end subroutine register_accepted_hour_timestep
 
 subroutine ensure_cell_convergence_counters()
-    integer(kind=8), allocatable :: tmp(:)
-    integer :: copy_size, required_size
+    integer :: required_size
 
     required_size = max(1, opts%tot_cells)
 
-    if (.not. allocated(cell_hour_counts)) then
-        allocate(cell_hour_counts(required_size))
-        cell_hour_counts(:) = 0_8
-    else if (size(cell_hour_counts) /= required_size) then
-        allocate(tmp(required_size))
-        tmp(:) = 0_8
-        copy_size = min(size(cell_hour_counts), required_size)
-        tmp(1:copy_size) = cell_hour_counts(1:copy_size)
-        call move_alloc(tmp, cell_hour_counts)
+    if (allocated(cell_hour_counts)) then
+        if (size(cell_hour_counts) == required_size .and. allocated(nonconvergence_counts) .and. &
+          & size(nonconvergence_counts) == required_size) return
+        deallocate(cell_hour_counts)
     end if
+    if (allocated(nonconvergence_counts)) deallocate(nonconvergence_counts)
 
-    if (.not. allocated(nonconvergence_counts)) then
-        allocate(nonconvergence_counts(required_size))
-        nonconvergence_counts(:) = 0_8
-        return
-    end if
-
-    if (size(nonconvergence_counts) == required_size) return
-
-    allocate(tmp(required_size))
-    tmp(:) = 0_8
-    copy_size = min(size(nonconvergence_counts), required_size)
-    tmp(1:copy_size) = nonconvergence_counts(1:copy_size)
-    call move_alloc(tmp, nonconvergence_counts)
+    allocate(cell_hour_counts(required_size), nonconvergence_counts(required_size))
+    cell_hour_counts(:) = 0_8
+    nonconvergence_counts(:) = 0_8
 end subroutine ensure_cell_convergence_counters
 
 subroutine register_cell_hour_result(cell, was_unstable)
     integer, intent(in) :: cell
     logical, intent(in) :: was_unstable
 
-    call ensure_cell_convergence_counters()
+    if (.not. allocated(cell_hour_counts) .or. .not. allocated(nonconvergence_counts)) return
     if (cell < 1 .or. cell > size(nonconvergence_counts)) return
 
+    !$omp atomic update
     cell_hour_counts(cell) = cell_hour_counts(cell) + 1_8
-    if (was_unstable) nonconvergence_counts(cell) = nonconvergence_counts(cell) + 1_8
+    if (was_unstable) then
+        !$omp atomic update
+        nonconvergence_counts(cell) = nonconvergence_counts(cell) + 1_8
+    end if
 end subroutine register_cell_hour_result
 
 subroutine print_nonconvergence_diagnostics()
@@ -307,7 +274,6 @@ subroutine print_nonconvergence_diagnostics()
     character(len=32) :: count_txt, total_txt, share_txt
 
     call ensure_cell_convergence_counters()
-    call write_nonconvergence_diagnostics(nonconvergence_counts, cell_hour_counts)
 
     do cell = 1, size(nonconvergence_counts)
         if (cell_hour_counts(cell) <= 0_8) cycle
@@ -362,22 +328,20 @@ subroutine print_timestep_usage_summary()
 
 end subroutine print_timestep_usage_summary
 
-subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,    &
+subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,          &
                                  & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable)
 
     character(len=10), intent(in) :: date
-    integer, intent(in) :: cell, hr, step, hr_fracs, s_id
+    integer, intent(in) :: cell, hr, hr_fracs, s_id
     real(rk), intent(in) :: dt_hr, wtable_z, h_inf_pot, h_et0, kc_b, kc_max, p_raw, few
     type(soil_layer_status), intent(inout) :: lyr(:)
     real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour
     real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
 
-    integer :: iteration, damping_attempt_selected, iterations_used
+    integer :: iteration, damping_attempt_selected
     integer :: stuck_fallback_count
-    integer(kind=8) :: timer_clock_start
     logical :: has_wt_data, should_refine_early, no_acceptable_candidate, has_aitken_history
-    type(iteration_diagnostics_buffer) :: diagnostics
 
     real(rk) :: z_wt
     real(rk) :: global_residual_old, resid_tolerance
@@ -399,8 +363,6 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     real(rk) :: q_face_old(size(lyr)+1), q_face_new(size(lyr)+1)
     real(rk) :: bal_residual_lyr(size(lyr))
     real(rk) :: diff_h_lyr(size(lyr))
-
-    call timer_start(timer_clock_start)
 
     z_wt = -wtable_z * 1000._rk
 
@@ -426,8 +388,6 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     has_aitken_history = .false.
     stuck_fallback_count = 0
 
-    call initialize_iteration_diagnostics(hr_fracs, cell, diagnostics)
-
     ! Builds the starting hydraulic state for the first Picard iteration.
     ! Later iterations reuse the state accepted at the end of the previous one.
     call build_hydraulic_state(s_id, psi_old, thickness, k_sat, z_mid, h_old, head_old, k_old, dh_dpsi_old)
@@ -437,9 +397,7 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
     ! The new state can either be:
     !   accepted as the solution for the time-step;
     !   or used as a starting point for the next iteration ("_new" --> "_old").
-    iterations_used = 0
     Picard: do iteration = 1, max(pars%n_iterations, 1)
-        iterations_used = iterations_used + 1
 
         ! Calculates "sinks" (evaporation, transpiration) using the (assumed) average humidity during the time-step
         call update_sinks(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot, &
@@ -471,9 +429,6 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
         ! Decides whether this is a stable solution for this time-step (if so, leaves the Picard loop)
         call evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual_new, &
                                  & diff_h_lyr, diff_p, diff_b, is_stable                      )
-        call store_iteration_diagnostics(diagnostics, iteration, bal_residual_lyr, diff_h_lyr, diff_p, diff_b,          &
-                                       & global_residual_old, omega, damping_attempt_selected, no_acceptable_candidate, &
-                                       & global_residual_new, max_dpsi_raw, max_dpsi_selected                           )
         if (is_stable) then
             exit
         end if
@@ -498,26 +453,18 @@ subroutine iterate_profile_balance(date, cell, hr, step, hr_fracs, dt_hr, s_id, 
 
     end do Picard
 
-    call write_failure_diagnostics(date, hr, step, dt_hr, cell, diagnostics, is_stable)
-
     if (.not. is_stable) then
         if (hr_fracs >= 2**pars%max_hr_splits) then
             ! At the finest allowed split, ensure that the state we carry forward at least preserves the mass balance
             call stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, h_new, &
                                         & q_face_new, h_pond_new, bal_residual_lyr           )
         else
-            call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
             return
         end if
     end if
 
     call finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new, psi_new, h_pond_new, h_e_pond, &
                               & h_e_soil_used, q_face_new, h_t, lyr, h_pond, h_e_hour, h_inf_hour             )
-
-    call write_substep_bottom_diagnostics(date, hr, step, dt_hr, iterations_used, &
-                                        & cell, s_id, k_sat, has_wt_data, h_new, psi_new, q_face_new)
-
-    call timer_stop_add(timer_clock_start, iterate_profile_balance_time_s)
 
 end subroutine iterate_profile_balance
 
@@ -561,74 +508,6 @@ subroutine stabilize_unstable_state(h_0, h_pond_0, h_inf_pot, h_e_pond, h_sink, 
     call compute_layer_balance_residuals(h_0, h_new, h_sink, q_face_new, balance_residual_lyr)
 
 end subroutine stabilize_unstable_state
-
-subroutine write_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, s_id, k_sat, &
-                                          & has_wt_data, h_new, psi_new, q_face_new              )
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, iteration, cell, s_id
-    logical, intent(in) :: has_wt_data
-    real(rk), intent(in) :: dt_hr, k_sat(:), h_new(:), psi_new(:), q_face_new(:)
-
-    integer :: bottom_layer
-    real(rk) :: t_bottom, kr_bottom, q_bot_free_drainage
-
-    if (.not. is_control_cell(cell)) return
-
-    bottom_layer = size(h_new)
-    call get_vg_state(s_id, bottom_layer, psi_new(bottom_layer), t_bottom, kr_bottom)
-    q_bot_free_drainage = merge(no_value, k_sat(bottom_layer) * kr_bottom, has_wt_data)
-
-    call print_substep_bottom_diagnostics(date, hr, step, dt_hr, iteration, cell, bottom_layer, has_wt_data,    &
-                                        & h_new(bottom_layer), psi_new(bottom_layer), t_bottom, kr_bottom,  &
-                                        & k_sat(bottom_layer), q_face_new(bottom_layer + 1), q_bot_free_drainage)
-end subroutine write_substep_bottom_diagnostics
-
-subroutine write_hourly_storage_diagnostics(date, hr, hr_fracs, cell, s_id, lyr, h_e, h_inf)
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, hr_fracs, cell, s_id
-    type(soil_layer_status), intent(in) :: lyr(:)
-    real(rk), intent(in) :: h_e, h_inf
-
-    integer :: i, nly
-    real(rk), parameter :: fd_eps_psi = 1._rk
-    real(rk) :: thickness(size(lyr)), psi(size(lyr)), k_sat(size(lyr)), z_mid(size(lyr))
-    real(rk) :: h_state(size(lyr)), head_state(size(lyr)), k_state(size(lyr))
-    real(rk) :: dh_dpsi(size(lyr)), q_face_hour(size(lyr)+1), sink_hour(size(lyr))
-    real(rk) :: theta_i, kr_i, theta_minus, theta_plus, kr_dummy
-    real(rk) :: dt_dpsi_analytic, dt_dpsi_fd, dt_dpsi_solver, net_layer_in
-
-    if (.not. is_control_cell(cell)) return
-
-    nly = size(lyr)
-    thickness(:) = soil_db(s_id)%thickness(:)
-    k_sat(:) = soil_db(s_id)%k_sat(:)
-    z_mid(:) = soil_db(s_id)%geom%z_mid(:)
-    psi(:) = lyr(:)%psi
-    sink_hour(:) = 0._rk
-    q_face_hour(:) = 0._rk
-    q_face_hour(1) = h_inf
-    do i = 1, nly
-        sink_hour(i) = lyr(i)%h_t_24(hr)
-        q_face_hour(i + 1) = lyr(i)%h_perc_24(hr)
-    end do
-    sink_hour(1) = sink_hour(1) + h_e
-
-    call build_hydraulic_state(s_id, psi, thickness, k_sat, z_mid, h_state, head_state, k_state, dh_dpsi)
-    call correct_dh_dpsi(s_id, psi, thickness, q_face_hour, sink_hour, dh_dpsi)
-
-    do i = 1, nly
-        call get_vg_state(s_id, i, psi(i), theta_i, kr_i, dt_dpsi_analytic)
-        call get_vg_state(s_id, i, psi(i) - fd_eps_psi, theta_minus, kr_dummy)
-        call get_vg_state(s_id, i, psi(i) + fd_eps_psi, theta_plus, kr_dummy)
-
-        dt_dpsi_fd = (theta_plus - theta_minus) / (2._rk * fd_eps_psi)
-        dt_dpsi_solver = dh_dpsi(i) / positive(thickness(i))
-        net_layer_in = q_face_hour(i) - q_face_hour(i + 1) - sink_hour(i)
-
-        call print_hourly_storage_diagnostics(date, hr, hr_fracs, cell, i, psi(i), theta_i, dt_dpsi_analytic, &
-                                            & dt_dpsi_fd, dt_dpsi_solver, dh_dpsi(i), net_layer_in            )
-    end do
-end subroutine write_hourly_storage_diagnostics
 
 subroutine update_sinks(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h_inf_pot,            &
                                    & h_pond_0, h_pond_mean, h_de, h_eval, h_0, h_res, lyr, h_e_pond, &
@@ -684,91 +563,6 @@ subroutine update_sinks(date, hr, cell, h_et0, kc_b, kc_max, p_raw, few, s_id, h
     end if
 
 end subroutine update_sinks
-
-subroutine initialize_iteration_diagnostics(hr_fracs, cell, diagnostics)
-    integer, intent(in) :: hr_fracs, cell
-    type(iteration_diagnostics_buffer), intent(out) :: diagnostics
-
-    ! Enable diagnostics only for control cells, verbose mode, and at the finest time-step
-    diagnostics%is_enabled = (is_control_cell(cell) .and. arg%verbose .and. &
-                            & hr_fracs == 2**pars%max_hr_splits)
-    diagnostics%sample_count = 0
-    diagnostics%max_samples = max(pars%n_iterations, 1)
-
-    if (.not. diagnostics%is_enabled) return
-
-    allocate(diagnostics%iteration(diagnostics%max_samples))
-    allocate(diagnostics%ls_iter(diagnostics%max_samples))
-    allocate(diagnostics%used_fallback(diagnostics%max_samples))
-    allocate(diagnostics%omega(diagnostics%max_samples))
-    allocate(diagnostics%old_res_norm(diagnostics%max_samples))
-    allocate(diagnostics%new_res_norm(diagnostics%max_samples))
-    allocate(diagnostics%diff_h_max(diagnostics%max_samples))
-    allocate(diagnostics%diff_p(diagnostics%max_samples))
-    allocate(diagnostics%diff_b(diagnostics%max_samples))
-    allocate(diagnostics%max_layer_res(diagnostics%max_samples))
-    allocate(diagnostics%max_dpsi_raw(diagnostics%max_samples))
-    allocate(diagnostics%max_dpsi_used(diagnostics%max_samples))
-
-end subroutine initialize_iteration_diagnostics
-
-subroutine store_iteration_diagnostics(diagnostics, iteration, balance_residual_lyr, diff_h_lyr, diff_p, diff_b,           &
-                                     & global_residual_old, omega_selected, line_search_iter_selected, used_best_fallback, &
-                                     & global_residual_new, max_dpsi_raw, max_dpsi_selected                                )
-
-    type(iteration_diagnostics_buffer), intent(inout) :: diagnostics
-    integer, intent(in) :: iteration
-    real(rk), intent(in) :: balance_residual_lyr(:)
-    real(rk), intent(in) :: diff_h_lyr(:), diff_p, diff_b, global_residual_old
-    real(rk), intent(in) :: omega_selected, global_residual_new
-    real(rk), intent(in) :: max_dpsi_raw, max_dpsi_selected
-    integer, intent(in) :: line_search_iter_selected
-    logical, intent(in) :: used_best_fallback
-
-    integer :: sample_idx
-
-    if (.not. diagnostics%is_enabled) return
-
-    sample_idx = min(iteration, diagnostics%max_samples)
-    diagnostics%sample_count = max(diagnostics%sample_count, sample_idx)
-
-    diagnostics%iteration(sample_idx) = iteration
-    diagnostics%ls_iter(sample_idx) = line_search_iter_selected
-    diagnostics%used_fallback(sample_idx) = merge(1, 0, used_best_fallback)
-    diagnostics%omega(sample_idx) = omega_selected
-    diagnostics%old_res_norm(sample_idx) = global_residual_old
-    diagnostics%new_res_norm(sample_idx) = global_residual_new
-    diagnostics%diff_h_max(sample_idx) = maxval(diff_h_lyr)
-    diagnostics%diff_p(sample_idx) = diff_p
-    diagnostics%diff_b(sample_idx) = diff_b
-    diagnostics%max_layer_res(sample_idx) = maxval(abs(balance_residual_lyr))
-    diagnostics%max_dpsi_raw(sample_idx) = max_dpsi_raw
-    diagnostics%max_dpsi_used(sample_idx) = max_dpsi_selected
-
-end subroutine store_iteration_diagnostics
-
-subroutine write_failure_diagnostics(date, hr, step, dt_hr, cell, diagnostics, is_stable)
-
-    character(len=10), intent(in) :: date
-    integer, intent(in) :: hr, step, cell
-    real(rk), intent(in) :: dt_hr
-    type(iteration_diagnostics_buffer), intent(in) :: diagnostics
-    logical, intent(in) :: is_stable
-    integer :: sample_idx
-
-    if (is_stable .or. .not. diagnostics%is_enabled) return
-
-    do sample_idx = 1, diagnostics%sample_count
-        call print_solver_trace(date, hr, step, dt_hr, diagnostics%iteration(sample_idx), cell,            &
-                              & diagnostics%ls_iter(sample_idx), diagnostics%used_fallback(sample_idx),    &
-                              & diagnostics%omega(sample_idx), diagnostics%old_res_norm(sample_idx),       &
-                              & diagnostics%new_res_norm(sample_idx),                                      &
-                              & diagnostics%diff_h_max(sample_idx), diagnostics%diff_p(sample_idx),        &
-                              & diagnostics%diff_b(sample_idx), diagnostics%max_layer_res(sample_idx),     &
-                              & diagnostics%max_dpsi_raw(sample_idx), diagnostics%max_dpsi_used(sample_idx))
-    end do
-
-end subroutine write_failure_diagnostics
 
 subroutine evaluate_stable_state(h_new, h_old, h_pond_new, h_pond_old, global_residual, &
                                & diff_h_lyr, diff_p, diff_b, is_stable                  )

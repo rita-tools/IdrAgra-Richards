@@ -1,6 +1,6 @@
 program standalone_main
 use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
-use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration
+use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration, percent_string
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases
@@ -9,8 +9,6 @@ use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status
-use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
-                    & percent_string
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logi
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
@@ -51,7 +49,6 @@ real(rk) :: initialization_time_s = 0._rk
 character(len=1024) :: sim_path
 
 call system_clock(clock_start)
-call reset_runtime_timers()
 call set_halting_policy()
 
 print *, ''
@@ -253,9 +250,9 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
-    do c = 1, opts%tot_cells
+    cell_by_cell: do c = 1, opts%tot_cells
         call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
-    end do
+    end do cell_by_cell
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
 
@@ -283,8 +280,6 @@ subroutine finalize_standalone()
     call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
     call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
-    call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
-    call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 
 function time_since_start(clock_initial) result(elapsed_s)

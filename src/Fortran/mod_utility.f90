@@ -6,12 +6,13 @@ use mod_logger, only: loge, logw, logi
 implicit none
 private
 
-public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,      &
-        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,   &
-        & split_into_tokens, parse_input_line, count_string_elements, splice_real, ftoa, itoa, btoa, add_to_array,      &
-        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math, &
-        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real, &
-        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series, tiny_rk, positive
+public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_moving_mean, cumsum, resize_1d_array,          &
+        & fillMissingK, fillMissingL, replace_char, replace_str, remove_rep_char, mean, split_string, lower_case, pi,       &
+        & split_into_tokens, parse_input_line, count_string_elements, splice_real, ftoa, itoa, btoa, add_to_array,          &
+        & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
+        & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
+        & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series, tiny_rk, positive, &
+        & percent_string
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -1491,5 +1492,20 @@ function add_bool_to_array(val, x) result(newval)
         newval(n+1) = 'FALSE'
     end if
 end function add_bool_to_array
+
+pure function percent_string(part, total) result(percent)
+    real(rk), intent(in) :: part, total
+    character(len=16) :: percent
+    real(rk) :: pct
+
+    if (total > 0._rk) then
+        pct = 100._rk * part / total
+    else
+        pct = 0._rk
+    end if
+
+    write(percent, '(F6.2," %")') pct
+    percent = adjustl(percent)
+end function percent_string
 
 end module mod_utility
