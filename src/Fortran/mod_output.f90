@@ -427,7 +427,7 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         val = add_to_array(val, date)                                     ! date
         val = add_to_array(val, soil(cell)%h_pond)                        ! pond height
         val = add_to_array(val, h_irr_day(cell))                          ! irrigation
-        val = add_to_array(val, weather%h_rain(dos, cell))                ! rain
+        val = add_to_array(val, weather%h_rain(cell, dos))                ! rain
         val = add_to_array(val, soil(cell)%h_intercept)                   ! canopy interception
         val = add_to_array(val, soil(cell)%h_runoff)                      ! runoff
         val = add_to_array(val, sum(soil(cell)%h_inf_24))                 ! infiltration (into first layer)
@@ -461,14 +461,14 @@ subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
         val = add_to_array(val, dos)                           ! day of simulation
         val = add_to_array(val, date)                          ! date
         val = add_to_array(val, et0_day(cell))                 ! daily reference ET
-        val = add_to_array(val, crop_ts%is_growing(dos, cell)) ! is the crop growing?
-        val = add_to_array(val, crop_ts%id(dos, cell))         ! crop id
-        val = add_to_array(val, crop_ts%gdd(dos, cell))        ! growing degree days
-        val = add_to_array(val, crop_ts%height(dos, cell))     ! crop height
-        val = add_to_array(val, crop_ts%lai(dos, cell))        ! leaf area index
-        val = add_to_array(val, crop_ts%kc_b(dos, cell))       ! basal crop coefficient
-        val = add_to_array(val, crop_ts%root_z(dos, cell))     ! root depth
-        val = add_to_array(val, crop_ts%cn_pheno(dos, cell))   ! cn pheno
+        val = add_to_array(val, crop_ts%is_growing(cell, dos)) ! is the crop growing?
+        val = add_to_array(val, crop_ts%id(cell, dos))         ! crop id
+        val = add_to_array(val, crop_ts%gdd(cell, dos))        ! growing degree days
+        val = add_to_array(val, crop_ts%height(cell, dos))     ! crop height
+        val = add_to_array(val, crop_ts%lai(cell, dos))        ! leaf area index
+        val = add_to_array(val, crop_ts%kc_b(cell, dos))       ! basal crop coefficient
+        val = add_to_array(val, crop_ts%root_z(cell, dos))     ! root depth
+        val = add_to_array(val, crop_ts%cn_pheno(cell, dos))   ! cn pheno
 
         if (is_output_enabled('pheno_'//itoa(cell)//'.csv', files)) then
             call write_row('pheno_'//itoa(cell)//'.csv', val)

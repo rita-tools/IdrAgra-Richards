@@ -48,7 +48,6 @@ real(rk), allocatable :: h_irr_day(:)
 real(rk), allocatable :: temp_max(:), temp_min(:), wind(:), hum_min(:), et0(:), h_rain(:)
 real(rk), allocatable :: gdd_prev(:)
 integer, allocatable :: crop_id_prev_day(:)
-real(rk), allocatable :: dtbl_args(:)
 
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
@@ -160,7 +159,7 @@ subroutine initialize_standalone()
     if (opts%wtable_is_measured) then
         print *, ''
         call logi('Importing water table time series...')
-        allocate(wtab_ts(opts%sim_length, opts%tot_cells))
+        allocate(wtab_ts(opts%tot_cells, opts%sim_length))
         wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
         call logi('Water table time series successfully imported!')
     end if
@@ -395,14 +394,12 @@ subroutine start_loop(doy, year)
     if (allocated(h_rain)) deallocate(h_rain)
     if (allocated(gdd_prev)) deallocate(gdd_prev)
     if (allocated(crop_id_prev_day)) deallocate(crop_id_prev_day)
-    if (allocated(dtbl_args)) deallocate(dtbl_args)
 
     allocate(h_irr_day(opts%tot_cells))
     allocate(temp_max(opts%tot_cells), temp_min(opts%tot_cells))
     allocate(wind(opts%tot_cells), hum_min(opts%tot_cells))
     allocate(et0(opts%tot_cells), h_rain(opts%tot_cells))
     allocate(gdd_prev(opts%tot_cells), crop_id_prev_day(opts%tot_cells))
-    allocate(dtbl_args(dtbl_col_n))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -424,18 +421,16 @@ end subroutine execute_standalone_loop
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
     integer :: c, d
-    integer(kind=8) :: timer_clock_start
-    real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
     character(len=10) :: date
 
-    if (current_day > size(w_ts%temp_max, dim=1)) then
+    if (current_day > size(w_ts%temp_max, dim=2)) then
         call loge('Attempted to run beyond the available simulation data at day index '//itoa(current_day)//'.')
         call pause_and_stop
     end if
     d = current_day
 
     if (opts%wtable_is_measured) then
-        cell(:)%wtable_z = wtab_ts(d, :)
+        cell(:)%wtable_z = wtab_ts(:, d)
     else
         cell(:)%wtable_z = default_wtable_z
     end if
@@ -465,46 +460,17 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
-    temp_max(:) = w_ts%temp_max(d, :)
-    temp_min(:) = w_ts%temp_min(d, :)
-    wind(:) = w_ts%wind(d, :)
-    hum_min(:) = w_ts%hum_min(d, :)
-    et0(:) = w_ts%et0(d, :)
-    h_rain(:) = w_ts%h_rain(d, :)
-    gdd_prev(:) = c_ts%gdd(d-1, :)
-    crop_id_prev_day(:) = c_ts%id(d-1, :)
+    temp_max(:) = w_ts%temp_max(:, d)
+    temp_min(:) = w_ts%temp_min(:, d)
+    wind(:) = w_ts%wind(:, d)
+    hum_min(:) = w_ts%hum_min(:, d)
+    et0(:) = w_ts%et0(:, d)
+    h_rain(:) = w_ts%h_rain(:, d)
+    gdd_prev(:) = c_ts%gdd(:, d-1)
+    crop_id_prev_day(:) = c_ts%id(:, d-1)
 
     do c = 1, opts%tot_cells
-        temp_avg = 0.5_rk * (temp_max(c) + temp_min(c))
-        dlh = get_daylight_hrs(doy, cell(c)%latitude)
-
-        call calc_forecast_rain(w_ts%h_rain(:,c), pars%fc_days, d, size(w_ts%h_rain, dim=1), h_forecast)
-
-        call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
-                                  & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
-
-        call timer_start(timer_clock_start)
-        call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
-                               & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
-        call timer_stop_add(timer_clock_start, update_crop_status_time_s)
-        call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(d,c))
-
-        call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
-        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone)
-
-        call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
-                                  & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &
-                                  & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &
-                                  & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &
-                                  & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &
-                                  & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )
-
-        call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &
-                               & c_ts%id(d,c), c_ts%kc_b(d,c), c_ts%lai(d,c), c_ts%cn_pheno(d,c),                    &
-                               & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &
-                               & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &
-                               & cell(c)%slope, cell(c)%irr_method, cell(c)%wtable_z,                                &
-                               & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )
+        call run_one_cell(c, d, doy, date)
     end do
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date)
@@ -512,6 +478,46 @@ subroutine run_one_day(doy, year)
     current_day = current_day + 1
     call update_doy(doy, year, warming_up)
 end subroutine run_one_day
+
+subroutine run_one_cell(c, d, doy, date)
+    integer, intent(in) :: c, d, doy
+    character(len=10), intent(in) :: date
+
+    integer(kind=8) :: timer_clock_start
+    real(rk) :: dtbl_args(dtbl_col_n)
+    real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
+
+    temp_avg = 0.5_rk * (temp_max(c) + temp_min(c))
+    dlh = get_daylight_hrs(doy, cell(c)%latitude)
+
+    call calc_forecast_rain(w_ts%h_rain(c,:), pars%fc_days, d, size(w_ts%h_rain, dim=2), h_forecast)
+
+    call fetch_dtbls_arguments(doy, gdd_prev(c), soil(c)%h_pond, soil(c)%lyr(1)%h, h_forecast, &
+                              & no_value, temp_avg, cell(c)%irr_method, crop_id_prev_day(c), dtbl_args)
+
+    call timer_start(timer_clock_start)
+    call update_crop_status(temp_max(c), temp_min(c), dlh, dtbl_args, date, c,                  &
+                           & d, cell(c)%soil_id, cell(c)%landuse_id, doy, c_ts, cell(c)%wtable_z)
+    call timer_stop_add(timer_clock_start, update_crop_status_time_s)
+    call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(c,d))
+
+    call distribute_et(c_ts%root_z(c,d), c_ts%id(c,d), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
+    call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone)
+
+    call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
+                              & c_ts%id(c,d), c_ts%height(c,d), c_ts%kc_b(c,d),                        &
+                              & cell(c)%soil_id, soil(c)%lyr(:)%et_frac, soil(c)%lyr(:)%h,             &
+                              & soil(c)%lyr(:)%k_expl, soil(c)%fw,                                     &
+                              & opts%sim_mode, cell(c)%irr_method, date, c, dtbl_args, soil(c)%h_pond, &
+                              & h_irr_day(c), kc_max, p_raw, soil(c)%fe                                )
+
+    call solve_cell_balance(h_rain(c), et0(c), dlh,                                                              &
+                           & c_ts%id(c,d), c_ts%kc_b(c,d), c_ts%lai(c,d), c_ts%cn_pheno(c,d),                    &
+                           & cell(c)%soil_id, soil(c)%h_pond, soil(c)%fw, soil(c)%fe, soil(c)%h_de, soil(c)%lyr, &
+                           & soil(c)%h_e_24, soil(c)%h_inf_24, soil(c)%h_runoff, soil(c)%h_intercept,            &
+                           & cell(c)%slope, cell(c)%irr_method, cell(c)%wtable_z,                                &
+                           & h_irr_day(c), date, c, kc_max, p_raw, dtbl_args                                     )
+end subroutine run_one_cell
 
 subroutine pass_outputs(d, date)
     integer, intent(in) :: d

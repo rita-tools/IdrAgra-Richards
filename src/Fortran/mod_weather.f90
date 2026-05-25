@@ -7,7 +7,7 @@ implicit none
 private
 public :: weather_time_series, read_weather_ts, calc_et0, calc_forecast_rain
 
-type weather_time_series  ! each variable is a 2d array (day of simulation, cell)
+type weather_time_series  ! each variable is a 2d array (cell, day of simulation)
     real(rk), allocatable :: hum_max (:,:)
     real(rk), allocatable :: hum_min (:,:)
     real(rk), allocatable :: temp_max (:,:)
@@ -46,7 +46,7 @@ subroutine calc_et0(latitude, altitude, weather)
     integer :: c, d, doy, year
 
     call calc_canopy_res(canopy_res)
-    allocate(weather%et0(opts%sim_length, opts%tot_cells))
+    allocate(weather%et0(opts%tot_cells, opts%sim_length))
 
     cell_by_cell: do c = 1, opts%tot_cells
         doy = opts%start_date%doy
@@ -55,14 +55,14 @@ subroutine calc_et0(latitude, altitude, weather)
         alt = altitude(c)
 
         day_by_day: do d = 1, opts%sim_length
-            temp_max = weather%temp_max(d, c)
-            temp_min = weather%temp_min(d, c)
-            hum_max = weather%hum_max(d, c)
-            hum_min = weather%hum_min(d, c)
-            wind = weather%wind(d, c)
-            rad = weather%rad(d, c)
+            temp_max = weather%temp_max(c, d)
+            temp_min = weather%temp_min(c, d)
+            hum_max = weather%hum_max(c, d)
+            hum_min = weather%hum_min(c, d)
+            wind = weather%wind(c, d)
+            rad = weather%rad(c, d)
 
-            weather%et0(d, c) = ET_reference(temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt, canopy_res(year), doy)
+            weather%et0(c, d) = ET_reference(temp_max, temp_min, hum_max, hum_min, wind, rad, lat, alt, canopy_res(year), doy)
             call update_doy(doy, year)
         end do day_by_day
     end do cell_by_cell

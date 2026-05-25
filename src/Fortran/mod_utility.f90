@@ -206,7 +206,7 @@ pure function cumsum(a) result (r)
 end function cumsum
 
 ! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt, wtable.txt...).
-! Assumes that output_variable is a fixed array with sim_length and tot_cells as dimensions
+! Assumes that output_variable is a fixed array with tot_cells and sim_length as dimensions
 ! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
 ! todo: eventually turn this into a subroutine that fills an existing (passed) array instead of returning a new one. Good for performance + safety.
 function import_time_series(sim_length, tot_cells, path, file_name, is_reckless) result(ts)
@@ -220,10 +220,10 @@ function import_time_series(sim_length, tot_cells, path, file_name, is_reckless)
     full_path = trim(path)//trim(file_name)
     call open_input_file(full_path, is_reckless, unit)
 
-    allocate(ts(sim_length, tot_cells))
+    allocate(ts(tot_cells, sim_length))
 
     do i = 1, sim_length
-        read(unit, *, iostat=ios) ts(i, :) ! copy the entire row of the file into row "i" of the array
+        read(unit, *, iostat=ios) ts(:, i) ! copy the entire row of the file into day "i" of the array
         if (ios /= 0) then
             call loge('unexpectedly reached the end of file "'//trim(file_name)//'" at line '//itop(i)//'. &
                      &Check that it covers the entire simulation period (expected entries: '//itoa(sim_length)//').')
@@ -721,7 +721,7 @@ subroutine pad_2d_real(arr, window)
     real(rk), allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     real(rk), allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub2, k, src_day, dest_day
 
     ! --- basic checks ---
     if (.not. allocated(arr)) then
@@ -737,9 +737,9 @@ subroutine pad_2d_real(arr, window)
     lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
     lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
 
-    data_len = ub1 - lb1 + 1
+    data_len = ub2 - lb2 + 1
     if (data_len <= 0) then
-        call logw('pad_2d_real: no data rows to pad. The array is empty?')
+        call logw('pad_2d_real: no data days to pad. The array is empty?')
         return
     end if
 
@@ -750,18 +750,18 @@ subroutine pad_2d_real(arr, window)
 
     ! --- allocate output: warmup + original data ---
 
-    new_ub1 = lb1 + window + data_len - 1
-    allocate(newarr(lb1:new_ub1, lb2:ub2))
+    new_ub2 = lb2 + window + data_len - 1
+    allocate(newarr(lb1:ub1, lb2:new_ub2))
 
-    ! --- 1) warmup section: cycle through original rows ---
+    ! --- 1) warmup section: cycle through original days ---
     do k = 0, window - 1
-        src_row  = lb1 + mod(k, data_len)          ! cycles over lb1..ub1
-        dest_row = lb1 + k                         ! warmup = first warmup_len rows
-        newarr(dest_row, :) = arr(src_row, :)
+        src_day  = lb2 + mod(k, data_len)          ! cycles over lb2..ub2
+        dest_day = lb2 + k                         ! warmup = first warmup_len days
+        newarr(:, dest_day) = arr(:, src_day)
     end do
 
     ! --- 2) append original data once ---
-    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
+    newarr(:, lb2 + window : new_ub2) = arr(:, lb2:ub2)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_real
@@ -770,7 +770,7 @@ subroutine pad_2d_int(arr, window)
     integer, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     integer, allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub2, k, src_day, dest_day
 
     ! --- basic checks ---
     if (.not. allocated(arr)) then
@@ -786,9 +786,9 @@ subroutine pad_2d_int(arr, window)
     lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
     lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
 
-    data_len = ub1 - lb1 + 1
+    data_len = ub2 - lb2 + 1
     if (data_len <= 0) then
-        call logw('pad_2d_int: no data rows to pad. The array is empty?')
+        call logw('pad_2d_int: no data days to pad. The array is empty?')
         return
     end if
 
@@ -798,18 +798,18 @@ subroutine pad_2d_int(arr, window)
     end if
 
     ! --- allocate output: warmup + original data ---
-    new_ub1 = lb1 + window + data_len - 1
-    allocate(newarr(lb1:new_ub1, lb2:ub2))
+    new_ub2 = lb2 + window + data_len - 1
+    allocate(newarr(lb1:ub1, lb2:new_ub2))
 
-    ! --- 1) warmup section: cycle through original rows ---
+    ! --- 1) warmup section: cycle through original days ---
     do k = 0, window - 1
-        src_row  = lb1 + mod(k, data_len)   ! cycles over lb1..ub1
-        dest_row = lb1 + k                  ! warmup = first window rows
-        newarr(dest_row, :) = arr(src_row, :)
+        src_day  = lb2 + mod(k, data_len)   ! cycles over lb2..ub2
+        dest_day = lb2 + k                  ! warmup = first window days
+        newarr(:, dest_day) = arr(:, src_day)
     end do
 
     ! --- 2) append original data once ---
-    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
+    newarr(:, lb2 + window : new_ub2) = arr(:, lb2:ub2)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_int
@@ -818,7 +818,7 @@ subroutine pad_2d_bool(arr, window)
     logical, allocatable, intent(inout) :: arr(:,:)
     integer, intent(in) :: window
     logical, allocatable :: newarr(:,:)
-    integer :: lb1, ub1, lb2, ub2, data_len, new_ub1, k, src_row, dest_row
+    integer :: lb1, ub1, lb2, ub2, data_len, new_ub2, k, src_day, dest_day
 
     ! --- basic checks ---
     if (.not. allocated(arr)) then
@@ -834,9 +834,9 @@ subroutine pad_2d_bool(arr, window)
     lb1 = lbound(arr, 1); ub1 = ubound(arr, 1)
     lb2 = lbound(arr, 2); ub2 = ubound(arr, 2)
 
-    data_len = ub1 - lb1 + 1
+    data_len = ub2 - lb2 + 1
     if (data_len <= 0) then
-        call logw('pad_2d_bool: no data rows to pad. The array is empty?')
+        call logw('pad_2d_bool: no data days to pad. The array is empty?')
         return
     end if
 
@@ -846,18 +846,18 @@ subroutine pad_2d_bool(arr, window)
     end if
 
     ! --- allocate output: warmup + original data ---
-    new_ub1 = lb1 + window + data_len - 1
-    allocate(newarr(lb1:new_ub1, lb2:ub2))
+    new_ub2 = lb2 + window + data_len - 1
+    allocate(newarr(lb1:ub1, lb2:new_ub2))
 
-    ! --- 1) warmup section: cycle through original rows ---
+    ! --- 1) warmup section: cycle through original days ---
     do k = 0, window - 1
-        src_row  = lb1 + mod(k, data_len)   ! cycles over lb1..ub1
-        dest_row = lb1 + k                  ! warmup = first window rows
-        newarr(dest_row, :) = arr(src_row, :)
+        src_day  = lb2 + mod(k, data_len)   ! cycles over lb2..ub2
+        dest_day = lb2 + k                  ! warmup = first window days
+        newarr(:, dest_day) = arr(:, src_day)
     end do
 
     ! --- 2) append original data once ---
-    newarr(lb1 + window : new_ub1, :) = arr(lb1:ub1, :)
+    newarr(:, lb2 + window : new_ub2) = arr(:, lb2:ub2)
 
     call move_alloc(newarr, arr)
 end subroutine pad_2d_bool

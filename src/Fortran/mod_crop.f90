@@ -10,7 +10,7 @@ implicit none
 private
 public :: update_crop_status, initialize_crop_ts, crop_time_series, set_starting_crops
 
-type crop_time_series ! (day of simulation, cell)
+type crop_time_series ! (cell, day of simulation)
     logical, allocatable :: is_growing (:,:) ! whether a crop is currently growing in the cell
     integer, allocatable :: id (:,:)
     real(rk), allocatable :: gdd (:,:)       ! accumulated growing degree days
@@ -27,15 +27,15 @@ contains
 subroutine initialize_crop_ts(c_ts)
     type(crop_time_series), intent(out) :: c_ts
 
-    allocate(c_ts%is_growing(0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%id        (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%gdd       (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%root_z    (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%kc_b      (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%lai       (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%height    (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%cn_pheno  (0:opts%sim_length, opts%tot_cells))
-    allocate(c_ts%vern_days (0:opts%sim_length, opts%tot_cells))
+    allocate(c_ts%is_growing(opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%id        (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%gdd       (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%root_z    (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%kc_b      (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%lai       (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%height    (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%cn_pheno  (opts%tot_cells, 0:opts%sim_length))
+    allocate(c_ts%vern_days (opts%tot_cells, 0:opts%sim_length))
 
     ! Initializes the time series for the entire simulation, for each cell, as baresoil condition (will be overwritten day-by-day after sowing)
     call set_baresoil(c_ts)
@@ -60,21 +60,21 @@ subroutine set_baresoil(c_ts, day, cell)
     end if
 
     ! Modifies only this day for this cell, if optional arguments are present
-    c_ts%is_growing(day, cell) = .false.
-    c_ts%id(day, cell) = 0
-    c_ts%gdd(day, cell) = 0
-    c_ts%root_z(day, cell) = 0
-    c_ts%kc_b(day, cell) = 0
-    c_ts%lai(day, cell) = 0
-    c_ts%height(day, cell) = 0
-    c_ts%cn_pheno(day, cell) = 0
-    c_ts%vern_days(day, cell) = 0
+    c_ts%is_growing(cell, day) = .false.
+    c_ts%id(cell, day) = 0
+    c_ts%gdd(cell, day) = 0
+    c_ts%root_z(cell, day) = 0
+    c_ts%kc_b(cell, day) = 0
+    c_ts%lai(cell, day) = 0
+    c_ts%height(cell, day) = 0
+    c_ts%cn_pheno(cell, day) = 0
+    c_ts%vern_days(cell, day) = 0
 end subroutine set_baresoil
 
 ! sets the starting condition for crops in all cells by simulating crop growth for a year before simulation start
 ! This subroutine behaves like update_crop_status, but:
 !   1) doesn't consult decision tables and
-!   2) only fills c_ts on the last day (c_ts%...(0,:))
+!   2) only fills c_ts on the last day (c_ts%...(:,0))
 subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
     type(cell_information), intent(in) :: cell_i(:)
     real(rk), intent(in) :: temp_max(:,:), temp_min(:,:)
@@ -120,7 +120,7 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
 
             else
                 dlh = get_daylight_hrs(doy, cell_i(c)%latitude)
-                call update_gdd(c_id, temp_max(day,c), temp_min(day,c), dlh, vern_days, gdd)
+                call update_gdd(c_id, temp_max(c,day), temp_min(c,day), dlh, vern_days, gdd)
 
                 ! Harvests if doy reaches harv_date_max or if gdd reaches the max for the crop
                 if (doy == crop_db(c_id)%harv_date_max .or. gdd == maxval(crop_db(c_id)%gdd_prog(:))) then
@@ -133,12 +133,12 @@ subroutine set_starting_crops(cell_i, temp_max, temp_min, c_ts)
             end if
 
             if (day == last_day .and. c_id /= 0) then
-                c_ts%is_growing(0,c) = is_growing
-                c_ts%id(0,c) = c_id
-                c_ts%gdd(0,c) = gdd
-                c_ts%vern_days(0,c) = vern_days
-                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(0,c), c_ts%kc_b(0,c), c_ts%height(0,c), &
-                                              & c_ts%root_z(0,c), c_ts%cn_pheno(0,c)                      )
+                c_ts%is_growing(c,0) = is_growing
+                c_ts%id(c,0) = c_id
+                c_ts%gdd(c,0) = gdd
+                c_ts%vern_days(c,0) = vern_days
+                call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(c,0), c_ts%kc_b(c,0), c_ts%height(c,0), &
+                                              & c_ts%root_z(c,0), c_ts%cn_pheno(c,0)                      )
             end if
 
             call update_doy(doy, year)
@@ -164,28 +164,28 @@ subroutine update_crop_status(temp_max, temp_min, dlh, dtbl_args, date, c, d, s_
 
     if (size(land_db(l_id)%crop_ids) == 0 .or. all(land_db(l_id)%crop_ids == 0)) return ! this landuse doesn't allow crops to grow (c_ts remains as initialized: bare soil)
 
-    gdd = c_ts%gdd(d-1,c)
-    c_id = c_ts%id(d-1,c)
-    vern_days = c_ts%vern_days(d-1,c)
-    is_growing = c_ts%is_growing(d-1,c)
+    gdd = c_ts%gdd(c,d-1)
+    c_id = c_ts%id(c,d-1)
+    vern_days = c_ts%vern_days(c,d-1)
+    is_growing = c_ts%is_growing(c,d-1)
 
     ! Checks whether to sow or harvest the crop, updates c_ts and c_id accordingly
     call sow_and_harvest(is_growing, dtbl_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
     if (c_id == 0) return ! leaves the subroutine if the soil became (or remained) bare
-    if (sowing) then; c_ts%id(d,c) = c_id; return; end if ! Also leaves if the crop just got sown - todo: this is for consistency with v2, but is it the best way to deal with this? Consider reverting.
+    if (sowing) then; c_ts%id(c,d) = c_id; return; end if ! Also leaves if the crop just got sown - todo: this is for consistency with v2, but is it the best way to deal with this? Consider reverting.
 
     ! Calculates the GDD gained today and updates the accumulated GDD accordingly
     ! (includes vernalization and photoperiod effect for certain crops)
     call update_gdd(c_id, temp_max, temp_min, dlh, vern_days, gdd)
 
     ! Uses the new GDD value to determine the new kcb, LAI, height, root_z, ...
-    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(d,c), c_ts%kc_b(d,c), c_ts%height(d,c), &
-                                  & c_ts%root_z(d,c), c_ts%cn_pheno(d,c), wtable_z             )
+    call get_crop_growth_using_gdd(gdd, c_id, c_ts%lai(c,d), c_ts%kc_b(c,d), c_ts%height(c,d), &
+                                  & c_ts%root_z(c,d), c_ts%cn_pheno(c,d), wtable_z             )
 
     ! Passes the remaining results of this subroutine to c_ts
-    c_ts%id(d,c) = c_id
-    c_ts%gdd(d,c) = gdd
-    c_ts%vern_days(d,c) = vern_days
+    c_ts%id(c,d) = c_id
+    c_ts%gdd(c,d) = gdd
+    c_ts%vern_days(c,d) = vern_days
 end subroutine update_crop_status
 
 subroutine sow_and_harvest(is_growing, dtbl_args, d, c, date, l_id, doy, s_id, c_id, c_ts, sowing)
@@ -211,16 +211,16 @@ subroutine sow_and_harvest(is_growing, dtbl_args, d, c, date, l_id, doy, s_id, c
             call set_baresoil(c_ts, day=d, cell=c)
             c_id = 0
         else if (.not. harvesting) then
-            c_ts%is_growing(d,c) = .true.
+            c_ts%is_growing(c,d) = .true.
         end if
     else
         ! No crop --> decides whether to sow the next one or not
         call consult_decision_table('sow', dtbl_args, c, date, sowing, c_id=next_c_id, s_id=s_id)
         if (sowing) then
             c_id = next_c_id
-            c_ts%is_growing(d,c) = .true.
+            c_ts%is_growing(c,d) = .true.
         else if (.not. sowing) then
-            c_ts%is_growing(d,c) = .false.
+            c_ts%is_growing(c,d) = .false.
         end if
     end if
 end subroutine sow_and_harvest
