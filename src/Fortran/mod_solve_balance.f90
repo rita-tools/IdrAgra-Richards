@@ -17,18 +17,18 @@ public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usag
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
 integer(kind=8), allocatable :: cell_hour_counts(:), nonconvergence_counts(:)
-real(rk), parameter :: nonconvergence_warning_threshold = 0.01_rk
+real(rk), parameter :: nonconvergence_warning_threshold = 0.01_rk ! If more than this share of accepted hours for a cell are unstable at the end of simulation, print a warning with diagnostics.
 real(rk), parameter :: max_prescribed_wtable_depth_m = 1000._rk
 
 contains
 
 ! solves soil balance for a single cell in a single day
-subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--weather
-                            & c_id, kc_b, lai, cn_pheno,                   &!<--crop
-                            & s_id, h_pond, fw, fe, h_de, lyr,             &!<--soil
-                            & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<--fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
-                            & slope, irr_method, wtable_z,                 &!<--cell info
-                            & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<--other
+subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<-- weather
+                            & c_id, kc_b, lai, cn_pheno,                   &!<-- crop
+                            & h_pond, fw, fe, h_de, lyr,                   &!<-- soil
+                            & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<-- fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
+                            & s_id, slope, irr_method, wtable_z,           &!<-- cell info
+                            & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<-- misc.
 
     character(len=10), intent(in) :: date
     real(rk), intent(in) :: h_rain, h_et0, kc_b, lai, slope, cn_pheno, kc_max, fe, dtbl_args(:), wtable_z, dlh
@@ -590,15 +590,15 @@ subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new,
 
     logical :: is_below_res(size(h_new))
     real(rk) :: psi_fix(size(h_new))
-    integer :: i, violating_layer
+    integer :: i, bad_lyr
 
     ! Looks for bad layers whose h is below residual; if any, bring them back to h_res (shouldn't really trigger in normal simulations though)
     is_below_res(:) = h_new(:) < h_res(:) - pars%h_converg
     if (any(is_below_res)) then
-        violating_layer = findloc(is_below_res, .true., dim=1)
-        if (violating_layer /= 0) then
+        bad_lyr = findloc(is_below_res, .true., dim=1)
+        if (bad_lyr /= 0) then
             call logw("Layer moisture below residual after Richards step: h="// &
-                     & ftop(h_new(violating_layer))//" res="//ftop(h_res(violating_layer)), date, cell, violating_layer, hr)
+                     & ftop(h_new(bad_lyr))//" res="//ftop(h_res(bad_lyr)), date, cell, bad_lyr, hr)
         end if
 
         h_new(:) = max(h_new(:), h_res(:))
