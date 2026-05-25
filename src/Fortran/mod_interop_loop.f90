@@ -10,16 +10,15 @@ use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters
 use mod_utility, only: rk, itop, itoa, pause_and_stop, no_value
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 use mod_databases, only: land_db, soil_db
-use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, &
-                             & dtbl_t_soil_weighted
+use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_soil_weighted
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_logger, only: logi, logw, loge
-use mod_interop_init, only: w_ts, & ! weather time series, containing all weather data for the simulation period
-                          & c_ts, & ! crop time series, containing phenological data for the simulation period (updated daily)
+use mod_interop_init, only: w_ts,    & ! weather time series, containing all weather data for the simulation period
+                          & c_ts,    & ! crop time series, containing phenological data for the simulation period (updated daily)
                           & wtab_ts, & ! water table time series, containing water table depth data for the simulation period (if read in input)
-                          & soil, & ! current soil status
-                          & cell    ! cell information (basic info + ids to look up databases)
+                          & soil,    & ! current soil status
+                          & cell       ! cell information (basic info + ids to look up databases)
 use iso_c_binding
 implicit none
 private
@@ -142,8 +141,8 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
         call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(d,c)) ! decision tables now have the updated crop id
 
         ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
-        call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
-        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_average) ! t_average is only known after distribute_et is run
+        call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
+        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone) ! t_rootzone is only known after distribute_et is run
 
         ! Calculates daily irrigation demand for the current cell (c) on the current day (d). While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
         call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &!<-- weather

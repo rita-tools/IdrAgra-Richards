@@ -23,7 +23,7 @@ type soil_status
     real(rk) :: h_pond = 0._rk          ! ponding height (mm)
     real(rk) :: fw = 1._rk              ! fraction of soil surface that is wet
     real(rk) :: fe = 1._rk              ! fraction of soil surface that is exposed
-    real(rk) :: t_average               ! average volumetric water content (theta) of the profile, weighted by et_frac
+    real(rk) :: t_rootzone              ! average volumetric water content (theta) of the profile, weighted by et_frac
     real(rk) :: h_intercept             ! canopy interception in the current day
     real(rk) :: h_de = 0._rk            ! cumulative soil evaporation depletion since the last surface wetting event (FAO56 De)
     real(rk), dimension(24) :: h_e_24 = 0._rk   ! evaporation in the last 24 hours

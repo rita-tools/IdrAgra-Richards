@@ -489,8 +489,8 @@ subroutine run_one_day(doy, year)
         call timer_stop_add(timer_clock_start, update_crop_status_time_s)
         call update_dtbls_argument(dtbl_args, dtbl_crop_id, c_ts%id(d,c))
 
-        call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_average)
-        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_average)
+        call distribute_et(c_ts%root_z(d,c), c_ts%id(d,c), cell(c)%soil_id, date, c, soil(c)%lyr, soil(c)%t_rootzone)
+        call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil(c)%t_rootzone)
 
         call calc_daily_irrigation(wind(c), hum_min(c), et0(c),                                            &
                                   & c_ts%id(d,c), c_ts%height(d,c), c_ts%kc_b(d,c),                        &

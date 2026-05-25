@@ -112,6 +112,7 @@ end function colorize_pfx
 
 
 ! ----------------------- Interop with C ABI for logging from other languages -----------------------
+! These are more verbose and expensive due to bind(C) not allowing assumed-length strings and optional arguments.
 
 subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
     bind(C, name="log_emit_c")
@@ -158,6 +159,14 @@ subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
         call loge(fmsg, fdate, cell)
     elseif (has_date) then
         call loge(fmsg, fdate)
+    elseif (has_cell .and. has_lyr .and. has_hour) then
+        call loge(fmsg, cell=cell, lyr_n=lyr_n, hour=hour)
+    elseif (has_cell .and. has_lyr) then
+        call loge(fmsg, cell=cell, lyr_n=lyr_n)
+    elseif (has_cell .and. has_hour) then
+        call loge(fmsg, cell=cell, hour=hour)
+    elseif (has_cell) then
+        call loge(fmsg, cell=cell)
     else
         call loge(fmsg)
     end if
@@ -170,6 +179,14 @@ subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
         call logw(fmsg, fdate, cell)
     elseif (has_date) then
         call logw(fmsg, fdate)
+    elseif (has_cell .and. has_lyr .and. has_hour) then
+        call logw(fmsg, cell=cell, lyr_n=lyr_n, hour=hour)
+    elseif (has_cell .and. has_lyr) then
+        call logw(fmsg, cell=cell, lyr_n=lyr_n)
+    elseif (has_cell .and. has_hour) then
+        call logw(fmsg, cell=cell, hour=hour)
+    elseif (has_cell) then
+        call logw(fmsg, cell=cell)
     else
         call logw(fmsg)
     end if
@@ -182,6 +199,14 @@ subroutine log_emit_c(level, msg, msg_len, date, date_len, cell, lyr_n, hour)  &
         call logi(fmsg, fdate, cell)
     elseif (has_date) then
         call logi(fmsg, fdate)
+    elseif (has_cell .and. has_lyr .and. has_hour) then
+        call logi(fmsg, cell=cell, lyr_n=lyr_n, hour=hour)
+    elseif (has_cell .and. has_lyr) then
+        call logi(fmsg, cell=cell, lyr_n=lyr_n)
+    elseif (has_cell .and. has_hour) then
+        call logi(fmsg, cell=cell, hour=hour)
+    elseif (has_cell) then
+        call logi(fmsg, cell=cell)
     else
         call logi(fmsg)
     end if

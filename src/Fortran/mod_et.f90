@@ -103,12 +103,12 @@ end function evaporate
 ! For each layer, calculates:
     ! 1. the fraction of its thickness that is explored by the roots (lyr%k_expl)
     ! 2. the fraction of the daily ET that should be extracted from that layer (lyr%et_frac)
-subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_average)
+subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_rootzone)
     real(rk), intent(in) :: root_z_m ! root length in meters
     integer, intent(in) :: c_id, s_id, cell
     character(len=10), intent(in) :: date
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(rk), intent(out) :: t_average
+    real(rk), intent(out) :: t_rootzone
     real(rk) :: root_z, depth, sum_w
     real(rk), allocatable :: w(:)
     integer :: i
@@ -143,10 +143,12 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_average)
                  &set equal to soil depth for the day. Further instances of this warning will not be printed.", date, cell)
         warned = .true. ! prints this warning only once per simulation, to keep terminal tidy
     end if
-    t_average = 0._rk
+
+    ! Calculates the average theta in the rootzone, weighted by the layers' contribution to ET.
+    t_rootzone = 0._rk
     do i = 1, size(lyr)
         lyr(i)%et_frac = w(i) / sum_w
-        t_average = t_average + lyr(i)%et_frac * lyr(i)%h / soil_db(s_id)%thickness(i)
+        t_rootzone = t_rootzone + lyr(i)%et_frac * lyr(i)%h / soil_db(s_id)%thickness(i)
     end do
     deallocate (w)
 end subroutine distribute_et

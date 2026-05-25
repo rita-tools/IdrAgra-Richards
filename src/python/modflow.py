@@ -176,7 +176,7 @@ class ModflowCoupler:
 
         idx = self._debug_log_index(recharge_m_per_day)
         self.logi(
-            f"Modflow received recharge for {recharge_m_per_day[idx] * 1000:.6g} mm/day",
+            f"Modflow received recharge of {recharge_m_per_day[idx] * 1000:.1f} mm",
             cell=idx + 1,
         )
 
@@ -188,6 +188,6 @@ class ModflowCoupler:
         old = self._last_wtable_z[idx] if self._last_wtable_z is not None else float("nan")
         new = wtable_z[idx]
         self.logi(
-            f"Modflow updated wtable depth from {old:.6g} m to {new:.6g} m",
+            f"Modflow updated wtable depth from {old:.2f} m to {new:.2f} m",
             cell=idx + 1,
         )
