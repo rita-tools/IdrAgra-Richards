@@ -336,7 +336,7 @@ def main():
     loge, logw, logi = get_fortran_logger(lib=idragra, ffi=ffi)
     logi("idragra.py is now using the mod_logger.f90 logging subroutines.")
 
-    logi("Calling mod_interop_init.f90 from idragra.py...")
+    logi("Calling mod_interop.f90 from idragra.py...")
 
     idragra.initialize_sim(sim_root)
 

@@ -11,14 +11,13 @@ use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_comm
 use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
-                    & timer_start, timer_stop_add, percent_string
+                    & percent_string
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
-use mod_output, only: prepare_output_files, write_balance, write_control_cell_pheno, write_control_cell_moisture, &
-                    & print_final_condition, close_output_files
+use mod_output, only: prepare_output_files, print_final_condition, close_output_files
 use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
                            & print_nonconvergence_diagnostics
-use mod_loop, only: run_one_cell
+use mod_loop, only: run_one_cell, pass_outputs
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -49,7 +48,6 @@ character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
 real(rk) :: exec_time_s
 real(rk) :: initialization_time_s = 0._rk
-real(rk) :: pass_outputs_time_s = 0._rk
 character(len=1024) :: sim_path
 
 call system_clock(clock_start)
@@ -446,28 +444,11 @@ subroutine run_one_day(doy, year)
         call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
     end do
 
-    if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date)
+    if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
 
     current_day = current_day + 1
     call update_doy(doy, year, warming_up)
 end subroutine run_one_day
-
-subroutine pass_outputs(d, date)
-    integer, intent(in) :: d
-    character(len=10), intent(in) :: date
-    integer(kind=8) :: timer_clock_start
-
-    call timer_start(timer_clock_start)
-    if (trim(opts%time_step) /= "daily") then
-        print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
-        call pause_and_stop
-    end if
-
-    call write_balance(d, date, soil(:), w_ts, h_irr_day, cell(:)%soil_id)
-    call write_control_cell_pheno(d, date, c_ts, w_ts%et0(:, d))
-    call write_control_cell_moisture(d, date, soil(:))
-    call timer_stop_add(timer_clock_start, pass_outputs_time_s)
-end subroutine pass_outputs
 
 subroutine finalize_standalone()
 
@@ -491,7 +472,6 @@ subroutine finalize_standalone()
     call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
     call logi("consult_decision_table: "//trim(percent_string(consult_decision_table_time_s, exec_time_s))//" of total runtime.")
     call logi("iterate_profile_balance: "//trim(percent_string(iterate_profile_balance_time_s, exec_time_s))//" of total runtime.")
-    call logi("pass_outputs: "//trim(percent_string(pass_outputs_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 
 function time_since_start(clock_initial) result(elapsed_s)

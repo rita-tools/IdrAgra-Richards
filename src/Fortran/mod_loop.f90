@@ -6,14 +6,15 @@ use mod_crop, only: crop_time_series, update_crop_status
 use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_daylight_hrs
 use mod_solve_balance, only: solve_cell_balance
-use mod_utility, only: rk, no_value
+use mod_utility, only: rk, no_value, pause_and_stop
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, &
                              & dtbl_t_soil_weighted
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
+use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 implicit none
 private
-public :: run_one_cell
+public :: run_one_cell, pass_outputs
 
 contains
 
@@ -60,5 +61,26 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
                            & cells(c)%irr_method, cells(c)%wtable_z, h_irr(c), date, c, kc_max, p_raw,        &
                            & dtbl_args)
 end subroutine run_one_cell
+
+! Acts as a link between the simulation loop and the output module.
+subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
+    integer, intent(in) :: d
+    character(len=10), intent(in) :: date
+    type(weather_time_series), intent(in) :: weather_ts
+    type(crop_time_series), intent(in) :: crop_ts
+    type(soil_status), intent(in) :: soil_stat(:)
+    type(cell_information), intent(in) :: cells(:)
+    real(rk), intent(in) :: h_irr(:)
+
+    ! todo: implement time-steps. Possibly a system with "save" variables to store cumulative daily values to print monthly or yearly
+    if (trim(opts%time_step) /= "daily") then
+        print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
+        call pause_and_stop
+    end if
+
+    call write_balance(d, date, soil_stat, weather_ts, h_irr, cells(:)%soil_id)
+    call write_control_cell_pheno(d, date, crop_ts, weather_ts%et0(:, d))
+    call write_control_cell_moisture(d, date, soil_stat)
+end subroutine pass_outputs
 
 end module mod_loop

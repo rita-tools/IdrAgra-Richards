@@ -1,7 +1,7 @@
-module mod_interop_init
-use mod_spacetime, only: get_sim_length, date, fill_date, is_leap
+module mod_interop
+use mod_spacetime, only: get_sim_length, date, fill_date, is_leap, get_date_string, update_doy
 use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, import_time_series, &
-                     & open_input_file, split_into_tokens, clean_whitespace, array_to_string
+                     & open_input_file, split_into_tokens, clean_whitespace, array_to_string, no_value
 use mod_technical, only: get_os_information, c_to_f_string
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases, soil_db, land_db, irr_db
@@ -13,16 +13,22 @@ use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logw, logi
 use iso_c_binding
-use mod_output, only: prepare_output_files
+use mod_output, only: prepare_output_files, print_final_condition, close_output_files
+use mod_loop, only: run_one_cell, pass_outputs
+use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
+                           & print_nonconvergence_diagnostics
 implicit none
 private
-public :: initialize_sim, soil_status, print_initial_condition, print_parameters, w_ts, c_ts, soil, cell, wtab_ts
+public :: initialize_sim, get_sim_info, start_loop, run_one_day, get_results, finalize_sim
 
 type(weather_time_series) :: w_ts
 type(crop_time_series) :: c_ts
 type(soil_status), allocatable :: soil(:)
 type(cell_information), allocatable :: cell(:)
 real(rk), allocatable :: wtab_ts(:,:)
+real(rk), allocatable :: h_irr_day(:)
+logical :: warming_up
+real(rk), parameter :: default_wtable_z = 9999._rk ! [m] effectively absent water table, but still safe to convert to mm
 
 contains
 
@@ -365,18 +371,120 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts)
     call logi('Padding complete!')
 end subroutine pad_data_for_warmup
 
-! Only called if arg%preview = .true.
-subroutine print_parameters
-    print *, "Here's the list of all the parameters that will be used in the simulation:"
-    print *, "..."
-    print *, "Actually, this feature is yet to be implemented!"
-end subroutine print_parameters
+subroutine start_loop(doy, year) bind(c, name = "start_loop")
+    integer(c_int), intent(out) :: doy, year
 
-! Only called if arg%verbose = .true.
-subroutine print_initial_condition
-    print *, "Here's the initial condition of control cells:"
-    print *, "..."
-    print *, "Actually, this feature is yet to be implemented!"
-end subroutine print_initial_condition
+    if (opts%needs_warmup) then
+        warming_up = .true.
+        print *, "-----------------------------------------------------------------------"
+        print *, "                       Running warmup period...                        "
+        print *, "-----------------------------------------------------------------------"
+    else
+        warming_up = .false.
+    end if
+    call reset_timestep_usage_counters()
 
-end module mod_interop_init
+    if (allocated(h_irr_day)) deallocate(h_irr_day)
+    allocate(h_irr_day(opts%tot_cells))
+
+    doy = opts%start_date%doy
+    year = opts%start_date%year
+end subroutine start_loop
+
+subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run_one_day")
+    integer(c_int), intent(inout) :: doy, year
+    integer(c_int), value :: tot_cells ! Passed because wtable_modflow must have an explicit size (standard c interop)
+    real(rk), intent(in) :: wtable_modflow(tot_cells)
+
+    integer :: warmup_year = 0, d = 1, c
+    character(len=10) :: current_date
+
+    if (opts%needs_modflow_sim) then
+        cell(:)%wtable_z = wtable_modflow(:)
+    else if (opts%wtable_is_measured) then
+        cell(:)%wtable_z = wtab_ts(:, d)
+    else
+        cell(:)%wtable_z = default_wtable_z
+    end if
+
+    if (warming_up .and. d > opts%warmup_days) then
+        warming_up = .false.
+        print *, ""
+        print *, "-----------------------------------------------------------------------"
+        print *, "            Warmup period ended. Starting simulation loop.             "
+        print *, "             From now on, output files will be generated.              "
+        print *, "-----------------------------------------------------------------------"
+        doy = opts%start_date%doy
+        year = opts%start_date%year
+        call reset_timestep_usage_counters()
+    end if
+
+    if (doy == 1) then
+        print *, "" ! blank line for clarity
+        if (warming_up) then
+            warmup_year = warmup_year + 1
+            call logi("Simulating warmup year"//itop(year)//"["//itoa(warmup_year)//"/"//itoa(opts%warmup_years)//"]...")
+        else
+            call logi("Simulating year "//itoa(year)//"...")
+        end if
+    end if
+    if (arg%verbose) call logi("Simulating day "//itoa(doy)//"...")
+
+    current_date = get_date_string(year, doy)
+
+    cell_by_cell: do c = 1, opts%tot_cells
+        call run_one_cell(c, d, doy, current_date, w_ts, c_ts, soil, cell, h_irr_day)
+    end do cell_by_cell
+
+    if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, current_date, w_ts, c_ts, soil, cell, h_irr_day)
+
+    d = d + 1
+    call update_doy(doy, year, warming_up)
+end subroutine run_one_day
+
+subroutine get_results(tot_cells, p_mask, p_h_irr, p_h_perc, p_h_t, p_h_e) bind(C, name="get_results")
+    integer(c_int), value :: tot_cells
+    type(c_ptr), value :: p_mask
+    type(c_ptr), value :: p_h_irr, p_h_perc, p_h_t, p_h_e
+
+    integer(c_int), pointer :: mask(:) => null()
+    real(c_double), pointer :: h_irr(:) => null(), h_perc(:) => null(), h_t(:) => null(), h_e(:) => null()
+
+    integer :: c, last_lyr, l
+    logical :: return_c
+
+    if (c_associated(p_mask))    call c_f_pointer(p_mask,  mask,   [tot_cells])
+    if (c_associated(p_h_irr))   call c_f_pointer(p_h_irr, h_irr,  [tot_cells])
+    if (c_associated(p_h_perc))  call c_f_pointer(p_h_perc,h_perc, [tot_cells])
+    if (c_associated(p_h_t))     call c_f_pointer(p_h_t,   h_t,    [tot_cells])
+    if (c_associated(p_h_e))     call c_f_pointer(p_h_e,   h_e,    [tot_cells])
+
+    if (associated(h_irr))  h_irr  = no_value
+    if (associated(h_perc)) h_perc = no_value
+    if (associated(h_t))    h_t    = no_value
+    if (associated(h_e))    h_e    = no_value
+
+    do c = 1, tot_cells
+        return_c = .true.
+        last_lyr = size(soil(c)%lyr(:), dim=1) ! todo: if water table is simulated, this should be adjusted to the last non-fully-submerged layer
+        if (associated(mask)) return_c = (mask(c) /= 0_c_int)
+
+        if (return_c) then
+            if (associated(h_irr))  h_irr(c)  = h_irr_day(c)
+            if (associated(h_perc)) h_perc(c) = sum(soil(c)%lyr(last_lyr)%h_perc_24(:))
+            if (associated(h_t))    h_t(c)    = sum([ ( sum(soil(c)%lyr(l)%h_t_24), l=1, size(soil(c)%lyr) ) ])
+            if (associated(h_e))    h_e(c)    = sum(soil(c)%h_e_24)
+        end if
+    end do
+end subroutine get_results
+
+subroutine finalize_sim() bind(c, name = "finalize_sim")
+    print *, ""
+    call print_timestep_usage_summary()
+    call print_nonconvergence_diagnostics()
+    call close_output_files()
+    call print_final_condition(soil)
+    print *, ""
+end subroutine finalize_sim
+
+end module mod_interop
