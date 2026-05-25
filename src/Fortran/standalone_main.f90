@@ -1,23 +1,23 @@
 program standalone_main
 use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
-use mod_utility, only: rk, itoa, itop, no_value, pad_2d, pause_and_stop, import_time_series, &
-                     & open_input_file, split_into_tokens, array_to_string, get_sim_duration
+use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
-use mod_databases, only: import_databases, soil_db, land_db, irr_db
+use mod_databases, only: import_databases
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
-use mod_settings, only: opts, pars, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
+use mod_settings, only: opts, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
 use mod_decision_tables, only: import_decision_tables
-use mod_soil, only: soil_status, initialize_layer_state_from_theta
+use mod_soil, only: soil_status
 use mod_timing, only: reset_runtime_timers, consult_decision_table_time_s, iterate_profile_balance_time_s, &
                     & percent_string
 use mod_cell, only: cell_information
-use mod_logger, only: loge, logw, logi
+use mod_logger, only: loge, logi
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
-use mod_solve_balance, only: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
+use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
                            & print_nonconvergence_diagnostics
 use mod_loop, only: run_one_cell, pass_outputs
+use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -131,7 +131,7 @@ subroutine initialize_standalone()
 
     print *, ''
     call logi('Importing cell information...')
-    call import_cell_info()
+    call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
@@ -158,7 +158,7 @@ subroutine initialize_standalone()
 
     print *, ''
     call logi('Setting initial moisture condition...')
-    call set_initial_moisture_condition()
+    call set_initial_moisture_condition(soil, cell)
     call logi('Initial moisture condition successfully set!')
 
     print *, ''
@@ -166,7 +166,7 @@ subroutine initialize_standalone()
     call import_decision_tables(paths%dtbls)
     call logi('Decision tables successfully imported!')
 
-    if (opts%needs_warmup) call pad_data_for_warmup()
+    if (opts%needs_warmup) call pad_data_for_warmup(w_ts, c_ts, wtab_ts)
 
     call set_starting_crops(cell, w_ts%temp_max, w_ts%temp_min, c_ts)
     call prepare_output_files(cell)
@@ -174,193 +174,6 @@ subroutine initialize_standalone()
     print *, ''
     call logi("Simulation initialization complete!")
 end subroutine initialize_standalone
-
-subroutine import_cell_info()
-    integer :: cell_id, soil_id, district_id, landuse_id, irr_method
-    integer :: unit, iostat, i, max_cell_id, n_cells
-    real(rk) :: slope, latitude, altitude
-    character(len=256) :: line
-
-    open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
-    if (iostat /= 0) then
-        call loge("Couldn't open file: "//paths%cell_info//" in root folder.")
-        call pause_and_stop
-    end if
-    max_cell_id = 0
-    n_cells = 0
-
-    read(unit, '(A)', iostat=iostat) line
-    do
-        read(unit, *, iostat=iostat) cell_id, soil_id, district_id, irr_method, slope, latitude, altitude
-        if (iostat /= 0) exit
-        if (cell_id > max_cell_id) max_cell_id = cell_id
-        n_cells = n_cells + 1
-    end do
-    allocate(cell(max_cell_id))
-
-    do i = 1, max_cell_id
-        cell(i)%soil_id = 0
-        cell(i)%landuse_id = 0
-        cell(i)%district_id = 0
-        cell(i)%irr_method = 0
-        cell(i)%slope = 0.0
-        cell(i)%latitude = 0.0
-        cell(i)%altitude = 0.0
-        cell(i)%wtable_z = default_wtable_z
-    end do
-
-    rewind(unit)
-    read(unit, '(A)', iostat=iostat) line
-    do
-        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
-        if (iostat /= 0) exit
-        cell(cell_id)%soil_id = soil_id
-        cell(cell_id)%district_id = district_id
-        cell(cell_id)%landuse_id = landuse_id
-        cell(cell_id)%slope = slope
-        cell(cell_id)%latitude = latitude
-        cell(cell_id)%altitude = altitude
-        cell(cell_id)%irr_method = merge(irr_method, 0, opts%sim_mode /= 0)
-        cell(cell_id)%area_m2 = pars%cell_size_m2
-        cell(cell_id)%wtable_z = default_wtable_z
-
-        if (arg%verbose) then
-            if (all(soil_db(:)%id /= soil_id)) then
-                call loge('Invalid reference to soil with ID '//itop(soil_id)//&
-                        &', which is not present in the soil database.', cell=cell_id)
-                call pause_and_stop
-            end if
-            if (all(land_db(:)%id /= landuse_id)) then
-                call loge('Invalid reference to landuse with ID '//itop(landuse_id)//&
-                        &', which is not present in the landuse database.', cell=cell_id)
-                call pause_and_stop
-            end if
-            if (opts%sim_mode /= 0) then
-                if (all(irr_db(:)%id /= irr_method)) then
-                    call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
-                            &', which is not present in the irrigation database.', cell=cell_id)
-                    call pause_and_stop
-                end if
-            end if
-        end if
-    end do
-    close(unit)
-
-    if (any(opts%control_cells > size(cell))) then
-        call loge('Control cells IDs cannot be greater than the total number of cells ('//itoa(size(cell))//').')
-        call pause_and_stop
-    end if
-end subroutine import_cell_info
-
-subroutine set_initial_moisture_condition()
-    real(rk), dimension(9) :: theta, h_store, psi
-    character(len=512) :: path
-    character(len=170) :: line
-    character(len=16), dimension(10) :: tokens
-    integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens, n_theta
-    logical :: first_iteration
-
-    first_iteration = .true.
-    allocate(soil(opts%tot_cells))
-    c = 0
-    do while (c < opts%tot_cells)
-        c = c + 1
-
-        if (opts%needs_warmup .or. trim(paths%init_condition) == '') then
-            if (first_iteration) then
-                call logi('Setting all layers to field capacity...')
-                first_iteration = .false.
-            end if
-
-            s_id = cell(c)%soil_id
-            n_layers = soil_db(s_id)%num_layers
-            do i = 1, n_layers
-                theta(i) = soil_db(s_id)%t_fc(i)
-            end do
-            cell_n = c
-        else
-            if (first_iteration) then
-                path = trim(paths%soil_fold)//trim(paths%init_condition)
-                call logi('Importing custom initial condition from file: '//trim(path))
-                first_iteration = .false.
-                call open_input_file(path, arg%reckless, unit)
-            end if
-
-            read(unit, '(A)', iostat=ios) line
-            if (ios /= 0) then
-                call loge('Reached end of file '//trim(path)//' before reading all cells. &
-                         &Verify that the file has the correct number of entries ('//itoa(opts%tot_cells)//').')
-                call pause_and_stop
-            end if
-
-            call split_into_tokens(line, tokens, n_tokens)
-            read(tokens(1), *, iostat=ios) cell_n
-            if (ios /= 0) then
-                call loge('Could not read the cell id in InitConditionFile line: '//trim(line))
-                call pause_and_stop
-            end if
-            if (cell_n > opts%tot_cells) then
-                call logw("initial condition file references cell "//itop(cell_n)//", which is higher than &
-                         &the total cell number ("//itop(opts%tot_cells)//").")
-                c = c - 1
-                cycle
-            end if
-
-            s_id = cell(cell_n)%soil_id
-            n_layers = soil_db(s_id)%num_layers
-            theta(1:n_layers) = soil_db(s_id)%t_fc(1:n_layers)
-            n_theta = min(n_tokens - 1, n_layers)
-            if (n_theta > 0) read(tokens(2:n_theta+1), *) theta(1:n_theta)
-            if (n_layers /= n_tokens-1) then
-                call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
-                         &") doesn't match the layers number in the soil database ("//itop(n_layers)//').')
-                if (n_tokens - 1 < n_layers) then
-                    call logw('Missing initial moisture values in cell'//itop(cell_n)//'were set to field capacity.')
-                end if
-            end if
-        end if
-
-        allocate(soil(cell_n)%lyr(n_layers))
-        call initialize_layer_state_from_theta(s_id, theta(1:n_layers), soil_db(s_id)%thickness(1:n_layers), &
-                                             & h_store(1:n_layers), psi(1:n_layers))
-        do i = 1, n_layers
-            soil(cell_n)%lyr(i)%h = h_store(i)
-            soil(cell_n)%lyr(i)%psi = psi(i)
-        end do
-    end do
-end subroutine set_initial_moisture_condition
-
-subroutine pad_data_for_warmup()
-    integer :: pad
-
-    pad = opts%warmup_days
-    call logi('Padding data for warmup period of'//itop(pad)//'days...')
-
-    call pad_2d(w_ts%temp_max, pad)
-    call pad_2d(w_ts%temp_min, pad)
-    call pad_2d(w_ts%hum_min,  pad)
-    call pad_2d(w_ts%hum_max,  pad)
-    call pad_2d(w_ts%wind,     pad)
-    call pad_2d(w_ts%h_rain,   pad)
-    call pad_2d(w_ts%rad,      pad)
-    call pad_2d(w_ts%et0,      pad)
-
-    call pad_2d(c_ts%id,         pad)
-    call pad_2d(c_ts%root_z,     pad)
-    call pad_2d(c_ts%lai,        pad)
-    call pad_2d(c_ts%kc_b,       pad)
-    call pad_2d(c_ts%height,     pad)
-    call pad_2d(c_ts%cn_pheno,   pad)
-    call pad_2d(c_ts%gdd,        pad)
-    call pad_2d(c_ts%is_growing, pad)
-    call pad_2d(c_ts%vern_days,  pad)
-
-    if (opts%wtable_is_measured) then
-        call pad_2d(wtab_ts, pad)
-    end if
-
-    call logi('Padding complete!')
-end subroutine pad_data_for_warmup
 
 subroutine start_loop(doy, year)
     integer, intent(out) :: doy, year

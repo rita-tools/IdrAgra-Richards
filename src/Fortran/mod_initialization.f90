@@ -1,0 +1,211 @@
+module mod_initialization
+use mod_cell, only: cell_information
+use mod_crop, only: crop_time_series
+use mod_databases, only: soil_db, land_db, irr_db
+use mod_logger, only: loge, logw, logi
+use mod_settings, only: opts, pars, paths, arg
+use mod_soil, only: soil_status, initialize_layer_state_from_theta
+use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens
+use mod_weather, only: weather_time_series
+implicit none
+private
+public :: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+
+contains
+
+subroutine import_cell_info(cells, default_wtable_z)
+    type(cell_information), allocatable, intent(out) :: cells(:)
+    real(rk), intent(in) :: default_wtable_z
+    integer :: cell_id, soil_id, district_id, landuse_id, irr_method
+    integer :: unit, iostat, i, max_cell_id, n_cells
+    real(rk) :: slope, latitude, altitude
+    character(len=256) :: line
+
+    open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
+    if (iostat /= 0) then
+        call loge("Couldn't open file: "//paths%cell_info//" in root folder.")
+        call pause_and_stop
+    end if
+    max_cell_id = 0
+    n_cells = 0
+
+    read(unit, '(A)', iostat=iostat) line
+    do
+        read(unit, *, iostat=iostat) cell_id, soil_id, district_id, irr_method, slope, latitude, altitude
+        if (iostat /= 0) exit
+        if (cell_id > max_cell_id) max_cell_id = cell_id
+        n_cells = n_cells + 1
+    end do
+    allocate(cells(max_cell_id))
+
+    do i = 1, max_cell_id
+        cells(i)%soil_id = 0
+        cells(i)%landuse_id = 0
+        cells(i)%district_id = 0
+        cells(i)%irr_method = 0
+        cells(i)%slope = 0.0
+        cells(i)%latitude = 0.0
+        cells(i)%altitude = 0.0
+        cells(i)%wtable_z = default_wtable_z
+    end do
+
+    rewind(unit)
+    read(unit, '(A)', iostat=iostat) line
+    do
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
+        if (iostat /= 0) exit
+        cells(cell_id)%soil_id = soil_id
+        cells(cell_id)%district_id = district_id
+        cells(cell_id)%landuse_id = landuse_id
+        cells(cell_id)%slope = slope
+        cells(cell_id)%latitude = latitude
+        cells(cell_id)%altitude = altitude
+        cells(cell_id)%irr_method = merge(irr_method, 0, opts%sim_mode /= 0)
+        cells(cell_id)%area_m2 = pars%cell_size_m2
+        cells(cell_id)%wtable_z = default_wtable_z
+
+        if (arg%verbose) then
+            if (all(soil_db(:)%id /= soil_id)) then
+                call loge('Invalid reference to soil with ID '//itop(soil_id)//&
+                        &', which is not present in the soil database.', cell=cell_id)
+                call pause_and_stop
+            end if
+            if (all(land_db(:)%id /= landuse_id)) then
+                call loge('Invalid reference to landuse with ID '//itop(landuse_id)//&
+                        &', which is not present in the landuse database.', cell=cell_id)
+                call pause_and_stop
+            end if
+            if (opts%sim_mode /= 0) then
+                if (all(irr_db(:)%id /= irr_method)) then
+                    call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
+                            &', which is not present in the irrigation database.', cell=cell_id)
+                    call pause_and_stop
+                end if
+            end if
+        end if
+    end do
+    close(unit)
+
+    if (any(opts%control_cells > size(cells))) then
+        call loge('Control cells IDs cannot be greater than the total number of cells ('//itoa(size(cells))//').')
+        call pause_and_stop
+    end if
+end subroutine import_cell_info
+
+! Initializes the soil_stat variable for each cell, according to user options
+subroutine set_initial_moisture_condition(soil_stat, cells)
+    type(soil_status), allocatable, intent(out) :: soil_stat(:)
+    type(cell_information), intent(in) :: cells(:)
+    real(rk), dimension(9) :: theta, h_store, psi
+    character(len=512) :: path
+    character(len=170) :: line
+    character(len=16), dimension(10) :: tokens
+    integer :: c, i, s_id, ios, cell_n, n_layers, unit, n_tokens, n_theta
+    logical :: first_iteration
+
+    first_iteration = .true.
+    allocate(soil_stat(opts%tot_cells))
+    c = 0
+    do while (c < opts%tot_cells)
+        c = c + 1
+
+        if (opts%needs_warmup .or. trim(paths%init_condition) == '') then
+            if (first_iteration) then
+                call logi('Setting all layers to field capacity...')
+                first_iteration = .false.
+            end if
+
+            s_id = cells(c)%soil_id
+            n_layers = soil_db(s_id)%num_layers
+            do i = 1, n_layers
+                theta(i) = soil_db(s_id)%t_fc(i)
+            end do
+            cell_n = c
+        else
+            if (first_iteration) then
+                path = trim(paths%soil_fold)//trim(paths%init_condition)
+                call logi('Importing custom initial condition from file: '//trim(path))
+                first_iteration = .false.
+                call open_input_file(path, arg%reckless, unit)
+            end if
+
+            read(unit, '(A)', iostat=ios) line
+            if (ios /= 0) then
+                call loge('Reached end of file '//trim(path)//' before reading all cells. &
+                         &Verify that the file has the correct number of entries ('//itoa(opts%tot_cells)//').')
+                call pause_and_stop
+            end if
+
+            call split_into_tokens(line, tokens, n_tokens)
+            read(tokens(1), *, iostat=ios) cell_n
+            if (ios /= 0) then
+                call loge('Could not read the cell id in InitConditionFile line: '//trim(line))
+                call pause_and_stop
+            end if
+            if (cell_n > opts%tot_cells) then
+                call logw("initial condition file references cell "//itop(cell_n)//", which is higher than &
+                         &the total cell number ("//itop(opts%tot_cells)//").")
+                c = c - 1
+                cycle
+            end if
+
+            s_id = cells(cell_n)%soil_id
+            n_layers = soil_db(s_id)%num_layers
+            theta(1:n_layers) = soil_db(s_id)%t_fc(1:n_layers)
+            n_theta = min(n_tokens - 1, n_layers)
+            if (n_theta > 0) read(tokens(2:n_theta+1), *) theta(1:n_theta)
+            if (n_layers /= n_tokens-1) then
+                call logw('In cell'//itop(cell_n)//"the number of entries in InitConditionFile ("//itop(n_tokens-1)//&
+                         &") doesn't match the layers number in the soil database ("//itop(n_layers)//').')
+                if (n_tokens - 1 < n_layers) then
+                    call logw('Missing initial moisture values in cell'//itop(cell_n)//'were set to field capacity.')
+                end if
+            end if
+        end if
+
+        allocate(soil_stat(cell_n)%lyr(n_layers))
+        call initialize_layer_state_from_theta(s_id, theta(1:n_layers), soil_db(s_id)%thickness(1:n_layers), &
+                                             & h_store(1:n_layers), psi(1:n_layers))
+        do i = 1, n_layers
+            soil_stat(cell_n)%lyr(i)%h = h_store(i)
+            soil_stat(cell_n)%lyr(i)%psi = psi(i)
+        end do
+    end do
+end subroutine set_initial_moisture_condition
+
+subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts)
+    type(weather_time_series), intent(inout) :: weather_ts
+    type(crop_time_series), intent(inout) :: crop_ts
+    real(rk), allocatable, intent(inout) :: wtable_ts(:,:)
+    integer :: pad
+
+    pad = opts%warmup_days
+    call logi('Padding data for warmup period of'//itop(pad)//'days...')
+
+    call pad_2d(weather_ts%temp_max, pad)
+    call pad_2d(weather_ts%temp_min, pad)
+    call pad_2d(weather_ts%hum_min,  pad)
+    call pad_2d(weather_ts%hum_max,  pad)
+    call pad_2d(weather_ts%wind,     pad)
+    call pad_2d(weather_ts%h_rain,   pad)
+    call pad_2d(weather_ts%rad,      pad)
+    call pad_2d(weather_ts%et0,      pad)
+
+    call pad_2d(crop_ts%id,         pad)
+    call pad_2d(crop_ts%root_z,     pad)
+    call pad_2d(crop_ts%lai,        pad)
+    call pad_2d(crop_ts%kc_b,       pad)
+    call pad_2d(crop_ts%height,     pad)
+    call pad_2d(crop_ts%cn_pheno,   pad)
+    call pad_2d(crop_ts%gdd,        pad)
+    call pad_2d(crop_ts%is_growing, pad)
+    call pad_2d(crop_ts%vern_days,  pad)
+
+    if (opts%wtable_is_measured) then
+        call pad_2d(wtable_ts, pad)
+    end if
+
+    call logi('Padding complete!')
+end subroutine pad_data_for_warmup
+
+end module mod_initialization
