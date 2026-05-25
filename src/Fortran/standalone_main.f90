@@ -16,6 +16,7 @@ use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage
                            & print_nonconvergence_diagnostics
 use mod_loop, only: run_one_cell, pass_outputs
 use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+use mod_pond, only: initialize_pond_thresholds
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -46,6 +47,7 @@ character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
 real(rk) :: exec_time_s
 real(rk) :: initialization_time_s = 0._rk
+real(rk) :: pass_outputs_time_s = 0._rk
 character(len=1024) :: sim_path
 
 call system_clock(clock_start)
@@ -130,6 +132,7 @@ subroutine initialize_standalone()
     call logi('Importing cell information...')
     call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
+    call initialize_pond_thresholds(opts%tot_cells)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -211,6 +214,7 @@ end subroutine execute_standalone_loop
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
     integer :: c, d
+    integer(kind=8) :: pass_clock_start
     character(len=10) :: date
 
     if (current_day > size(w_ts%temp_max, dim=2)) then
@@ -250,11 +254,17 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
+    !$omp parallel do default(shared) private(c) schedule(static)
     cell_by_cell: do c = 1, opts%tot_cells
         call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
     end do cell_by_cell
+    !$omp end parallel do
 
-    if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
+    if (.not. warming_up .or. opts%print_warmup) then
+        call system_clock(pass_clock_start)
+        call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
+        pass_outputs_time_s = pass_outputs_time_s + time_since_start(pass_clock_start)
+    end if
 
     current_day = current_day + 1
     call update_doy(doy, year, warming_up)
@@ -280,6 +290,7 @@ subroutine finalize_standalone()
     call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
     call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
+    call logi("pass_outputs: "//trim(percent_string(pass_outputs_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 
 function time_since_start(clock_initial) result(elapsed_s)

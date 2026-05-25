@@ -184,12 +184,14 @@ subroutine ensure_system_is_solvable(a, b, c, rhs, psi_ref)
     ! Fix the gauge by pinning the first node to the previous iterate. This
     ! removes the nullspace without altering the physically relevant head
     ! differences in the zero-capacity / flux-only-boundary corner case.
+    !$omp critical(richards_gauge_warning)
     if (gauge_warn_count == 0) then
         call logw("Richards solver detected a gauge-singular saturated state: active layers have essentially zero storage &
                  &and the profile has no fixed-head reference. To prevent numerical failure, the first layer's pressure head &
                  &is fixed to its previous value for this iteration. Further identical warnings will be suppressed.")
     end if
     gauge_warn_count = gauge_warn_count + 1
+    !$omp end critical(richards_gauge_warning)
     a(1) = 0._rk
     b(1) = 1._rk
     c(1) = 0._rk

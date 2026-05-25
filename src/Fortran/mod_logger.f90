@@ -45,7 +45,9 @@ subroutine print_log(level, prefix, msg, date, cell, lyr_n, hour)
 
     header = build_log_header(prefix, date, cell, lyr_n, hour)
 
+    !$omp critical(idragra_log)
     write(*,'(a,1x,a)') header, trim(msg) ! slightly better performance compared to "print *, header//' '//,msg" (due to not having concatenations)
+    !$omp end critical(idragra_log)
 end subroutine print_log
 
 function build_log_header(prefix, date, cell, lyr_n, hour) result(hdr)

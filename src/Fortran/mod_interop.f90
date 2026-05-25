@@ -15,6 +15,7 @@ use iso_c_binding
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
 use mod_loop, only: run_one_cell, pass_outputs
 use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+use mod_pond, only: initialize_pond_thresholds
 use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
                            & print_nonconvergence_diagnostics
 implicit none
@@ -87,6 +88,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     call logi('Importing cell information...')
     call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
+    call initialize_pond_thresholds(opts%tot_cells)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     ! reads weather data from input files and calculates weather_ts%et0
@@ -231,9 +233,11 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
 
     current_date = get_date_string(year, doy)
 
+    !$omp parallel do default(shared) private(c) schedule(static)
     cell_by_cell: do c = 1, opts%tot_cells
         call run_one_cell(c, d, doy, current_date, w_ts, c_ts, soil, cell, h_irr_day)
     end do cell_by_cell
+    !$omp end parallel do
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, current_date, w_ts, c_ts, soil, cell, h_irr_day)
 

@@ -11,11 +11,11 @@ public :: calc_daily_irrigation
 
 contains
 
-subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
-                                & c_id, height, kc_b,                               &!<--crop
-                                & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
+subroutine calc_daily_irrigation(wind, hum_min, h_et0,                             &!<--weather
+                                & c_id, height, kc_b,                              &!<--crop
+                                & s_id, et_frac, h_lyr, k_expl, fw,                &!<--soil
                                 & sim_mode, method, date, cell, dtbl_args, h_pond, &!<--other
-                                & h_irr, kc_max, p_raw, fe                          )!<--outputs
+                                & h_irr, kc_max, p_raw, fe                         )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, cell
     real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
     character(len=10), intent(in) :: date
@@ -23,7 +23,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
     real(rk) :: t_target, h_pond_target, few
-    logical :: irrigating = .false.
+    logical :: irrigating
 
     ! Calculates always needed variables
     kc_max = get_kc_max(wind, hum_min, height, kc_b)

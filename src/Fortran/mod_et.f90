@@ -138,10 +138,14 @@ subroutine distribute_et(root_z_m, c_id, s_id, date, cell, lyr, t_rootzone)
         sum_w = sum_w + w(i)
         if (depth >= root_z) exit
     end do
-    if (depth < root_z .and. .not. warned) then
-        call logw("root depth ("//ftoa(root_z)//" mm) exceeds total soil depth ("//ftoa(depth)//" mm). Root depth will be &
-                 &set equal to soil depth for the day. Further instances of this warning will not be printed.", date, cell)
-        warned = .true. ! prints this warning only once per simulation, to keep terminal tidy
+    if (depth < root_z) then
+        !$omp critical(root_depth_warning)
+        if (.not. warned) then
+            call logw("root depth ("//ftoa(root_z)//" mm) exceeds total soil depth ("//ftoa(depth)//" mm). Root depth will be &
+                     &set equal to soil depth for the day. Further instances of this warning will not be printed.", date, cell)
+            warned = .true. ! prints this warning only once per simulation, to keep terminal tidy
+        end if
+        !$omp end critical(root_depth_warning)
     end if
 
     ! Calculates the average theta in the rootzone, weighted by the layers' contribution to ET.

@@ -397,7 +397,16 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
 
     integer :: cell, lyr_n
     character(len=32), allocatable :: val(:)
+    character(len=32) :: cell_balance_file
+    logical :: write_full_balance, write_cell_balance
+
+    write_full_balance = is_output_enabled('full_balance.csv', files)
+
     do cell = 1, opts%tot_cells
+        write(cell_balance_file, '("balance_",I0,".csv")') cell
+        write_cell_balance = is_output_enabled(trim(cell_balance_file), files)
+
+        if (.not. write_full_balance .and. .not. write_cell_balance) cycle
 
         val = [character(len=32) ::]
         val = add_to_array(val, dos)                                      ! day of simulation
@@ -418,10 +427,8 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
             val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
         end do
-        if (is_output_enabled('full_balance.csv', files)) call write_row('full_balance.csv', val)
-        if (is_output_enabled('balance_'//itoa(cell)//'.csv', files)) then
-            call write_row('balance_'//itoa(cell)//'.csv', val) ! cell-specific file
-        end if
+        if (write_full_balance) call write_row('full_balance.csv', val)
+        if (write_cell_balance) call write_row(trim(cell_balance_file), val) ! cell-specific file
     end do
 end subroutine write_balance
 

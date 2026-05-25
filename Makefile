@@ -17,6 +17,7 @@ RELDIR = .
 FC = gfortran
 RM := rm -f
 RMDIR := rm -rf
+OPENMP_FLAGS = -fopenmp
 
 # =========================
 # Build metadata (single source of truth)
@@ -45,6 +46,7 @@ endif
 
 # Enable preprocessing everywhere (needed for version/date macros)
 FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
+FFLAGS += $(OPENMP_FLAGS)
 
 # Objects (edit lists as needed)
 FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_settings \

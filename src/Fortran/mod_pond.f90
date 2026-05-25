@@ -6,11 +6,19 @@ use mod_settings, only: pars, opts
 use mod_utility, only: rk, no_value, ftop, positive
 implicit none
 private
-public :: update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
+public :: initialize_pond_thresholds, update_pond_evap, get_active_pond_threshold, drain_pond_prescribed, drain_pond_excess
 
 real(rk), allocatable :: permanent_pond_threshold(:)
 
 contains
+
+subroutine initialize_pond_thresholds(tot_cells)
+    integer, intent(in) :: tot_cells
+
+    if (allocated(permanent_pond_threshold)) deallocate(permanent_pond_threshold)
+    allocate(permanent_pond_threshold(max(1, tot_cells)))
+    permanent_pond_threshold(:) = no_value
+end subroutine initialize_pond_thresholds
 
 subroutine update_pond_evap(h_pond0, h_pond_mean, h_et0, kc_b, kc_max, few, h_e_pond, h_pond_after_evap, pond_time_frac)
 
@@ -42,20 +50,19 @@ subroutine ensure_permanent_pond_threshold_capacity(cell)
 
     if (cell <= 0) return
 
+    !$omp critical(pond_threshold_capacity)
     if (.not. allocated(permanent_pond_threshold)) then
         allocate(permanent_pond_threshold(max(cell, opts%tot_cells)))
         permanent_pond_threshold(:) = no_value
-        return
+    else if (cell > size(permanent_pond_threshold)) then
+        old_size = size(permanent_pond_threshold)
+        new_size = max(cell, max(opts%tot_cells, 2 * old_size))
+        allocate(tmp(new_size))
+        tmp(:) = no_value
+        tmp(1:old_size) = permanent_pond_threshold(:)
+        call move_alloc(tmp, permanent_pond_threshold)
     end if
-
-    if (cell <= size(permanent_pond_threshold)) return
-
-    old_size = size(permanent_pond_threshold)
-    new_size = max(cell, max(opts%tot_cells, 2 * old_size))
-    allocate(tmp(new_size))
-    tmp(:) = no_value
-    tmp(1:old_size) = permanent_pond_threshold(:)
-    call move_alloc(tmp, permanent_pond_threshold)
+    !$omp end critical(pond_threshold_capacity)
 end subroutine ensure_permanent_pond_threshold_capacity
 
 function get_active_pond_threshold(cell, irr_method) result(h_pond_threshold)
