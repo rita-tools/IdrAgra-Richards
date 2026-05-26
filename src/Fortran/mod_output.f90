@@ -28,7 +28,7 @@ public :: print_final_condition, print_solver_trace, print_substep_bottom_diagno
 character(len=*), parameter :: VERSION = IDRAGRA_VERSION
 
 type output_file
-    integer :: unit
+    integer :: unit = 0
     character(len=150) :: path
     character(len=32) :: name
     logical :: is_debug = .false.                  ! if .true., the file is only generated in verbose mode
@@ -475,7 +475,7 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         cell_balance_unit = 0
         if (allocated(balance_unit_by_cell)) cell_balance_unit = balance_unit_by_cell(cell)
 
-        if (full_balance_unit <= 0 .and. cell_balance_unit <= 0) cycle
+        if (full_balance_unit == 0 .and. cell_balance_unit == 0) cycle
 
         field_n = 0
         call set_row_field(val, field_n, dos)                             ! day of simulation
@@ -496,8 +496,8 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_t_24))   ! transpiration from layer
             call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_perc_24))! percolation from layer
         end do
-        if (full_balance_unit > 0) call write_row_to_unit(full_balance_unit, val(1:field_n), 'full_balance.csv')
-        if (cell_balance_unit > 0) call write_row_to_unit(cell_balance_unit, val(1:field_n))
+        if (full_balance_unit /= 0) call write_row_to_unit(full_balance_unit, val(1:field_n), 'full_balance.csv')
+        if (cell_balance_unit /= 0) call write_row_to_unit(cell_balance_unit, val(1:field_n))
     end do
 end subroutine write_balance
 
@@ -512,7 +512,7 @@ subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
         cell = opts%control_cells(i)
         unit = 0
         if (allocated(pheno_unit_by_cell)) unit = pheno_unit_by_cell(cell)
-        if (unit <= 0) cycle
+        if (unit == 0) cycle
 
         field_n = 0
         call set_row_field(val, field_n, dos)                          ! day of simulation
@@ -544,7 +544,7 @@ subroutine write_control_cell_moisture(dos, date, soil)
         cell = opts%control_cells(i)
         unit = 0
         if (allocated(moisture_unit_by_cell)) unit = moisture_unit_by_cell(cell)
-        if (unit <= 0) cycle
+        if (unit == 0) cycle
 
         field_n = 0
         call set_row_field(val, field_n, dos)                 ! day of simulation
@@ -646,7 +646,7 @@ end function get_enabled_unit_or_zero
 subroutine close_output_files()
     integer :: i
     do i = 1, size(files)
-        if (files(i)%is_enabled .and. files(i)%unit > 0) close(files(i)%unit)
+        if (files(i)%is_enabled .and. files(i)%unit /= 0) close(files(i)%unit)
     end do
     full_balance_unit = 0
     if (allocated(balance_unit_by_cell)) deallocate(balance_unit_by_cell)

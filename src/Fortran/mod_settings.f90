@@ -382,6 +382,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     end do
     close(unit)
 
+    if (.not. allocated(opt%control_cells)) allocate(opt%control_cells(0))
+
     if (par%psi_sat_smoothing_mm < 0._rk) then
         call loge('psi_sat_smoothing_mm must be >= 0 because it is stored as a suction magnitude in mm.')
         call pause_and_stop
