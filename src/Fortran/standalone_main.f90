@@ -47,6 +47,7 @@ character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
 real(rk) :: exec_time_s
 real(rk) :: initialization_time_s = 0._rk
+real(rk) :: cell_by_cell_time_s = 0._rk
 real(rk) :: pass_outputs_time_s = 0._rk
 character(len=1024) :: sim_path
 
@@ -214,7 +215,7 @@ end subroutine execute_standalone_loop
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
     integer :: c, d
-    integer(kind=8) :: pass_clock_start
+    integer(kind=8) :: cell_clock_start, pass_clock_start
     character(len=10) :: date
 
     if (current_day > size(w_ts%temp_max, dim=2)) then
@@ -254,11 +255,13 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
+    call system_clock(cell_clock_start)
     !$omp parallel do default(shared) private(c) schedule(static)
     cell_by_cell: do c = 1, opts%tot_cells
         call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
     end do cell_by_cell
     !$omp end parallel do
+    cell_by_cell_time_s = cell_by_cell_time_s + time_since_start(cell_clock_start)
 
     if (.not. warming_up .or. opts%print_warmup) then
         call system_clock(pass_clock_start)
@@ -290,6 +293,7 @@ subroutine finalize_standalone()
     call logi("It took "//exec_time_string//" (hh:mm:ss; includes pauses).")
     call logi("i.e. "//itop(int(exec_time_ms_std))//"ms per cell per year.")
     call logi("initialization: "//trim(percent_string(initialization_time_s, exec_time_s))//" of total runtime.")
+    call logi("cell_by_cell: "//trim(percent_string(cell_by_cell_time_s, exec_time_s))//" of total runtime.")
     call logi("pass_outputs: "//trim(percent_string(pass_outputs_time_s, exec_time_s))//" of total runtime.")
 end subroutine finalize_standalone
 

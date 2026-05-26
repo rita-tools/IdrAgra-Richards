@@ -6,7 +6,7 @@ use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db, land_db
 use mod_technical, only: os, get_os_information
-use mod_utility, only: rk, itop, ftop, add_to_array, check_optional_flag, itoa, ftoa, btoa, no_value_i, &
+use mod_utility, only: rk, itop, ftop, check_optional_flag, itoa, ftoa, btoa, no_value_i, &
                      & lower_case, pause_and_stop
 use mod_crop, only: crop_time_series
 use mod_logger, only: loge, logw, logi
@@ -38,6 +38,13 @@ type output_file
     character(len=32), allocatable :: col_names(:) ! Names of the columns used to print headers.
 end type output_file
 type(output_file), allocatable :: files(:) ! accessible throughout the module
+
+integer :: full_balance_unit = 0
+integer, allocatable :: balance_unit_by_cell(:), pheno_unit_by_cell(:), moisture_unit_by_cell(:)
+
+interface set_row_field
+    module procedure set_row_field_int, set_row_field_real, set_row_field_string, set_row_field_logical
+end interface
 
 contains
 
@@ -86,6 +93,42 @@ function text_output_field(value) result(field)
 
     field = trim(value)
 end function text_output_field
+
+subroutine set_row_field_int(row, field_n, value)
+    character(len=*), intent(inout) :: row(:)
+    integer, intent(inout) :: field_n
+    integer, intent(in) :: value
+
+    field_n = field_n + 1
+    write(row(field_n), '(I0)') value
+end subroutine set_row_field_int
+
+subroutine set_row_field_real(row, field_n, value)
+    character(len=*), intent(inout) :: row(:)
+    integer, intent(inout) :: field_n
+    real(rk), intent(in) :: value
+
+    field_n = field_n + 1
+    row(field_n) = ftoa(value)
+end subroutine set_row_field_real
+
+subroutine set_row_field_string(row, field_n, value)
+    character(len=*), intent(inout) :: row(:)
+    integer, intent(inout) :: field_n
+    character(len=*), intent(in) :: value
+
+    field_n = field_n + 1
+    row(field_n) = trim(value)
+end subroutine set_row_field_string
+
+subroutine set_row_field_logical(row, field_n, value)
+    character(len=*), intent(inout) :: row(:)
+    integer, intent(inout) :: field_n
+    logical, intent(in) :: value
+
+    field_n = field_n + 1
+    row(field_n) = btoa(value)
+end subroutine set_row_field_logical
 
 subroutine print_substep_bottom_diagnostics(date, hr, step, dt_hr, i, cell, layer, has_wt_data, &
                                           & h, psi, theta, kr, k_sat, q_bot, q_bot_free_drainage)
@@ -200,9 +243,35 @@ subroutine prepare_output_files(cell_i)
         if (.not. files(i)%is_enabled) cycle
         call open_output_file(i)
     end do
+    call cache_output_units()
 
     call logi('Output files are ready!')
 end subroutine prepare_output_files
+
+subroutine cache_output_units()
+    integer :: c
+    character(len=32) :: file_name
+
+    full_balance_unit = get_enabled_unit_or_zero('full_balance.csv')
+
+    allocate(balance_unit_by_cell(opts%tot_cells))
+    allocate(pheno_unit_by_cell(opts%tot_cells))
+    allocate(moisture_unit_by_cell(opts%tot_cells))
+    balance_unit_by_cell(:) = 0
+    pheno_unit_by_cell(:) = 0
+    moisture_unit_by_cell(:) = 0
+
+    do c = 1, opts%tot_cells
+        write(file_name, '("balance_",I0,".csv")') c
+        balance_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
+
+        write(file_name, '("pheno_",I0,".csv")') c
+        pheno_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
+
+        write(file_name, '("moisture_",I0,".csv")') c
+        moisture_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
+    end do
+end subroutine cache_output_units
 
 ! Fills the file() array. Currently hardcoded, but could be read from a database in the future. Todo?
 subroutine gather_output_info(cell_i, files_list)
@@ -395,40 +464,40 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
     type(soil_status), intent(in) :: soil(:)
     real(rk), intent(in) :: h_irr_day(:)
 
-    integer :: cell, lyr_n
+    integer :: cell, lyr_n, cell_balance_unit, max_field_n
+    integer :: field_n
     character(len=32), allocatable :: val(:)
-    character(len=32) :: cell_balance_file
-    logical :: write_full_balance, write_cell_balance
 
-    write_full_balance = is_output_enabled('full_balance.csv', files)
+    max_field_n = 9 + 5 * maxval(soil_db(:)%num_layers)
+    allocate(val(max_field_n))
 
     do cell = 1, opts%tot_cells
-        write(cell_balance_file, '("balance_",I0,".csv")') cell
-        write_cell_balance = is_output_enabled(trim(cell_balance_file), files)
+        cell_balance_unit = 0
+        if (allocated(balance_unit_by_cell)) cell_balance_unit = balance_unit_by_cell(cell)
 
-        if (.not. write_full_balance .and. .not. write_cell_balance) cycle
+        if (full_balance_unit <= 0 .and. cell_balance_unit <= 0) cycle
 
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                                      ! day of simulation
-        val = add_to_array(val, date)                                     ! date
-        val = add_to_array(val, soil(cell)%h_pond)                        ! pond height
-        val = add_to_array(val, h_irr_day(cell))                          ! irrigation
-        val = add_to_array(val, weather%h_rain(cell, dos))                ! rain
-        val = add_to_array(val, soil(cell)%h_intercept)                   ! canopy interception
-        val = add_to_array(val, soil(cell)%h_runoff)                      ! runoff
-        val = add_to_array(val, sum(soil(cell)%h_inf_24))                 ! infiltration (into first layer)
-        val = add_to_array(val, sum(soil(cell)%h_e_24))                   ! evaporation (soil + pond)
+        field_n = 0
+        call set_row_field(val, field_n, dos)                             ! day of simulation
+        call set_row_field(val, field_n, date)                            ! date
+        call set_row_field(val, field_n, soil(cell)%h_pond)               ! pond height
+        call set_row_field(val, field_n, h_irr_day(cell))                 ! irrigation
+        call set_row_field(val, field_n, weather%h_rain(cell, dos))       ! rain
+        call set_row_field(val, field_n, soil(cell)%h_intercept)          ! canopy interception
+        call set_row_field(val, field_n, soil(cell)%h_runoff)             ! runoff
+        call set_row_field(val, field_n, sum(soil(cell)%h_inf_24))        ! infiltration (into first layer)
+        call set_row_field(val, field_n, sum(soil(cell)%h_e_24))          ! evaporation (soil + pond)
 
         do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, &
+            call set_row_field(val, field_n, &
                 & soil(cell)%lyr(lyr_n)%h / soil_db(s_id(cell))%thickness(lyr_n)) ! volumetric water content in layer
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h)              ! water content in layer
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%psi)            ! pressure head in layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_t_24))    ! transpiration from layer
-            val = add_to_array(val, sum(soil(cell)%lyr(lyr_n)%h_perc_24)) ! percolation from layer
+            call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%h)             ! water content in layer
+            call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%psi)           ! pressure head in layer
+            call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_t_24))   ! transpiration from layer
+            call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_perc_24))! percolation from layer
         end do
-        if (write_full_balance) call write_row('full_balance.csv', val)
-        if (write_cell_balance) call write_row(trim(cell_balance_file), val) ! cell-specific file
+        if (full_balance_unit > 0) call write_row_to_unit(full_balance_unit, val(1:field_n), 'full_balance.csv')
+        if (cell_balance_unit > 0) call write_row_to_unit(cell_balance_unit, val(1:field_n))
     end do
 end subroutine write_balance
 
@@ -437,26 +506,28 @@ subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
     character(len=10), intent(in) :: date
     type(crop_time_series), intent(in) :: crop_ts
     real(rk), intent(in) :: et0_day(:)
-    integer :: cell, i
-    character(len=32), allocatable :: val(:)
+    integer :: cell, i, unit, field_n
+    character(len=32) :: val(11)
     do i = 1, size(opts%control_cells)
         cell = opts%control_cells(i)
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                           ! day of simulation
-        val = add_to_array(val, date)                          ! date
-        val = add_to_array(val, et0_day(cell))                 ! daily reference ET
-        val = add_to_array(val, crop_ts%is_growing(cell, dos)) ! is the crop growing?
-        val = add_to_array(val, crop_ts%id(cell, dos))         ! crop id
-        val = add_to_array(val, crop_ts%gdd(cell, dos))        ! growing degree days
-        val = add_to_array(val, crop_ts%height(cell, dos))     ! crop height
-        val = add_to_array(val, crop_ts%lai(cell, dos))        ! leaf area index
-        val = add_to_array(val, crop_ts%kc_b(cell, dos))       ! basal crop coefficient
-        val = add_to_array(val, crop_ts%root_z(cell, dos))     ! root depth
-        val = add_to_array(val, crop_ts%cn_pheno(cell, dos))   ! cn pheno
+        unit = 0
+        if (allocated(pheno_unit_by_cell)) unit = pheno_unit_by_cell(cell)
+        if (unit <= 0) cycle
 
-        if (is_output_enabled('pheno_'//itoa(cell)//'.csv', files)) then
-            call write_row('pheno_'//itoa(cell)//'.csv', val)
-        end if
+        field_n = 0
+        call set_row_field(val, field_n, dos)                          ! day of simulation
+        call set_row_field(val, field_n, date)                         ! date
+        call set_row_field(val, field_n, et0_day(cell))                ! daily reference ET
+        call set_row_field(val, field_n, crop_ts%is_growing(cell, dos))! is the crop growing?
+        call set_row_field(val, field_n, crop_ts%id(cell, dos))        ! crop id
+        call set_row_field(val, field_n, crop_ts%gdd(cell, dos))       ! growing degree days
+        call set_row_field(val, field_n, crop_ts%height(cell, dos))    ! crop height
+        call set_row_field(val, field_n, crop_ts%lai(cell, dos))       ! leaf area index
+        call set_row_field(val, field_n, crop_ts%kc_b(cell, dos))      ! basal crop coefficient
+        call set_row_field(val, field_n, crop_ts%root_z(cell, dos))    ! root depth
+        call set_row_field(val, field_n, crop_ts%cn_pheno(cell, dos))  ! cn pheno
+
+        call write_row_to_unit(unit, val(1:field_n))
     end do
 end subroutine write_control_cell_pheno
 
@@ -464,21 +535,26 @@ subroutine write_control_cell_moisture(dos, date, soil)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(soil_status), intent(in) :: soil(:)
-    integer :: cell, lyr_n, i
+    integer :: cell, lyr_n, i, unit, field_n
     character(len=32), allocatable :: val(:)
+
+    allocate(val(2 + maxval(soil_db(:)%num_layers)))
+
     do i = 1, size(opts%control_cells)
         cell = opts%control_cells(i)
-        val = [character(len=32) ::]
-        val = add_to_array(val, dos)                          ! day of simulation
-        val = add_to_array(val, date)                         ! date
+        unit = 0
+        if (allocated(moisture_unit_by_cell)) unit = moisture_unit_by_cell(cell)
+        if (unit <= 0) cycle
+
+        field_n = 0
+        call set_row_field(val, field_n, dos)                 ! day of simulation
+        call set_row_field(val, field_n, date)                ! date
 
         do lyr_n = 1, size(soil(cell)%lyr)
-            val = add_to_array(val, soil(cell)%lyr(lyr_n)%h) ! water content in layer
+            call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%h) ! water content in layer
         end do
 
-        if (is_output_enabled('moisture_'//itoa(cell)//'.csv', files)) then
-            call write_row('moisture_'//itoa(cell)//'.csv', val)
-        end if
+        call write_row_to_unit(unit, val(1:field_n))
     end do
 end subroutine write_control_cell_moisture
 
@@ -506,14 +582,12 @@ subroutine write_nonconvergence_diagnostics(nonconvergence_counts, cell_hour_cou
     end do
 end subroutine write_nonconvergence_diagnostics
 
-subroutine write_row(file_name, row_parts)
-    character(len=*), intent(in) :: file_name
+subroutine write_row_to_unit(unit, row_parts, file_name)
+    integer, intent(in) :: unit
     character(len=*), intent(in) :: row_parts(:)
-    integer :: unit, i, ios
+    character(len=*), intent(in), optional :: file_name
+    integer :: i, ios
 
-    if (.not. is_output_enabled(file_name, files)) return
-
-    unit = get_unit_by_filename(file_name, files)
     do i = 1, size(row_parts)
         if (i == 1) then
             write(unit, '(A)', advance='no', iostat=ios) trim(row_parts(i))
@@ -522,12 +596,14 @@ subroutine write_row(file_name, row_parts)
         end if
     end do
     if (ios /= 0) then
-        call loge('Could not write row in out file "' // &
-                & files(findloc(files%unit, unit, dim=1))%name // &
-                & '" (ios /= 0).')
+        if (present(file_name)) then
+            call loge('Could not write row in out file "'//trim(file_name)//'" (ios /= 0).')
+        else
+            call loge('Could not write row in output unit '//itoa(unit)//' (ios /= 0).')
+        end if
     end if
     write(unit, *) ! Newline at the end (needed because other write statements have advance='no')
-end subroutine write_row
+end subroutine write_row_to_unit
 
 logical function is_output_enabled(file_name, files_list) result(enabled)
     character(len=*), intent(in) :: file_name
@@ -554,11 +630,28 @@ function get_unit_by_filename(file_name, files_list) result(unit)
     unit = 0
 end function get_unit_by_filename
 
+function get_enabled_unit_or_zero(file_name) result(unit)
+    character(len=*), intent(in) :: file_name
+    integer :: unit, i
+
+    unit = 0
+    do i = 1, size(files)
+        if (trim(files(i)%name) == trim(file_name)) then
+            if (files(i)%is_enabled) unit = files(i)%unit
+            return
+        end if
+    end do
+end function get_enabled_unit_or_zero
+
 subroutine close_output_files()
     integer :: i
     do i = 1, size(files)
         if (files(i)%is_enabled .and. files(i)%unit > 0) close(files(i)%unit)
     end do
+    full_balance_unit = 0
+    if (allocated(balance_unit_by_cell)) deallocate(balance_unit_by_cell)
+    if (allocated(pheno_unit_by_cell)) deallocate(pheno_unit_by_cell)
+    if (allocated(moisture_unit_by_cell)) deallocate(moisture_unit_by_cell)
 end subroutine close_output_files
 
 end module mod_output
