@@ -1,6 +1,7 @@
 program standalone_main
 use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
-use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration, percent_string
+use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, &
+                    & get_sim_duration, percent_string
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases
@@ -17,6 +18,8 @@ use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage
 use mod_loop, only: run_one_cell, pass_outputs
 use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
+use mod_water_network, only: water_source_info, link_info, irrigation_unit_info, build_irrigation_units, &
+                           & find_parallelization_order, compute_irrigation_supply
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -34,6 +37,9 @@ type(weather_time_series) :: w_ts
 type(crop_time_series) :: c_ts
 type(soil_status), allocatable :: soil(:)
 type(cell_information), allocatable :: cell(:)
+type(water_source_info), allocatable :: water_sources(:)
+type(link_info), allocatable :: source_links(:)
+type(irrigation_unit_info), allocatable :: irrigation_units(:)
 real(rk), allocatable :: wtab_ts(:,:)
 
 logical :: warming_up = .false.
@@ -41,6 +47,8 @@ integer :: current_day = 1
 integer :: warmup_year = 0
 real(rk), parameter :: default_wtable_z = 9999._rk
 real(rk), allocatable :: h_irr_day(:)
+real(rk), allocatable :: q_supply(:) ! irrigation supply for each irrigation unit for the day (m3/s)
+integer, allocatable :: iu_order(:), iu_level_start(:), iu_level_end(:)
 
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
@@ -116,13 +124,15 @@ subroutine initialize_standalone()
     opts%sim_length = get_sim_length(opts%start_date, opts%end_date)
     opts%warmup_days = merge(opts%warmup_years*366, opts%warmup_years*365, is_leap(opts%start_date%year))
     if (opts%needs_modflow_sim) then
-        call loge('Standalone mode cannot run with needs_modflow_sim = T. Use the DLL/Python workflow or disable MODFLOW coupling.')
+        call loge('Standalone mode cannot run with needs_modflow_sim = T. Use the DLL/Python workflow or disable MODFLOW '&
+                &'coupling.')
         call pause_and_stop
     end if
     call logi(trim(options_file)//' successfully imported!')
     call logi('Simulation length:'//itop(opts%sim_length)//'days.')
     call logi('Warmup period:'//itop(opts%warmup_days)//'days.')
-    call logi('control cells: '//array_to_string(opts%control_cells, ",")//' (certain outputs are only printed for these cells)')
+    call logi('control cells: '//array_to_string(opts%control_cells, ",")//&
+            &' (certain outputs are only printed for these cells)')
 
     print *, ''
     call logi('Reading databases...')
@@ -134,6 +144,8 @@ subroutine initialize_standalone()
     call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
     call initialize_pond_thresholds(opts%tot_cells)
+    call build_irrigation_units(cell, irrigation_units)
+    call find_parallelization_order(irrigation_units, iu_order, iu_level_start, iu_level_end)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -214,7 +226,7 @@ end subroutine execute_standalone_loop
 
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
-    integer :: c, d
+    integer :: c, d, level, pos, iu_idx, cell_idx
     integer(kind=8) :: cell_clock_start, pass_clock_start
     character(len=10) :: date
 
@@ -255,12 +267,21 @@ subroutine run_one_day(doy, year)
 
     date = get_date_string(year, doy)
 
+    ! Based on measured discharge data, calculates the irrigation supply for each irrigation unit.
+    call compute_irrigation_supply(water_sources, source_links, irrigation_units, d, q_supply)
+
     call system_clock(cell_clock_start)
-    !$omp parallel do default(shared) private(c) schedule(static)
-    cell_by_cell: do c = 1, opts%tot_cells
-        call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
-    end do cell_by_cell
-    !$omp end parallel do
+    iu_level_by_level: do level = 1, size(iu_level_start)
+        !$omp parallel do default(shared) private(pos, iu_idx, cell_idx, c) schedule(dynamic, 1)
+        iu_by_iu: do pos = iu_level_start(level), iu_level_end(level)
+            iu_idx = iu_order(pos)
+            cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
+                c = irrigation_units(iu_idx)%cell_ids(cell_idx)
+                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+            end do cell_by_cell
+        end do iu_by_iu
+        !$omp end parallel do
+    end do iu_level_by_level
     cell_by_cell_time_s = cell_by_cell_time_s + time_since_start(cell_clock_start)
 
     if (.not. warming_up .or. opts%print_warmup) then
@@ -286,7 +307,8 @@ subroutine finalize_standalone()
     call close_output_files()
     if (.not. arg%succint) call print_final_condition(soil)
 
-    call get_sim_duration(opts%tot_cells, opts%sim_length + opts%warmup_days, clock_start, exec_time_string, exec_time_ms_std)
+    call get_sim_duration(opts%tot_cells, opts%sim_length + opts%warmup_days, clock_start, &
+                        & exec_time_string, exec_time_ms_std)
     exec_time_s = time_since_start(clock_start)
     print *, ''
     call logi("Simulation complete!")

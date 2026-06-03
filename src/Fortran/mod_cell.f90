@@ -6,15 +6,15 @@ private
 public :: cell_information
 
 type cell_information
-    real(rk) :: area_m2                 ! Cell area [m2]
-    integer :: soil_id                  ! Used to look up soil_db (soil parameters are indexed accordingly)
-    integer :: landuse_id               ! Used to look up crop_list, which is then used to build crop_ts%crop_id
-    integer :: district_id              ! not yet implemented. todo.
-    integer :: irr_method               ! 1=Surface, 2=Sprinkler, 3=Micro, 4=Flood. Used to look up irr_db
-    real(rk) :: slope                   ! [m/m]
-    real(rk) :: latitude                ! [?]
-    real(rk) :: altitude                ! [m]
-    real(rk) :: wtable_z                ! [m] current water table depth (positive downwards)
+    real(rk) :: area_m2   ! Cell area [m2]
+    integer :: soil_id    ! Used to look up soil_db (soil parameters are indexed accordingly)
+    integer :: landuse_id ! Used to look up crop_list, which is then used to build crop_ts%crop_id
+    integer :: iu_id      ! Id of the irrigation unit this cell belongs to.
+    integer :: irr_method ! Id of the irrigation method used in the cell. Used to look up irr_db
+    real(rk) :: slope     ! [m/m]
+    real(rk) :: latitude  ! [?]
+    real(rk) :: altitude  ! [m]
+    real(rk) :: wtable_z  ! [m] current water table depth (positive downwards)
 end type
 
 end module mod_cell

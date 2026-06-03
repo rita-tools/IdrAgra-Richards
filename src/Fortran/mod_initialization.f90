@@ -41,7 +41,7 @@ subroutine import_cell_info(cells, default_wtable_z)
     do i = 1, max_cell_id
         cells(i)%soil_id = 0
         cells(i)%landuse_id = 0
-        cells(i)%district_id = 0
+        cells(i)%iu_id = 0
         cells(i)%irr_method = 0
         cells(i)%slope = 0.0
         cells(i)%latitude = 0.0
@@ -55,7 +55,7 @@ subroutine import_cell_info(cells, default_wtable_z)
         read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
         cells(cell_id)%soil_id = soil_id
-        cells(cell_id)%district_id = district_id
+        cells(cell_id)%iu_id = district_id
         cells(cell_id)%landuse_id = landuse_id
         cells(cell_id)%slope = slope
         cells(cell_id)%latitude = latitude

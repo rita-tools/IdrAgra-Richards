@@ -10,7 +10,7 @@ use mod_expression_parser, only: expr_token, collect_expression_keywords, compil
 implicit none
 private
 public :: import_decision_tables, consult_decision_table, fetch_dtbls_arguments, update_dtbls_argument, &
-        & dtbl_doy, dtbl_gdd, dtbl_h_pond, dtbl_h_lyr1, dtbl_h_forecast, dtbl_t_soil_weighted, &
+        & dtbl_doy, dtbl_gdd, dtbl_h_pond, dtbl_h_lyr1, dtbl_h_forecast, dtbl_t_rootzone, &
         & dtbl_temp_avg, dtbl_irr_method, dtbl_crop_id, dtbl_col_n
 
 ! Source of truth for decision table column names and order.
@@ -22,13 +22,13 @@ integer, parameter :: dtbl_gdd = dtbl_doy + 1
 integer, parameter :: dtbl_h_pond = dtbl_gdd + 1
 integer, parameter :: dtbl_h_lyr1 = dtbl_h_pond + 1
 integer, parameter :: dtbl_h_forecast = dtbl_h_lyr1 + 1
-integer, parameter :: dtbl_t_soil_weighted = dtbl_h_forecast + 1
-integer, parameter :: dtbl_temp_avg = dtbl_t_soil_weighted + 1
+integer, parameter :: dtbl_t_rootzone = dtbl_h_forecast + 1
+integer, parameter :: dtbl_temp_avg = dtbl_t_rootzone + 1
 integer, parameter :: dtbl_irr_method = dtbl_temp_avg + 1
 integer, parameter :: dtbl_crop_id = dtbl_irr_method + 1
 integer, parameter :: dtbl_col_n = dtbl_crop_id
 character(len=32), parameter :: canonical_dtbl_names(dtbl_col_n) = [character(len=32) :: &
-    'DOY', 'GDD', 'h_pond', 'h_lyr1', 'h_forecast', 't_soil_weighted', 'temp_avg', 'irr_method', 'crop_id']
+    'DOY', 'GDD', 'h_pond', 'h_lyr1', 'h_forecast', 't_rootzone', 'temp_avg', 'irr_method', 'crop_id']
 
 ! Maximum length of strings in the decision table expressions
 integer, parameter :: dtbl_expr_len = 512
@@ -86,7 +86,7 @@ interface update_dtbls_argument
 end interface
 
 ! NOTE: in the context of decision tables, arguments are always real(rk) values.
-! This means that logical and integer arguments must be converted to rk. todo: will there ever be logical arguments?
+! This means that logical and integer arguments must be converted to rk.
 contains
 
 ! ############### Decision table importing and interpretation, done during initialization ###############
@@ -821,7 +821,7 @@ pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_so
     dtbl_args(dtbl_h_pond)          = h_pond
     dtbl_args(dtbl_h_lyr1)          = h_lyr1
     dtbl_args(dtbl_h_forecast)      = h_forecast
-    dtbl_args(dtbl_t_soil_weighted) = t_soil_weighted
+    dtbl_args(dtbl_t_rootzone) = t_soil_weighted
     dtbl_args(dtbl_temp_avg)        = temp_avg
     dtbl_args(dtbl_irr_method)      = real(irr_method, rk)
     dtbl_args(dtbl_crop_id)         = real(crop_id, rk)

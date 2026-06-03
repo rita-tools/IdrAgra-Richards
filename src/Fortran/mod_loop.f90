@@ -7,8 +7,7 @@ use mod_weather, only: weather_time_series, calc_forecast_rain
 use mod_spacetime, only: get_daylight_hrs
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, no_value, pause_and_stop
-use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, &
-                             & dtbl_t_soil_weighted
+use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_rootzone
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
@@ -48,7 +47,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     ! Uses the updated root length to get the exploration fraction and transpiration demand for each soil layer
     call distribute_et(crop_ts%root_z(c,d), crop_ts%id(c,d), cells(c)%soil_id, &
                      & date, c, soil_stat(c)%lyr, soil_stat(c)%t_rootzone      )
-    call update_dtbls_argument(dtbl_args, dtbl_t_soil_weighted, soil_stat(c)%t_rootzone) ! Now we know t_rootzone
+    call update_dtbls_argument(dtbl_args, dtbl_t_rootzone, soil_stat(c)%t_rootzone) ! Now we know t_rootzone
 
     ! Calculates daily irrigation demand. While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
     call calc_daily_irrigation(weather_ts%wind(c,d), weather_ts%hum_min(c,d), weather_ts%et0(c,d),          &!<-- weather
