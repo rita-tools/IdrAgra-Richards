@@ -16,7 +16,7 @@ contains
 subroutine import_cell_info(cells, default_wtable_z)
     type(cell_information), allocatable, intent(out) :: cells(:)
     real(rk), intent(in) :: default_wtable_z
-    integer :: cell_id, soil_id, district_id, landuse_id, irr_method
+    integer :: cell_id, soil_id, iu_id, landuse_id, irr_method
     integer :: unit, iostat, i, max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude
     character(len=256) :: line
@@ -31,7 +31,7 @@ subroutine import_cell_info(cells, default_wtable_z)
 
     read(unit, '(A)', iostat=iostat) line
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, district_id, irr_method, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
         if (cell_id > max_cell_id) max_cell_id = cell_id
         n_cells = n_cells + 1
@@ -52,10 +52,10 @@ subroutine import_cell_info(cells, default_wtable_z)
     rewind(unit)
     read(unit, '(A)', iostat=iostat) line
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, district_id, irr_method, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude
         if (iostat /= 0) exit
         cells(cell_id)%soil_id = soil_id
-        cells(cell_id)%iu_id = district_id
+        cells(cell_id)%iu_id = iu_id
         cells(cell_id)%landuse_id = landuse_id
         cells(cell_id)%slope = slope
         cells(cell_id)%latitude = latitude

@@ -1,4 +1,4 @@
-cell soil_id landuse_id district_id irr_method 	slope 	latitude	altitude
+cell soil_id landuse_id irr_unit_id irr_method 	slope 	latitude	altitude
 1    1       2		1           2		0.0 	49.5		235.0
 2    2	     2		1           2		0.05	49.5		235.0
 3    1       3		1           2		0.05	49.5		235.0

@@ -1,7 +1,6 @@
 program standalone_main
 use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
-use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, &
-                    & get_sim_duration, percent_string
+use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration, percent_string
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
 use mod_databases, only: import_databases
@@ -13,12 +12,11 @@ use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logi
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
-use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
-                           & print_nonconvergence_diagnostics
+use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, print_nonconvergence_diagnostics
 use mod_loop, only: run_one_cell, pass_outputs
 use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
-use mod_water_network, only: water_source_info, link_info, irrigation_unit_info, build_irrigation_units, &
+use mod_water_network, only: node_info, link_info, irrigation_unit_info, build_irrigation_units, &
                            & find_parallelization_order, compute_irrigation_supply
 implicit none
 
@@ -37,8 +35,8 @@ type(weather_time_series) :: w_ts
 type(crop_time_series) :: c_ts
 type(soil_status), allocatable :: soil(:)
 type(cell_information), allocatable :: cell(:)
-type(water_source_info), allocatable :: water_sources(:)
-type(link_info), allocatable :: source_links(:)
+type(node_info), allocatable :: water_nodes(:)
+type(link_info), allocatable :: network_links(:)
 type(irrigation_unit_info), allocatable :: irrigation_units(:)
 real(rk), allocatable :: wtab_ts(:,:)
 
@@ -144,8 +142,8 @@ subroutine initialize_standalone()
     call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
     call initialize_pond_thresholds(opts%tot_cells)
-    call build_irrigation_units(cell, irrigation_units)
-    call find_parallelization_order(irrigation_units, iu_order, iu_level_start, iu_level_end)
+    call build_irrigation_units(cell, network_links, irrigation_units)
+    call find_parallelization_order(water_nodes, network_links, irrigation_units, iu_order, iu_level_start, iu_level_end)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -268,7 +266,7 @@ subroutine run_one_day(doy, year)
     date = get_date_string(year, doy)
 
     ! Based on measured discharge data, calculates the irrigation supply for each irrigation unit.
-    call compute_irrigation_supply(water_sources, source_links, irrigation_units, d, q_supply)
+    call compute_irrigation_supply(water_nodes, network_links, irrigation_units, d, q_supply)
 
     call system_clock(cell_clock_start)
     iu_level_by_level: do level = 1, size(iu_level_start)

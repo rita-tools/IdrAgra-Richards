@@ -66,7 +66,7 @@ type simulation_options
     character(len=64) :: proj_name = ''     ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     type(date) :: start_date, end_date      ! simulation start and end dates
-    type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation district?
+    type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
     character(len=1) :: separator           ! separator to use in .csv files - e.g. , ;
     character(len=16) :: time_step          ! time step for printing outputs - daily, weekly, monthly, yearly.
