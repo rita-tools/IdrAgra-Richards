@@ -650,18 +650,29 @@ pure real(rk) function bottom_wetting_k(k_node_bot, k_sat_bot, delta_head)
     bottom_wetting_k = k_node_bot + wetting_weight * (0.5_rk * (k_node_bot + k_sat_bot) - k_node_bot) ! Reduces to 0.5*(k_node_bot + k_sat_bot) if wetting_weight = 1
 end function bottom_wetting_k
 
-! Calculates the conductivity through the face as the weighted arithmetic mean of the node conductivities.
-! Harmonic and geometric means are also common choices for face conductivities; there isn't widespread consensus on the "best" one.
+! Calculates the conductivity through the face as the mean of the two layers' conductivities.
+! Arithmetic, harmonic and geometric means are all common choices for face conductivities; there isn't widespread consensus on the "best" one.
 ! Arithmetic mean seems the most fitting option in IdrAgra due to the usually rough profile discretization (harmonic simulates wetting of thick low-k layers too slowly).
+! todo:
+!   1. consider using a non-weighted mean to avoid losing thin layers' influence (e.g. hardpans)(this is conceptually solid if we treat each layer's properties as representative of the whole layer, not just the midpoint)
+!   2. consider reducing the influence of the receiving layer's conductivity when very dry to speed up wetting when using harmonic mean (if we think of the face conductivity as the wetting front, it is closer to the sending node than the receiving one)
+!   3. consider exposing the choice of mean as a parameter.
 pure real(rk) function interface_k(k1, k2, d1, d2)
     real(rk), intent(in) :: k1, k2, d1, d2
+
+    !if (opts%use_unweighted_k) then
+    !    d1 = 1._rk
+    !    d2 = 1._rk
+    !end if
+
+    ! Weighted arithmetic mean
     interface_k = (d1 * k1 + d2 * k2) / (d1 + d2)
 
-    ! test version: use weighted harmonic mean instead
+    ! Weighted harmonic mean
     !interface_k = (d1 + d2) / (d1/k1 + d2/k2)
 
-    ! test version: use geometric mean instead
-    !interface_k = sqrt(k1 * k2)
+    ! Weighted geometric mean
+    !interface_k = (k1**d1 * k2**d2)**(1._rk / (d1 + d2))
 end function interface_k
 
 end module mod_richards
