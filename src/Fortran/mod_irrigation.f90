@@ -7,7 +7,7 @@ use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
 implicit none
 private
-public :: calc_daily_irrigation
+public :: calc_daily_irrigation, constrain_irrigation_request
 
 contains
 
@@ -71,9 +71,6 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     ! corrects for irrigation efficiency
     h_irr = merge(h_irr / irr_db(method)%eff, h_irr, method /= 4) ! todo: temporary no efficiency correction for method 4 (flood irrigation)
 
-    if (sim_mode == 2) then
-        call take_from_sources(h_irr)
-    end if
 end subroutine calc_daily_irrigation
 
 function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed)
@@ -100,10 +97,31 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed
     end if
 end function reach_target_theta
 
-subroutine take_from_sources(h_irr)
-    real(rk), intent(in) :: h_irr
-    if (.not. arg%verbose) return
-    call logw("trying to take"//ftop(h_irr)//"mm from water sources, but this feature is not implemented yet!")
-end subroutine take_from_sources
+subroutine constrain_irrigation_request(h_irr, area_m2, turn_allowed, iu_supply_m3)
+    real(rk), intent(inout) :: h_irr
+    real(rk), intent(in) :: area_m2
+    logical, intent(in), optional :: turn_allowed
+    real(rk), intent(inout), optional :: iu_supply_m3
+
+    real(rk) :: requested_m3
+
+    if (h_irr <= 0._rk) return
+
+    if (present(turn_allowed)) then
+        if (.not. turn_allowed) then
+            h_irr = 0._rk
+            return
+        end if
+    end if
+
+    if (present(iu_supply_m3)) then
+        requested_m3 = h_irr * area_m2 / 1000._rk
+        if (requested_m3 > iu_supply_m3) then
+            h_irr = 0._rk
+        else
+            iu_supply_m3 = iu_supply_m3 - requested_m3
+        end if
+    end if
+end subroutine constrain_irrigation_request
 
 end module mod_irrigation

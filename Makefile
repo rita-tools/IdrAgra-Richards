@@ -49,17 +49,17 @@ FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUI
 FFLAGS += $(OPENMP_FLAGS)
 
 # Objects (edit lists as needed)
-FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_water_network mod_settings \
+FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
         mod_soil mod_databases mod_weather mod_expression_parser mod_decision_tables mod_crop \
         mod_runoff mod_et mod_richards mod_irrigation mod_pond mod_initialization \
-        mod_output mod_solve_balance mod_loop mod_sim_loop
+        mod_output mod_solve_balance mod_loop
 
-LIB_FILES = mod_logger mod_technical mod_utility mod_cell mod_water_network mod_spacetime mod_settings \
+LIB_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
             mod_databases mod_soil mod_weather mod_expression_parser mod_decision_tables mod_crop \
             mod_output mod_runoff mod_et mod_richards mod_irrigation mod_pond \
             mod_solve_balance mod_loop mod_initialization mod_interop
 
-STANDALONE_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_cell mod_water_network mod_settings \
+STANDALONE_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
                    mod_databases mod_soil mod_weather mod_expression_parser mod_decision_tables mod_crop \
                    mod_runoff mod_et mod_richards mod_irrigation mod_pond mod_output \
                    mod_solve_balance mod_loop mod_initialization

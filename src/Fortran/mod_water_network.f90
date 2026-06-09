@@ -1,52 +1,213 @@
 module mod_water_network
-use mod_utility, only: rk, itoa, pause_and_stop
-use mod_logger, only: loge, logw
+use mod_utility, only: rk, itoa, pause_and_stop, split_into_tokens, lower_case, assign_value
+use mod_logger, only: loge, logw, logi
 use mod_cell, only: cell_information
+use mod_settings, only: opts, paths
+use mod_spacetime, only: date, get_date_string, update_doy, is_leap
+use mod_technical, only: delimiter
 implicit none
 private
-public :: endpoint_node, endpoint_iu, network_endpoint, node_info, link_info, irrigation_unit_info, &
-        & build_irrigation_units, find_parallelization_order, compute_irrigation_supply
+public :: node_source, node_junction, node_irrigation_unit, node_info, link_info, irrigation_unit_info, &
+        & import_water_network, import_iu_turns, build_network_adjacency, build_irrigation_units, &
+        & find_parallelization_order, compute_irrigation_supply, get_iu_turn_status
 
-integer, parameter :: endpoint_node = 1
-integer, parameter :: endpoint_iu = 2
-
-type network_endpoint
-    integer :: kind = 0
-    integer :: id = 0
-end type network_endpoint
+integer, parameter :: node_source = 1
+integer, parameter :: node_junction = 2
+integer, parameter :: node_irrigation_unit = 3
 
 type node_info
-    integer :: id
-    real(rk), allocatable :: discharge(:) ! m3/s
-    logical :: is_monitored ! Monitored nodes have measured discharge data.
-    logical :: is_private   ! Private nodes only supply one irrigation unit.
-    integer, allocatable :: incoming_links(:)
-    integer, allocatable :: outgoing_links(:)
+    integer :: id = 0
+    integer :: kind = node_junction
+    real(rk), allocatable :: discharge(:)     ! m3/s, for externally monitored/source nodes.
+    logical :: is_monitored = .false.
+    logical :: is_private = .false.
+    integer, allocatable :: incoming_links(:) ! derived from the canonical link list.
+    integer, allocatable :: outgoing_links(:) ! derived from the canonical link list.
 end type node_info
 
 type link_info
-    type(network_endpoint) :: from
-    type(network_endpoint) :: to
-    real(rk) :: share = 1._rk ! fraction [0-1] of water that goes through this link (compared to other outgoing links from the same node).
-    real(rk) :: efficiency = 1._rk
+    integer :: id = 0
+    integer :: from_node = 0
+    integer :: to_node = 0
+    real(rk) :: share = 1._rk      ! fraction [0-1] of water conveyed from from_node into this link.
+    real(rk) :: efficiency = 1._rk ! fraction [0-1] of water retained along the link.
 end type link_info
 
 type irrigation_unit_info
-    integer :: id
-    integer, allocatable :: cell_ids(:)       ! list of the cells that belong to this irrigation unit
-    integer, allocatable :: incoming_links(:) ! links pointing to this irrigation unit
-    integer :: outgoing_link = 0              ! link coming out of this irrigation unit (0 if absent)
+    integer :: id = 0                         ! IU id; for networked IUs, equal to the node id.
+    integer :: node_index = 0                 ! index in the node array, or 0 if this IU is not represented as a node.
+    integer :: turn_period_days = 0
+    logical, allocatable :: turn_active(:)
+    integer, allocatable :: cell_ids(:)       ! cells belonging to this irrigation unit.
+    integer, allocatable :: incoming_links(:) ! links pointing to the IU node.
+    integer :: outgoing_link = 0              ! link coming out of the IU node (0 if absent).
 end type irrigation_unit_info
 
 contains
 
-subroutine build_irrigation_units(cells, links, irr_units)
+subroutine import_water_network(nodes, links)
+    type(node_info), allocatable, intent(out) :: nodes(:)
+    type(link_info), allocatable, intent(out) :: links(:)
+
+    character(len=1024) :: network_folder, nodes_file, links_file, flow_folder
+
+    if (.not. opts%use_water_availability) return
+
+    network_folder = append_path(paths%irr_fold, 'distrib_network')
+    nodes_file = append_path(network_folder, 'nodes.txt')
+    links_file = append_path(network_folder, 'links.txt')
+    flow_folder = append_path(network_folder, 'measured_flow')
+
+    call logi('Importing irrigation distribution network...')
+    call read_network_nodes(nodes_file, nodes)
+    call read_network_links(links_file, links)
+    call build_network_adjacency(nodes, links)
+    call read_measured_source_flows(flow_folder, nodes)
+    call logi('Irrigation distribution network successfully imported.')
+end subroutine import_water_network
+
+subroutine import_iu_turns(irr_units)
+    type(irrigation_unit_info), intent(inout) :: irr_units(:)
+
+    character(len=1024) :: turns_file
+    character(len=512) :: line
+    character(len=64) :: tokens(16)
+    logical, allocatable :: found_turn(:)
+    integer :: unit, ios, n_tokens, iu_id, period_days, iu_idx
+
+    if (.not. opts%use_irrigation_turns) return
+
+    turns_file = append_path(append_path(paths%irr_fold, 'irr_units'), 'turns.txt')
+
+    call logi('Importing irrigation-unit turns...')
+    call open_existing_file(turns_file, unit)
+
+    allocate(found_turn(size(irr_units)))
+    found_turn = .false.
+
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens < 2) cycle
+        if (.not. is_integer_token(tokens(1))) cycle
+
+        read(tokens(1), *) iu_id
+        read(tokens(2), *, iostat=ios) period_days
+        if (ios /= 0) then
+            call loge('Could not read turn return period for irrigation unit '//trim(tokens(1))//' in '//trim(turns_file)//'.')
+            call pause_and_stop
+        end if
+
+        iu_idx = find_iu_index(irr_units, iu_id)
+        if (iu_idx == 0) then
+            call logw('Turns file references irrigation unit '//itoa(iu_id)//', but no matching simulation IU was found.')
+            cycle
+        end if
+
+        if (period_days < 1) then
+            call loge('Turn return period for irrigation unit '//itoa(iu_id)//' must be >= 1 day.')
+            call pause_and_stop
+        end if
+
+        irr_units(iu_idx)%turn_period_days = period_days
+        call fill_turn_calendar(irr_units(iu_idx))
+        found_turn(iu_idx) = .true.
+    end do
+    close(unit)
+
+    do iu_idx = 1, size(irr_units)
+        if (.not. found_turn(iu_idx)) then
+            call loge('Irrigation turns are enabled, but turns.txt does not define a return period for IU '//&
+                    & itoa(irr_units(iu_idx)%id)//'.')
+            call pause_and_stop
+        end if
+    end do
+
+    call logi('Irrigation-unit turns successfully imported.')
+end subroutine import_iu_turns
+
+subroutine get_iu_turn_status(irr_units, day, turn_allowed)
+    type(irrigation_unit_info), intent(in) :: irr_units(:)
+    integer, intent(in) :: day
+    logical, allocatable, intent(out) :: turn_allowed(:)
+
+    integer :: iu_idx
+
+    allocate(turn_allowed(size(irr_units)))
+    turn_allowed = .true.
+
+    if (.not. opts%use_irrigation_turns) return
+
+    do iu_idx = 1, size(irr_units)
+        if (.not. allocated(irr_units(iu_idx)%turn_active)) then
+            turn_allowed(iu_idx) = .false.
+        else if (day < 1 .or. day > size(irr_units(iu_idx)%turn_active)) then
+            turn_allowed(iu_idx) = .false.
+        else
+            turn_allowed(iu_idx) = irr_units(iu_idx)%turn_active(day)
+        end if
+    end do
+end subroutine get_iu_turn_status
+
+subroutine build_network_adjacency(nodes, links)
+    type(node_info), allocatable, intent(inout) :: nodes(:)
+    type(link_info), allocatable, intent(in) :: links(:)
+
+    integer, allocatable :: incoming_counts(:), outgoing_counts(:)
+    integer :: link_idx, from_idx, to_idx
+
+    if (.not. allocated(nodes)) return
+
+    do from_idx = 1, size(nodes)
+        if (allocated(nodes(from_idx)%incoming_links)) deallocate(nodes(from_idx)%incoming_links)
+        if (allocated(nodes(from_idx)%outgoing_links)) deallocate(nodes(from_idx)%outgoing_links)
+    end do
+
+    if (.not. allocated(links)) then
+        do from_idx = 1, size(nodes)
+            allocate(nodes(from_idx)%incoming_links(0), nodes(from_idx)%outgoing_links(0))
+        end do
+        return
+    end if
+
+    call validate_links(nodes, links)
+
+    allocate(incoming_counts(size(nodes))); incoming_counts = 0
+    allocate(outgoing_counts(size(nodes))); outgoing_counts = 0
+
+    do link_idx = 1, size(links)
+        from_idx = find_node_index(nodes, links(link_idx)%from_node)
+        to_idx = find_node_index(nodes, links(link_idx)%to_node)
+        outgoing_counts(from_idx) = outgoing_counts(from_idx) + 1
+        incoming_counts(to_idx) = incoming_counts(to_idx) + 1
+    end do
+
+    do from_idx = 1, size(nodes)
+        allocate(nodes(from_idx)%incoming_links(incoming_counts(from_idx)))
+        allocate(nodes(from_idx)%outgoing_links(outgoing_counts(from_idx)))
+    end do
+
+    incoming_counts = 0
+    outgoing_counts = 0
+    do link_idx = 1, size(links)
+        from_idx = find_node_index(nodes, links(link_idx)%from_node)
+        to_idx = find_node_index(nodes, links(link_idx)%to_node)
+        outgoing_counts(from_idx) = outgoing_counts(from_idx) + 1
+        incoming_counts(to_idx) = incoming_counts(to_idx) + 1
+        nodes(from_idx)%outgoing_links(outgoing_counts(from_idx)) = link_idx
+        nodes(to_idx)%incoming_links(incoming_counts(to_idx)) = link_idx
+    end do
+end subroutine build_network_adjacency
+
+subroutine build_irrigation_units(cells, nodes, links, irr_units)
     type(cell_information), intent(in) :: cells(:)
+    type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
     type(irrigation_unit_info), allocatable, intent(out) :: irr_units(:)
 
     integer, allocatable :: iu_ids(:), cell_counts(:), fill_counts(:), incoming_counts(:), outgoing_counts(:)
-    integer :: c, iu_idx, n_ius, link_idx
+    integer :: c, iu_idx, n_ius, link_idx, from_idx, to_idx
 
     allocate(iu_ids(size(cells)))
     n_ius = 0
@@ -70,14 +231,19 @@ subroutine build_irrigation_units(cells, links, irr_units)
         cell_counts(iu_idx) = cell_counts(iu_idx) + 1
     end do
 
-    if (allocated(links)) then
+    if (allocated(nodes) .and. allocated(links)) then
+        call validate_links(nodes, links)
         do link_idx = 1, size(links)
-            if (links(link_idx)%to%kind == endpoint_iu) then
-                iu_idx = find_id_index(iu_ids(1:n_ius), links(link_idx)%to%id)
+            from_idx = find_node_index(nodes, links(link_idx)%from_node)
+            to_idx = find_node_index(nodes, links(link_idx)%to_node)
+
+            if (nodes(to_idx)%kind == node_irrigation_unit) then
+                iu_idx = find_id_index(iu_ids(1:n_ius), nodes(to_idx)%id)
                 if (iu_idx > 0) incoming_counts(iu_idx) = incoming_counts(iu_idx) + 1
             end if
-            if (links(link_idx)%from%kind == endpoint_iu) then
-                iu_idx = find_id_index(iu_ids(1:n_ius), links(link_idx)%from%id)
+
+            if (nodes(from_idx)%kind == node_irrigation_unit) then
+                iu_idx = find_id_index(iu_ids(1:n_ius), nodes(from_idx)%id)
                 if (iu_idx > 0) outgoing_counts(iu_idx) = outgoing_counts(iu_idx) + 1
             end if
         end do
@@ -85,6 +251,15 @@ subroutine build_irrigation_units(cells, links, irr_units)
 
     do iu_idx = 1, n_ius
         irr_units(iu_idx)%id = iu_ids(iu_idx)
+        if (allocated(nodes)) then
+            irr_units(iu_idx)%node_index = find_node_index(nodes, iu_ids(iu_idx))
+            if (irr_units(iu_idx)%node_index > 0 .and. nodes(irr_units(iu_idx)%node_index)%kind /= node_irrigation_unit) then
+                call loge('Cell irrigation unit '//itoa(iu_ids(iu_idx))//' is represented by a water-network node, '//&
+                        &'but that node is not marked as an irrigation-unit node.')
+                call pause_and_stop
+            end if
+        end if
+
         allocate(irr_units(iu_idx)%cell_ids(cell_counts(iu_idx)))
         allocate(irr_units(iu_idx)%incoming_links(incoming_counts(iu_idx)))
         if (outgoing_counts(iu_idx) > 1) then
@@ -103,18 +278,23 @@ subroutine build_irrigation_units(cells, links, irr_units)
 
     incoming_counts = 0
     outgoing_counts = 0
-    if (allocated(links)) then
+    if (allocated(nodes) .and. allocated(links)) then
         do link_idx = 1, size(links)
-            if (links(link_idx)%to%kind == endpoint_iu) then
-                iu_idx = find_id_index(iu_ids(1:n_ius), links(link_idx)%to%id)
+            from_idx = find_node_index(nodes, links(link_idx)%from_node)
+            to_idx = find_node_index(nodes, links(link_idx)%to_node)
+
+            if (nodes(to_idx)%kind == node_irrigation_unit) then
+                iu_idx = find_id_index(iu_ids(1:n_ius), nodes(to_idx)%id)
                 if (iu_idx > 0) then
                     incoming_counts(iu_idx) = incoming_counts(iu_idx) + 1
                     irr_units(iu_idx)%incoming_links(incoming_counts(iu_idx)) = link_idx
                 end if
             end if
-            if (links(link_idx)%from%kind == endpoint_iu) then
-                iu_idx = find_id_index(iu_ids(1:n_ius), links(link_idx)%from%id)
+
+            if (nodes(from_idx)%kind == node_irrigation_unit) then
+                iu_idx = find_id_index(iu_ids(1:n_ius), nodes(from_idx)%id)
                 if (iu_idx > 0) then
+                    outgoing_counts(iu_idx) = outgoing_counts(iu_idx) + 1
                     irr_units(iu_idx)%outgoing_link = link_idx
                 end if
             end if
@@ -141,7 +321,7 @@ subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_s
         return
     end if
 
-    call validate_links(nodes, links, irr_units)
+    call validate_links(nodes, links)
     call build_iu_dependency_edges(nodes, links, irr_units, edge)
 
     allocate(indegree(n)); indegree = 0
@@ -193,7 +373,7 @@ subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_s
     level_end = end_tmp(1:level_n)
 end subroutine find_parallelization_order
 
-! Based on measured node discharge data, calculates direct irrigation supply for each IU for the day.
+! Routes measured/source-node discharge through non-IU nodes and reports supply reaching IU nodes.
 subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
     type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
@@ -201,8 +381,10 @@ subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
     integer, intent(in) :: day
     real(rk), allocatable, intent(out) :: q_supply(:)
 
-    integer :: link_idx, node_idx, iu_idx
-    real(rk) :: q_node
+    real(rk), allocatable :: q_node(:)
+    integer, allocatable :: indegree(:), queue(:)
+    integer :: i, link_idx, from_idx, to_idx, iu_idx, head, tail, processed, non_iu_count
+    real(rk) :: q_link
 
     allocate(q_supply(size(irr_units)))
     q_supply = 0._rk
@@ -210,28 +392,72 @@ subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
     if (.not. allocated(nodes)) return
     if (.not. allocated(links)) return
 
-    do link_idx = 1, size(links)
-        if (links(link_idx)%from%kind /= endpoint_node) cycle
-        if (links(link_idx)%to%kind /= endpoint_iu) cycle
+    call validate_links(nodes, links)
 
-        node_idx = find_node_index(nodes, links(link_idx)%from%id)
-        if (node_idx == 0) then
-            call logw('Water-network link points from unknown node with ID '//itoa(links(link_idx)%from%id)// '. Ignoring link.')
-            cycle
-        end if
+    allocate(q_node(size(nodes))); q_node = 0._rk
+    allocate(indegree(size(nodes))); indegree = 0
+    allocate(queue(size(nodes)))
 
-        iu_idx = find_iu_index(irr_units, links(link_idx)%to%id)
-        if (iu_idx == 0) then
-            call logw('Water-network link points to unknown IU with ID '//itoa(links(link_idx)%to%id)//'. Ignoring link.')
-            cycle
-        end if
-
-        if (.not. allocated(nodes(node_idx)%discharge)) cycle
-        if (day < 1 .or. day > size(nodes(node_idx)%discharge)) cycle
-
-        q_node = nodes(node_idx)%discharge(day)
-        q_supply(iu_idx) = q_supply(iu_idx) + q_node * links(link_idx)%share * links(link_idx)%efficiency
+    do i = 1, size(nodes)
+        if (.not. allocated(nodes(i)%discharge)) cycle
+        if (day < 1 .or. day > size(nodes(i)%discharge)) cycle
+        q_node(i) = nodes(i)%discharge(day)
     end do
+
+    do link_idx = 1, size(links)
+        from_idx = find_node_index(nodes, links(link_idx)%from_node)
+        to_idx = find_node_index(nodes, links(link_idx)%to_node)
+        if (nodes(from_idx)%kind == node_irrigation_unit) cycle
+        if (nodes(to_idx)%kind == node_irrigation_unit) cycle
+        indegree(to_idx) = indegree(to_idx) + 1
+    end do
+
+    head = 1
+    tail = 0
+    non_iu_count = 0
+    do i = 1, size(nodes)
+        if (nodes(i)%kind == node_irrigation_unit) cycle
+        non_iu_count = non_iu_count + 1
+        if (indegree(i) == 0) then
+            tail = tail + 1
+            queue(tail) = i
+        end if
+    end do
+
+    processed = 0
+    do while (head <= tail)
+        from_idx = queue(head)
+        head = head + 1
+        processed = processed + 1
+
+        do link_idx = 1, size(links)
+            if (links(link_idx)%from_node /= nodes(from_idx)%id) cycle
+            to_idx = find_node_index(nodes, links(link_idx)%to_node)
+
+            q_link = q_node(from_idx) * links(link_idx)%share * links(link_idx)%efficiency
+            if (nodes(to_idx)%kind == node_irrigation_unit) then
+                iu_idx = find_iu_index(irr_units, nodes(to_idx)%id)
+                if (iu_idx > 0) then
+                    q_supply(iu_idx) = q_supply(iu_idx) + q_link
+                else
+                    call logw('Water-network link points to irrigation-unit node '//itoa(nodes(to_idx)%id)//&
+                            &', but no matching simulation IU was found. Ignoring supplied water.')
+                end if
+            else
+                q_node(to_idx) = q_node(to_idx) + q_link
+                indegree(to_idx) = indegree(to_idx) - 1
+                if (indegree(to_idx) == 0) then
+                    tail = tail + 1
+                    queue(tail) = to_idx
+                end if
+            end if
+        end do
+    end do
+
+    if (processed < non_iu_count) then
+        call loge('Water-network links contain a cycle among non-IU nodes. Cannot route source discharge safely.')
+        call pause_and_stop
+    end if
 end subroutine compute_irrigation_supply
 
 subroutine build_iu_dependency_edges(nodes, links, irr_units, edge)
@@ -241,97 +467,79 @@ subroutine build_iu_dependency_edges(nodes, links, irr_units, edge)
     logical, allocatable, intent(out) :: edge(:,:)
 
     logical, allocatable :: visited_nodes(:)
-    integer :: i, link_idx, next_iu
+    integer :: i, link_idx, to_idx, next_iu
 
     allocate(edge(size(irr_units), size(irr_units)))
     edge = .false.
+
+    if (.not. allocated(nodes)) return
+    if (.not. allocated(links)) return
 
     do i = 1, size(irr_units)
         link_idx = irr_units(i)%outgoing_link
         if (link_idx == 0) cycle
 
-            if (links(link_idx)%to%kind == endpoint_iu) then
-                next_iu = find_iu_index(irr_units, links(link_idx)%to%id)
-                if (next_iu /= 0 .and. next_iu /= i) edge(i, next_iu) = .true.
-            else if (links(link_idx)%to%kind == endpoint_node) then
-                if (allocated(nodes)) then
-                    allocate(visited_nodes(size(nodes))); visited_nodes = .false.
-                else
-                    allocate(visited_nodes(0))
-                end if
-                call add_reachable_iu_edges_from_node(i, links(link_idx)%to%id, nodes, links, irr_units, visited_nodes, edge)
-                deallocate(visited_nodes)
-            end if
+        to_idx = find_node_index(nodes, links(link_idx)%to_node)
+        if (nodes(to_idx)%kind == node_irrigation_unit) then
+            next_iu = find_iu_index(irr_units, nodes(to_idx)%id)
+            if (next_iu /= 0 .and. next_iu /= i) edge(i, next_iu) = .true.
+        else
+            allocate(visited_nodes(size(nodes))); visited_nodes = .false.
+            call add_reachable_iu_edges_from_node(i, links(link_idx)%to_node, nodes, links, irr_units, visited_nodes, edge)
+            deallocate(visited_nodes)
+        end if
     end do
 end subroutine build_iu_dependency_edges
 
 recursive subroutine add_reachable_iu_edges_from_node(origin_iu, node_id, nodes, links, irr_units, visited_nodes, edge)
     integer, intent(in) :: origin_iu, node_id
-    type(node_info), allocatable, intent(in) :: nodes(:)
-    type(link_info), allocatable, intent(in) :: links(:)
+    type(node_info), intent(in) :: nodes(:)
+    type(link_info), intent(in) :: links(:)
     type(irrigation_unit_info), intent(in) :: irr_units(:)
     logical, intent(inout) :: visited_nodes(:), edge(:,:)
 
-    integer :: node_idx, link_idx, k, next_iu
-
-    if (.not. allocated(nodes)) return
-    if (.not. allocated(links)) return
+    integer :: node_idx, link_idx, to_idx, next_iu
 
     node_idx = find_node_index(nodes, node_id)
     if (node_idx == 0) return
     if (visited_nodes(node_idx)) return
     visited_nodes(node_idx) = .true.
 
-    do k = 1, size(links)
-        if (links(k)%from%kind /= endpoint_node) cycle
-        if (links(k)%from%id /= node_id) cycle
-        link_idx = k
+    do link_idx = 1, size(links)
+        if (links(link_idx)%from_node /= node_id) cycle
 
-        if (links(link_idx)%to%kind == endpoint_iu) then
-            next_iu = find_iu_index(irr_units, links(link_idx)%to%id)
+        to_idx = find_node_index(nodes, links(link_idx)%to_node)
+        if (nodes(to_idx)%kind == node_irrigation_unit) then
+            next_iu = find_iu_index(irr_units, nodes(to_idx)%id)
             if (next_iu /= 0 .and. next_iu /= origin_iu) edge(origin_iu, next_iu) = .true.
-        else if (links(link_idx)%to%kind == endpoint_node) then
-            call add_reachable_iu_edges_from_node(origin_iu, links(link_idx)%to%id, nodes, links, irr_units, visited_nodes, edge)
+        else
+            call add_reachable_iu_edges_from_node(origin_iu, links(link_idx)%to_node, nodes, links, irr_units, &
+                    & visited_nodes, edge)
         end if
     end do
 end subroutine add_reachable_iu_edges_from_node
 
-subroutine validate_links(nodes, links, irr_units)
+subroutine validate_links(nodes, links)
     type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
-    type(irrigation_unit_info), intent(in) :: irr_units(:)
 
     integer :: link_idx
 
     if (.not. allocated(links)) return
+    if (.not. allocated(nodes)) then
+        call loge('Water-network links were provided, but no water-network nodes are allocated.')
+        call pause_and_stop
+    end if
 
     do link_idx = 1, size(links)
-        call validate_endpoint(nodes, irr_units, links(link_idx)%from, 'start', link_idx)
-        call validate_endpoint(nodes, irr_units, links(link_idx)%to, 'end', link_idx)
+        if (find_node_index(nodes, links(link_idx)%from_node) == 0) then
+            call stop_bad_endpoint('start', link_idx, links(link_idx)%from_node)
+        end if
+        if (find_node_index(nodes, links(link_idx)%to_node) == 0) then
+            call stop_bad_endpoint('end', link_idx, links(link_idx)%to_node)
+        end if
     end do
 end subroutine validate_links
-
-subroutine validate_endpoint(nodes, irr_units, endpoint, role, link_idx)
-    type(node_info), allocatable, intent(in) :: nodes(:)
-    type(irrigation_unit_info), intent(in) :: irr_units(:)
-    type(network_endpoint), intent(in) :: endpoint
-    character(len=*), intent(in) :: role
-    integer, intent(in) :: link_idx
-
-    select case(endpoint%kind)
-        case(endpoint_node)
-            if (.not. allocated(nodes) .or. find_node_index(nodes, endpoint%id) == 0) then
-                call stop_bad_endpoint(role, link_idx, 'node', endpoint%id)
-            end if
-        case(endpoint_iu)
-            if (find_iu_index(irr_units, endpoint%id) == 0) then
-                call stop_bad_endpoint(role, link_idx, 'irrigation unit', endpoint%id)
-            end if
-        case default
-            call loge('Water-network link '//itoa(link_idx)//' has an unknown endpoint kind at its '//trim(role)//'.')
-            call pause_and_stop
-    end select
-end subroutine validate_endpoint
 
 function find_id_index(ids, id) result(idx)
     integer, intent(in) :: ids(:), id
@@ -374,13 +582,276 @@ function find_iu_index(irr_units, iu_id) result(idx)
     end do
 end function find_iu_index
 
-subroutine stop_bad_endpoint(role, link_idx, endpoint_label, endpoint_id)
-    character(len=*), intent(in) :: role, endpoint_label
-    integer, intent(in) :: link_idx, endpoint_id
+subroutine stop_bad_endpoint(role, link_idx, node_id)
+    character(len=*), intent(in) :: role
+    integer, intent(in) :: link_idx, node_id
 
-    call loge('Water-network link '//itoa(link_idx)//' references unknown '//trim(endpoint_label)//&
-            &' ID '//itoa(endpoint_id)//' at its '//trim(role)//' endpoint.')
+    call loge('Water-network link '//itoa(link_idx)//' references unknown node ID '//itoa(node_id)//&
+            &' at its '//trim(role)//' endpoint.')
     call pause_and_stop
 end subroutine stop_bad_endpoint
+
+subroutine read_network_nodes(file_path, nodes)
+    character(len=*), intent(in) :: file_path
+    type(node_info), allocatable, intent(out) :: nodes(:)
+
+    character(len=512) :: line
+    character(len=64) :: tokens(16)
+    integer :: unit, ios, n_tokens, n_records, row
+
+    n_records = count_numeric_records(file_path, 2)
+    allocate(nodes(n_records))
+
+    call open_existing_file(file_path, unit)
+    row = 0
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens < 2) cycle
+        if (.not. is_integer_token(tokens(1))) cycle
+
+        row = row + 1
+        read(tokens(1), *) nodes(row)%id
+        nodes(row)%kind = parse_node_kind(tokens(2))
+        if (n_tokens >= 3) call assign_value(tokens(3), nodes(row)%is_monitored)
+        if (n_tokens >= 4) call assign_value(tokens(4), nodes(row)%is_private)
+    end do
+    close(unit)
+end subroutine read_network_nodes
+
+subroutine read_network_links(file_path, links)
+    character(len=*), intent(in) :: file_path
+    type(link_info), allocatable, intent(out) :: links(:)
+
+    character(len=512) :: line
+    character(len=64) :: tokens(16)
+    integer :: unit, ios, n_tokens, n_records, row
+
+    n_records = count_numeric_records(file_path, 3)
+    allocate(links(n_records))
+
+    call open_existing_file(file_path, unit)
+    row = 0
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens < 3) cycle
+        if (.not. is_integer_token(tokens(1))) cycle
+
+        row = row + 1
+        if (n_tokens >= 5) then
+            read(tokens(1), *) links(row)%id
+            read(tokens(2), *) links(row)%from_node
+            read(tokens(3), *) links(row)%to_node
+            call assign_value(tokens(4), links(row)%share)
+            call assign_value(tokens(5), links(row)%efficiency)
+        else if (n_tokens == 4 .and. is_integer_token(tokens(3))) then
+            read(tokens(1), *) links(row)%id
+            read(tokens(2), *) links(row)%from_node
+            read(tokens(3), *) links(row)%to_node
+            call assign_value(tokens(4), links(row)%share)
+        else
+            links(row)%id = row
+            read(tokens(1), *) links(row)%from_node
+            read(tokens(2), *) links(row)%to_node
+            call assign_value(tokens(3), links(row)%share)
+            if (n_tokens >= 4) call assign_value(tokens(4), links(row)%efficiency)
+        end if
+    end do
+    close(unit)
+end subroutine read_network_links
+
+subroutine read_measured_source_flows(flow_folder, nodes)
+    character(len=*), intent(in) :: flow_folder
+    type(node_info), intent(inout) :: nodes(:)
+
+    integer :: node_idx
+    character(len=1024) :: file_path
+
+    do node_idx = 1, size(nodes)
+        if (.not. nodes(node_idx)%is_monitored) cycle
+        file_path = append_path(flow_folder, trim(itoa(nodes(node_idx)%id))//'.txt')
+        call read_measured_flow_file(file_path, nodes(node_idx)%discharge)
+    end do
+end subroutine read_measured_source_flows
+
+subroutine read_measured_flow_file(file_path, discharge)
+    character(len=*), intent(in) :: file_path
+    real(rk), allocatable, intent(out) :: discharge(:)
+
+    character(len=512) :: line
+    character(len=64) :: tokens(16)
+    character(len=10) :: expected_date
+    integer :: unit, ios, n_tokens, d, doy, year
+
+    allocate(discharge(opts%sim_length))
+    discharge = 0._rk
+
+    call open_existing_file(file_path, unit)
+
+    d = 0
+    doy = opts%start_date%doy
+    year = opts%start_date%year
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens < 2) cycle
+        if (.not. is_date_token(tokens(1))) cycle
+
+        d = d + 1
+        if (d > opts%sim_length) then
+            call logw('Measured-flow file '//trim(file_path)//' has extra daily rows. Extra rows will be ignored.')
+            exit
+        end if
+
+        expected_date = get_date_string(year, doy)
+        if (trim(tokens(1)) /= expected_date) then
+            call loge('Measured-flow file '//trim(file_path)//' has date '//trim(tokens(1))//' at data row '//&
+                    & itoa(d)//', but expected '//expected_date//'.')
+            call pause_and_stop
+        end if
+
+        call assign_value(tokens(2), discharge(d))
+        call update_doy(doy, year)
+    end do
+    close(unit)
+
+    if (d < opts%sim_length) then
+        call loge('Measured-flow file '//trim(file_path)//' does not cover the full simulation period. Expected '//&
+                & itoa(opts%sim_length)//' daily rows, found '//itoa(d)//'.')
+        call pause_and_stop
+    end if
+end subroutine read_measured_flow_file
+
+subroutine fill_turn_calendar(irr_unit)
+    type(irrigation_unit_info), intent(inout) :: irr_unit
+
+    integer :: d, sim_start_ordinal, irr_start_ordinal, irr_end_ordinal, current_ordinal
+
+    if (allocated(irr_unit%turn_active)) deallocate(irr_unit%turn_active)
+    allocate(irr_unit%turn_active(opts%sim_length))
+    irr_unit%turn_active = .false.
+
+    sim_start_ordinal = date_to_ordinal(opts%start_date)
+    irr_start_ordinal = date_to_ordinal(opts%irr_s_start)
+    irr_end_ordinal = date_to_ordinal(opts%irr_s_end)
+
+    do d = 1, opts%sim_length
+        current_ordinal = sim_start_ordinal + d - 1
+        if (current_ordinal < irr_start_ordinal .or. current_ordinal > irr_end_ordinal) cycle
+        irr_unit%turn_active(d) = mod(current_ordinal - irr_start_ordinal, irr_unit%turn_period_days) == 0
+    end do
+end subroutine fill_turn_calendar
+
+function count_numeric_records(file_path, min_tokens) result(n_records)
+    character(len=*), intent(in) :: file_path
+    integer, intent(in) :: min_tokens
+    integer :: n_records
+
+    character(len=512) :: line
+    character(len=64) :: tokens(16)
+    integer :: unit, ios, n_tokens
+
+    n_records = 0
+    call open_existing_file(file_path, unit)
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens < min_tokens) cycle
+        if (.not. is_integer_token(tokens(1))) cycle
+        n_records = n_records + 1
+    end do
+    close(unit)
+end function count_numeric_records
+
+function parse_node_kind(token) result(kind)
+    character(len=*), intent(in) :: token
+    integer :: kind, ios
+    character(len=64) :: key
+
+    read(token, *, iostat=ios) kind
+    if (ios == 0) return
+
+    key = lower_case(trim(token))
+    select case(key)
+        case('source', 'water_source', 'watersource')
+            kind = node_source
+        case('junction', 'node')
+            kind = node_junction
+        case('iu', 'irrigation_unit', 'irrigationunit')
+            kind = node_irrigation_unit
+        case default
+            call loge('Unknown water-network node kind "'//trim(token)//'".')
+            call pause_and_stop
+    end select
+end function parse_node_kind
+
+function date_to_ordinal(dt) result(ordinal)
+    type(date), intent(in) :: dt
+    integer :: ordinal, year
+
+    ordinal = dt%doy
+    do year = 1, dt%year - 1
+        ordinal = ordinal + merge(366, 365, is_leap(year))
+    end do
+end function date_to_ordinal
+
+function is_integer_token(token) result(is_integer)
+    character(len=*), intent(in) :: token
+    logical :: is_integer
+    integer :: ios, value
+
+    read(token, *, iostat=ios) value
+    is_integer = ios == 0
+end function is_integer_token
+
+function is_date_token(token) result(is_date)
+    character(len=*), intent(in) :: token
+    logical :: is_date
+
+    is_date = len_trim(token) >= 10
+    if (is_date) is_date = token(5:5) == '-' .and. token(8:8) == '-'
+end function is_date_token
+
+subroutine open_existing_file(file_path, unit)
+    character(len=*), intent(in) :: file_path
+    integer, intent(out) :: unit
+
+    integer :: ios
+    logical :: exists
+
+    inquire(file=trim(file_path), exist=exists)
+    if (.not. exists) then
+        call loge('Input file not found at '//trim(file_path)//'.')
+        call pause_and_stop
+    end if
+
+    open(newunit=unit, file=trim(file_path), status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+        call loge('Input file exists but cannot be opened: '//trim(file_path)//'.')
+        call pause_and_stop
+    end if
+end subroutine open_existing_file
+
+function append_path(base, child) result(full_path)
+    character(len=*), intent(in) :: base, child
+    character(len=1024) :: full_path
+    character(len=1024) :: clean_base
+    integer :: n
+
+    clean_base = trim(base)
+    n = len_trim(clean_base)
+    if (n == 0) then
+        full_path = trim(child)
+    else if (clean_base(n:n) == delimiter) then
+        full_path = trim(clean_base)//trim(child)
+    else
+        full_path = trim(clean_base)//trim(delimiter)//trim(child)
+    end if
+end function append_path
 
 end module mod_water_network

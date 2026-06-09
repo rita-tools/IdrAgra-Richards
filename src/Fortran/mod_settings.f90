@@ -76,6 +76,8 @@ type simulation_options
     logical :: is_canopy_res_fixed          ! if .true., the canopy resistance value is read in parameters file. Else, a path to file co2_conc is required
     logical :: needs_modflow_sim = .false.  ! if .true., python launches a MODFLOW simulation running in parallel with IdrAgra.
     logical :: wtable_is_measured = .false. ! if .true., water table depth is read from input files instead of being provided by MODFLOW.
+    logical :: use_water_availability = .false. ! if .true., irrigation is constrained by IU water availability (distribution network).
+    logical :: use_irrigation_turns = .false.   ! if .true., irrigation is constrained by IU turn calendars.
     character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' - which cell balance files to print
     logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
 
@@ -239,6 +241,10 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%needs_modflow_sim)
             case('use_measured_wtable')
                 call assign_value(val, opt%wtable_is_measured)
+            case('use_water_availability', 'use_availability', 'use_distribution_network', 'use_distrib_network')
+                call assign_value(val, opt%use_water_availability)
+            case('use_irrigation_turns', 'use_irr_turns', 'use_turns', 'use_turn')
+                call assign_value(val, opt%use_irrigation_turns)
             case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string)

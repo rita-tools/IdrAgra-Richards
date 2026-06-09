@@ -16,8 +16,8 @@ use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage
 use mod_loop, only: run_one_cell, pass_outputs
 use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
-use mod_water_network, only: node_info, link_info, irrigation_unit_info, build_irrigation_units, &
-                           & find_parallelization_order, compute_irrigation_supply
+use mod_water_network, only: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns, &
+                           & build_irrigation_units, find_parallelization_order, compute_irrigation_supply, get_iu_turn_status
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -46,6 +46,8 @@ integer :: warmup_year = 0
 real(rk), parameter :: default_wtable_z = 9999._rk
 real(rk), allocatable :: h_irr_day(:)
 real(rk), allocatable :: q_supply(:) ! irrigation supply for each irrigation unit for the day (m3/s)
+real(rk), allocatable :: iu_supply_m3(:) ! remaining irrigation supply for each IU for the day (m3)
+logical, allocatable :: iu_turn_allowed(:)
 integer, allocatable :: iu_order(:), iu_level_start(:), iu_level_end(:)
 
 integer(kind=8) :: clock_start
@@ -142,7 +144,9 @@ subroutine initialize_standalone()
     call import_cell_info(cell, default_wtable_z)
     opts%tot_cells = size(cell)
     call initialize_pond_thresholds(opts%tot_cells)
-    call build_irrigation_units(cell, network_links, irrigation_units)
+    call import_water_network(water_nodes, network_links)
+    call build_irrigation_units(cell, water_nodes, network_links, irrigation_units)
+    call import_iu_turns(irrigation_units)
     call find_parallelization_order(water_nodes, network_links, irrigation_units, iu_order, iu_level_start, iu_level_end)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
@@ -202,8 +206,12 @@ subroutine start_loop(doy, year)
     call reset_timestep_usage_counters()
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
+    if (allocated(iu_supply_m3)) deallocate(iu_supply_m3)
+    if (allocated(iu_turn_allowed)) deallocate(iu_turn_allowed)
 
     allocate(h_irr_day(opts%tot_cells))
+    allocate(iu_supply_m3(size(irrigation_units)))
+    allocate(iu_turn_allowed(size(irrigation_units)))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -224,7 +232,7 @@ end subroutine execute_standalone_loop
 
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
-    integer :: c, d, level, pos, iu_idx, cell_idx
+    integer :: c, d, network_day, level, pos, iu_idx, cell_idx
     integer(kind=8) :: cell_clock_start, pass_clock_start
     character(len=10) :: date
 
@@ -233,6 +241,7 @@ subroutine run_one_day(doy, year)
         call pause_and_stop
     end if
     d = current_day
+    network_day = get_network_day(d)
 
     if (opts%wtable_is_measured) then
         cell(:)%wtable_z = wtab_ts(:, d)
@@ -266,7 +275,9 @@ subroutine run_one_day(doy, year)
     date = get_date_string(year, doy)
 
     ! Based on measured discharge data, calculates the irrigation supply for each irrigation unit.
-    call compute_irrigation_supply(water_nodes, network_links, irrigation_units, d, q_supply)
+    call compute_irrigation_supply(water_nodes, network_links, irrigation_units, network_day, q_supply)
+    call get_iu_turn_status(irrigation_units, network_day, iu_turn_allowed)
+    iu_supply_m3 = q_supply * 86400._rk
 
     call system_clock(cell_clock_start)
     iu_level_by_level: do level = 1, size(iu_level_start)
@@ -275,7 +286,18 @@ subroutine run_one_day(doy, year)
             iu_idx = iu_order(pos)
             cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
                 c = irrigation_units(iu_idx)%cell_ids(cell_idx)
-                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+                if (opts%use_water_availability .and. opts%use_irrigation_turns) then
+                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
+                                    & iu_turn_allowed(iu_idx), iu_supply_m3(iu_idx))
+                else if (opts%use_water_availability) then
+                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
+                                    & iu_supply_m3=iu_supply_m3(iu_idx))
+                else if (opts%use_irrigation_turns) then
+                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
+                                    & turn_allowed=iu_turn_allowed(iu_idx))
+                else
+                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+                end if
             end do cell_by_cell
         end do iu_by_iu
         !$omp end parallel do
@@ -291,6 +313,17 @@ subroutine run_one_day(doy, year)
     current_day = current_day + 1
     call update_doy(doy, year, warming_up)
 end subroutine run_one_day
+
+function get_network_day(day) result(network_day)
+    integer, intent(in) :: day
+    integer :: network_day
+
+    if (warming_up) then
+        network_day = 1 + mod(day - 1, opts%sim_length)
+    else
+        network_day = day - opts%warmup_days
+    end if
+end function get_network_day
 
 subroutine finalize_standalone()
 
