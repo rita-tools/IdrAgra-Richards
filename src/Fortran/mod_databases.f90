@@ -162,7 +162,7 @@ subroutine import_databases()
     call warn_abt_low_kc_b()
     call warn_abt_missing_ids(size(crop_db), db_entries, "crop")
     if (.not. crop_db(0)%is_irrig) call logw("Due to 0_empty_crop.tab having Irrigation = 0, decision tables for irrigation"//&
-                                            &"won't be able to trigger irrigation outside a crop's growing period.")
+                                            &" won't be able to trigger irrigation outside a crop's growing period.")
 
     ! Import irrigation database (if irrigation is needed)
     if (opts%sim_mode /= 0) then
@@ -282,7 +282,7 @@ subroutine import_landuse_db(db, crop_file_names)
     character(len=256), allocatable :: temp_crop_files(:)
     integer :: unit, ios, id, max_id, nfields
     integer :: i, j, p, nfiles, file_num, n_crops, found
-    logical :: is_urb, is_wild
+    logical :: is_urb
 
     full_path = trim(paths%land_fold)//trim(paths%land_db)
     call open_input_file(full_path, arg%reckless, unit)
@@ -333,16 +333,15 @@ subroutine import_landuse_db(db, crop_file_names)
         if (id < 0 .or. id > max_id) cycle
 
         call assign_value(tokens(2), is_urb)
-        call assign_value(tokens(3), is_wild)
 
         ! Count valid crops
-        n_crops = count([(trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0, j = 4, nfields)])
+        n_crops = count([(trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0, j = 3, nfields)])
 
         if (allocated(db(id)%crop_ids)) deallocate(db(id)%crop_ids)
         allocate(db(id)%crop_ids(n_crops))
 
         n_crops = 0
-        do j = 4, nfields
+        do j = 3, nfields
             if (trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0) then
                 n_crops = n_crops + 1
 

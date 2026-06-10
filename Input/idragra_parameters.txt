@@ -26,7 +26,7 @@ Mode = 2
 
 use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated Modflow simulation
 use_measured_wtable = F  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
-use_water_availability = F # If T, irrigation is constrained by IU water availability from distribution network
+use_water_availability = T # If T, irrigation is constrained by IU water availability from distribution network
 use_irrigation_turns = F   # If T, irrigation is constrained by IU turns
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
@@ -67,7 +67,6 @@ MaxIterations     = 20		# [-] During hourly balance solving, the model will run 
 max_hour_splits   = 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
 				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
 IterationsConverg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
-c_psi_min        = 0.0001	# [1/mm] minimum numerical dtheta/dpsi used to stabilize near-saturated / positive-psi iterations.
 
 ForecastDays	  = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min		  = 0.175
@@ -77,17 +76,18 @@ h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage.
 				# This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 pond_drain_rate   = 1.0		# [1/h] Base rate for draining pond water above the outlet threshold.
 pond_drain_slope_factor = 10.0	# [-] Increases pond drainage with sqrt(cell slope).
-caprise_m         = 		# Optional per-layer defaults for soil parameter m (space-separated, e.g. "0.30 0.28 0.25"). Used if soil_db does not provide m.
-caprise_alpha     = 		# Optional per-layer defaults for soil parameter alpha (space-separated). Used if soil_db does not provide alpha.
 
 ########## Input files ##########
 
-# Input folders' paths [WeatherPath, SoilPath, LandusePath, IrrigationPath, UnitsPath, CropsPath]
+# Note: paths containing spaces (e.g. Input\\a folder\\a file) are ammissible, but must be enclosed in quotes (e.g. "Input\\a folder\\a file")
+
+# Input folders' paths
 WeatherPath    = Input\\Weather\\
 SoilPath       = Input\\Soil\\
 LandusePath    = Input\\Landuse\\
-IrrigationPath = Input\\Irrigation\\
-UnitsPath      = Input\\Irrigation\\Units\\
+IrrigationMethodsPath      = Input\\Irrigation\\Methods\\
+DistributionNetworkPath   = "Input\\Irrigation\\Distribution network\\"
+IrrigationTurnsPath       = Input\\Irrigation\\Turn\\
 CropsPath      = Input\\Crop\\
 
 wtable_path    = Input\\                # required if use_measured_wtable = T
@@ -109,7 +109,7 @@ CO2_conc       = CO2_conc.txt		# Located within WeatherPath, required if FixedCa
 
 DecisionTables = Input\\decision_table.txt
 
-# IrrMethFileName: file, located in irrigation folder, in which irrigation methods filenames are stored (default: irrmethods.txt)
+# IrrMethFileName: file, located in IrrigationMethodsPath, in which irrigation methods filenames are stored (default: irrmethods.txt)
 IrrMethFileName = irrmethods.txt
 
 # NoCrop: file, located in crop folder, that stores the parameters for crop null (must always be read)

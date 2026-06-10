@@ -59,7 +59,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
                              & opts%sim_mode, cells(c)%irr_method, date, c, dtbl_args, soil_stat(c)%h_pond, &!<-- misc.
                              & h_irr(c), kc_max, p_raw, soil_stat(c)%fe                                     )!<-- outputs
 
-    ! Potentially reduces irrigation demand based on turn and water availability in the irrigation unit
+    ! Potentially reduces irrigation demand based on turn and water availability in the irrigation unit (todo: these checks should probably live in calc_daily_irrigation)
     call constrain_irrigation_request(h_irr(c), cells(c)%area_m2, is_in_turn, iu_supply_m3)
 
     ! Solves the water balance, updating soil status and fluxes

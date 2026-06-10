@@ -7,20 +7,19 @@ use mod_spacetime, only: date, get_date_string, update_doy, is_leap
 use mod_technical, only: delimiter
 implicit none
 private
-public :: node_source, node_junction, node_irrigation_unit, node_info, link_info, irrigation_unit_info, &
-        & import_water_network, import_iu_turns, build_network_adjacency, build_irrigation_units, &
-        & find_parallelization_order, compute_irrigation_supply, get_iu_turn_status
+public :: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns, build_network_adjacency, &
+        & build_irrigation_units, find_parallelization_order, compute_irrigation_supply, get_iu_turn_status
 
-integer, parameter :: node_source = 1
-integer, parameter :: node_junction = 2
-integer, parameter :: node_irrigation_unit = 3
+integer, parameter :: measured_source = 1
+integer, parameter :: private_well    = 2
+integer, parameter :: collective_well = 3
+integer, parameter :: junction        = 4
+integer, parameter :: irrigation_unit = 5
 
 type node_info
     integer :: id = 0
-    integer :: kind = node_junction
-    real(rk), allocatable :: discharge(:)     ! m3/s, for externally monitored/source nodes.
-    logical :: is_monitored = .false.
-    logical :: is_private = .false.
+    integer :: kind = junction
+    real(rk), allocatable :: discharge(:)     ! m3/s, for measured source nodes.
     integer, allocatable :: incoming_links(:) ! derived from the canonical link list.
     integer, allocatable :: outgoing_links(:) ! derived from the canonical link list.
 end type node_info
@@ -29,7 +28,7 @@ type link_info
     integer :: id = 0
     integer :: from_node = 0
     integer :: to_node = 0
-    real(rk) :: share = 1._rk      ! fraction [0-1] of water conveyed from from_node into this link.
+    real(rk) :: share = 1._rk      ! fraction [0-1] of water conveyed from from_node into this link (out of all other links coming out of from_node).
     real(rk) :: efficiency = 1._rk ! fraction [0-1] of water retained along the link.
 end type link_info
 
@@ -49,14 +48,13 @@ subroutine import_water_network(nodes, links)
     type(node_info), allocatable, intent(out) :: nodes(:)
     type(link_info), allocatable, intent(out) :: links(:)
 
-    character(len=1024) :: network_folder, nodes_file, links_file, flow_folder
+    character(len=1024) :: nodes_file, links_file, flow_folder
 
     if (.not. opts%use_water_availability) return
 
-    network_folder = append_path(paths%irr_fold, 'distrib_network')
-    nodes_file = append_path(network_folder, 'nodes.txt')
-    links_file = append_path(network_folder, 'links.txt')
-    flow_folder = append_path(network_folder, 'measured_flow')
+    nodes_file = append_path(paths%irr_network_fold, 'nodes.txt')
+    links_file = append_path(paths%irr_network_fold, 'links.txt')
+    flow_folder = append_path(paths%irr_network_fold, 'measured_flow')
 
     call logi('Importing irrigation distribution network...')
     call read_network_nodes(nodes_file, nodes)
@@ -77,7 +75,7 @@ subroutine import_iu_turns(irr_units)
 
     if (.not. opts%use_irrigation_turns) return
 
-    turns_file = append_path(append_path(paths%irr_fold, 'irr_units'), 'turns.txt')
+    turns_file = append_path(paths%irr_turns_fold, 'turns.txt')
 
     call logi('Importing irrigation-unit turns...')
     call open_existing_file(turns_file, unit)
@@ -237,12 +235,12 @@ subroutine build_irrigation_units(cells, nodes, links, irr_units)
             from_idx = find_node_index(nodes, links(link_idx)%from_node)
             to_idx = find_node_index(nodes, links(link_idx)%to_node)
 
-            if (nodes(to_idx)%kind == node_irrigation_unit) then
+            if (nodes(to_idx)%kind == irrigation_unit) then
                 iu_idx = find_id_index(iu_ids(1:n_ius), nodes(to_idx)%id)
                 if (iu_idx > 0) incoming_counts(iu_idx) = incoming_counts(iu_idx) + 1
             end if
 
-            if (nodes(from_idx)%kind == node_irrigation_unit) then
+            if (nodes(from_idx)%kind == irrigation_unit) then
                 iu_idx = find_id_index(iu_ids(1:n_ius), nodes(from_idx)%id)
                 if (iu_idx > 0) outgoing_counts(iu_idx) = outgoing_counts(iu_idx) + 1
             end if
@@ -253,8 +251,8 @@ subroutine build_irrigation_units(cells, nodes, links, irr_units)
         irr_units(iu_idx)%id = iu_ids(iu_idx)
         if (allocated(nodes)) then
             irr_units(iu_idx)%node_index = find_node_index(nodes, iu_ids(iu_idx))
-            if (irr_units(iu_idx)%node_index > 0 .and. nodes(irr_units(iu_idx)%node_index)%kind /= node_irrigation_unit) then
-                call loge('Cell irrigation unit '//itoa(iu_ids(iu_idx))//' is represented by a water-network node, '//&
+            if (irr_units(iu_idx)%node_index > 0 .and. nodes(irr_units(iu_idx)%node_index)%kind /= irrigation_unit) then
+                call loge('Irrigation unit '//itoa(iu_ids(iu_idx))//' is represented by a water-network node, '//&
                         &'but that node is not marked as an irrigation-unit node.')
                 call pause_and_stop
             end if
@@ -283,7 +281,7 @@ subroutine build_irrigation_units(cells, nodes, links, irr_units)
             from_idx = find_node_index(nodes, links(link_idx)%from_node)
             to_idx = find_node_index(nodes, links(link_idx)%to_node)
 
-            if (nodes(to_idx)%kind == node_irrigation_unit) then
+            if (nodes(to_idx)%kind == irrigation_unit) then
                 iu_idx = find_id_index(iu_ids(1:n_ius), nodes(to_idx)%id)
                 if (iu_idx > 0) then
                     incoming_counts(iu_idx) = incoming_counts(iu_idx) + 1
@@ -291,7 +289,7 @@ subroutine build_irrigation_units(cells, nodes, links, irr_units)
                 end if
             end if
 
-            if (nodes(from_idx)%kind == node_irrigation_unit) then
+            if (nodes(from_idx)%kind == irrigation_unit) then
                 iu_idx = find_id_index(iu_ids(1:n_ius), nodes(from_idx)%id)
                 if (iu_idx > 0) then
                     outgoing_counts(iu_idx) = outgoing_counts(iu_idx) + 1
@@ -407,8 +405,8 @@ subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
     do link_idx = 1, size(links)
         from_idx = find_node_index(nodes, links(link_idx)%from_node)
         to_idx = find_node_index(nodes, links(link_idx)%to_node)
-        if (nodes(from_idx)%kind == node_irrigation_unit) cycle
-        if (nodes(to_idx)%kind == node_irrigation_unit) cycle
+        if (nodes(from_idx)%kind == irrigation_unit) cycle
+        if (nodes(to_idx)%kind == irrigation_unit) cycle
         indegree(to_idx) = indegree(to_idx) + 1
     end do
 
@@ -416,7 +414,7 @@ subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
     tail = 0
     non_iu_count = 0
     do i = 1, size(nodes)
-        if (nodes(i)%kind == node_irrigation_unit) cycle
+        if (nodes(i)%kind == irrigation_unit) cycle
         non_iu_count = non_iu_count + 1
         if (indegree(i) == 0) then
             tail = tail + 1
@@ -435,7 +433,7 @@ subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
             to_idx = find_node_index(nodes, links(link_idx)%to_node)
 
             q_link = q_node(from_idx) * links(link_idx)%share * links(link_idx)%efficiency
-            if (nodes(to_idx)%kind == node_irrigation_unit) then
+            if (nodes(to_idx)%kind == irrigation_unit) then
                 iu_idx = find_iu_index(irr_units, nodes(to_idx)%id)
                 if (iu_idx > 0) then
                     q_supply(iu_idx) = q_supply(iu_idx) + q_link
@@ -480,7 +478,7 @@ subroutine build_iu_dependency_edges(nodes, links, irr_units, edge)
         if (link_idx == 0) cycle
 
         to_idx = find_node_index(nodes, links(link_idx)%to_node)
-        if (nodes(to_idx)%kind == node_irrigation_unit) then
+        if (nodes(to_idx)%kind == irrigation_unit) then
             next_iu = find_iu_index(irr_units, nodes(to_idx)%id)
             if (next_iu /= 0 .and. next_iu /= i) edge(i, next_iu) = .true.
         else
@@ -509,7 +507,7 @@ recursive subroutine add_reachable_iu_edges_from_node(origin_iu, node_id, nodes,
         if (links(link_idx)%from_node /= node_id) cycle
 
         to_idx = find_node_index(nodes, links(link_idx)%to_node)
-        if (nodes(to_idx)%kind == node_irrigation_unit) then
+        if (nodes(to_idx)%kind == irrigation_unit) then
             next_iu = find_iu_index(irr_units, nodes(to_idx)%id)
             if (next_iu /= 0 .and. next_iu /= origin_iu) edge(origin_iu, next_iu) = .true.
         else
@@ -614,8 +612,6 @@ subroutine read_network_nodes(file_path, nodes)
         row = row + 1
         read(tokens(1), *) nodes(row)%id
         nodes(row)%kind = parse_node_kind(tokens(2))
-        if (n_tokens >= 3) call assign_value(tokens(3), nodes(row)%is_monitored)
-        if (n_tokens >= 4) call assign_value(tokens(4), nodes(row)%is_private)
     end do
     close(unit)
 end subroutine read_network_nodes
@@ -671,7 +667,7 @@ subroutine read_measured_source_flows(flow_folder, nodes)
     character(len=1024) :: file_path
 
     do node_idx = 1, size(nodes)
-        if (.not. nodes(node_idx)%is_monitored) cycle
+        if (nodes(node_idx)%kind /= measured_source) cycle
         file_path = append_path(flow_folder, trim(itoa(nodes(node_idx)%id))//'.txt')
         call read_measured_flow_file(file_path, nodes(node_idx)%discharge)
     end do
@@ -774,21 +770,45 @@ function parse_node_kind(token) result(kind)
     character(len=64) :: key
 
     read(token, *, iostat=ios) kind
-    if (ios == 0) return
+    if (ios == 0) then
+        call validate_node_kind(kind, token)
+        return
+    end if
 
     key = lower_case(trim(token))
     select case(key)
-        case('source', 'water_source', 'watersource')
-            kind = node_source
+        case('source', 'measured_source', 'measuredsource', 'monitored_source', 'monitoredsource', &
+           & 'public_measured_source', 'publicmeasuredsource')
+            kind = measured_source
         case('junction', 'node')
-            kind = node_junction
+            kind = junction
         case('iu', 'irrigation_unit', 'irrigationunit')
-            kind = node_irrigation_unit
+            kind = irrigation_unit
+        case('private_source', 'privatesource', 'unmeasured_private_source', 'unmeasuredprivatesource', &
+           & 'private_unmeasured_source', 'privateunmeasuredsource')
+            kind = private_well
+        case('collective_source', 'collectivesource', 'public_source', 'publicsource', &
+           & 'unmeasured_collective_source', 'unmeasuredcollectivesource', &
+           & 'collective_unmeasured_source', 'collectiveunmeasuredsource')
+            kind = collective_well
         case default
             call loge('Unknown water-network node kind "'//trim(token)//'".')
             call pause_and_stop
     end select
 end function parse_node_kind
+
+subroutine validate_node_kind(kind, token)
+    integer, intent(in) :: kind
+    character(len=*), intent(in) :: token
+
+    select case(kind)
+        case(measured_source, junction, irrigation_unit, private_well, collective_well)
+            return
+        case default
+            call loge('Unknown water-network node kind "'//trim(token)//'".')
+            call pause_and_stop
+    end select
+end subroutine validate_node_kind
 
 function date_to_ordinal(dt) result(ordinal)
     type(date), intent(in) :: dt

@@ -34,7 +34,9 @@ type file_paths
     character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
     character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
     character(len=128) :: crop_fold  ! Path to the crop input folder       (from wd)
-    character(len=128) :: irr_fold   ! Path to the irrigation input folder (from wd)
+    character(len=128) :: irr_methods_fold ! Path to irrigation method files (from wd)
+    character(len=128) :: irr_network_fold ! Path to distribution network files (from wd)
+    character(len=128) :: irr_turns_fold   ! Path to irrigation turn files (from wd)
     character(len=128) :: land_fold  ! Path to the land use input folder   (from wd)
     character(len=128) :: weath_fold ! Path to the weather input folder    (from wd)
 
@@ -52,7 +54,7 @@ type file_paths
     character(len=64) :: dtbls    ! Name of the decision tables file (located in wd)
 
     character(len=64) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
-    character(len=64) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_fold)
+    character(len=64) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_methods_fold)
     character(len=64) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
     character(len=64) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
 
@@ -336,9 +338,17 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             case('croppath','cropspath')
                 read(val, *, iostat=ios) pth%crop_fold
                 pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
-            case('irrigationpath')
-                read(val, *, iostat=ios) pth%irr_fold
-                pth%irr_fold = replace_str(pth%irr_fold, "\\", delimiter)
+            case('irrigationmethodspath', 'irrmethodspath', 'irrigation_methods_path', 'irr_methods_path')
+                read(val, *, iostat=ios) pth%irr_methods_fold
+                pth%irr_methods_fold = replace_str(pth%irr_methods_fold, "\\", delimiter)
+            case('distributionnetworkpath', 'networkpath', 'distribnetworkpath', 'distrib_network_path', &
+               & 'irrigationnetworkpath', 'irrigation_network_path')
+                read(val, *, iostat=ios) pth%irr_network_fold
+                pth%irr_network_fold = replace_str(pth%irr_network_fold, "\\", delimiter)
+            case('irrigationturnspath', 'irrturnspath', 'turnspath', 'irrigation_turns_path', 'irr_turns_path', &
+               & 'unitspath', 'irrigationunitspath', 'irrigation_units_path')
+                read(val, *, iostat=ios) pth%irr_turns_fold
+                pth%irr_turns_fold = replace_str(pth%irr_turns_fold, "\\", delimiter)
             case('landusepath')
                 read(val, *, iostat=ios) pth%land_fold
                 pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)

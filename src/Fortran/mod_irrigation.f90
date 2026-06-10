@@ -107,7 +107,7 @@ subroutine constrain_irrigation_request(h_irr, area_m2, turn_allowed, iu_supply_
 
     if (h_irr <= 0._rk) return
 
-    ! If turn mode is on and the cell is not in turn, cancels irrigation (todo: eventually move this check before calculating irrigation demand)
+    ! If turn mode is on and the cell is not in turn, cancels irrigation (todo: eventually move this check to before irrigation demand calculation)
     if (opts%use_irrigation_turns .and. present(turn_allowed)) then
         if (.not. turn_allowed) then
             h_irr = 0._rk

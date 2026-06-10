@@ -9,8 +9,8 @@ IrrMethNum = 4
 
 # List of irrigation methods parameters' files
 List =
-1_Surface_ir.txt
-2_Sprinkler_.txt
-3_Micro_irri.txt
-4_Flood_irri.txt
+1_Surface.txt
+2_Sprinkler.txt
+3_Micro.txt
+4_Flood.txt
 EndList =

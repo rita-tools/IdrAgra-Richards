@@ -18,7 +18,7 @@ subroutine import_cell_info(cells, default_wtable_z)
     real(rk), intent(in) :: default_wtable_z
     integer :: cell_id, soil_id, iu_id, landuse_id, irr_method
     integer :: unit, iostat, i, max_cell_id, n_cells
-    real(rk) :: slope, latitude, altitude
+    real(rk) :: slope, latitude, altitude, area_m2
     character(len=256) :: line
 
     open(newunit=unit, file=paths%cell_info, status="old", action="read", iostat=iostat)
@@ -31,28 +31,27 @@ subroutine import_cell_info(cells, default_wtable_z)
 
     read(unit, '(A)', iostat=iostat) line
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude, area_m2
         if (iostat /= 0) exit
         if (cell_id > max_cell_id) max_cell_id = cell_id
         n_cells = n_cells + 1
     end do
     allocate(cells(max_cell_id))
 
-    do i = 1, max_cell_id
-        cells(i)%soil_id = 0
-        cells(i)%landuse_id = 0
-        cells(i)%iu_id = 0
-        cells(i)%irr_method = 0
-        cells(i)%slope = 0.0
-        cells(i)%latitude = 0.0
-        cells(i)%altitude = 0.0
-        cells(i)%wtable_z = default_wtable_z
-    end do
+    cells(:)%soil_id = 0
+    cells(:)%landuse_id = 0
+    cells(:)%iu_id = 0
+    cells(:)%irr_method = 0
+    cells(:)%slope = 0.0
+    cells(:)%latitude = 0.0
+    cells(:)%altitude = 0.0
+    cells(:)%area_m2 = 0.0
+    cells(:)%wtable_z = default_wtable_z
 
     rewind(unit)
     read(unit, '(A)', iostat=iostat) line
     do
-        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude
+        read(unit, *, iostat=iostat) cell_id, soil_id, landuse_id, iu_id, irr_method, slope, latitude, altitude, area_m2
         if (iostat /= 0) exit
         cells(cell_id)%soil_id = soil_id
         cells(cell_id)%iu_id = iu_id
@@ -61,7 +60,7 @@ subroutine import_cell_info(cells, default_wtable_z)
         cells(cell_id)%latitude = latitude
         cells(cell_id)%altitude = altitude
         cells(cell_id)%irr_method = merge(irr_method, 0, opts%sim_mode /= 0)
-        cells(cell_id)%area_m2 = pars%cell_size_m2
+        cells(cell_id)%area_m2 = area_m2
         cells(cell_id)%wtable_z = default_wtable_z
 
         if (arg%verbose) then
