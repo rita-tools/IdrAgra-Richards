@@ -107,14 +107,16 @@ subroutine constrain_irrigation_request(h_irr, area_m2, turn_allowed, iu_supply_
 
     if (h_irr <= 0._rk) return
 
-    if (present(turn_allowed)) then
+    ! If turn mode is on and the cell is not in turn, cancels irrigation (todo: eventually move this check before calculating irrigation demand)
+    if (opts%use_irrigation_turns .and. present(turn_allowed)) then
         if (.not. turn_allowed) then
             h_irr = 0._rk
             return
         end if
     end if
 
-    if (present(iu_supply_m3)) then
+    ! If network mode is on and the irrigation unit doesn't have enough water to satisfy the request, constrains irrigation to availability
+    if (opts%use_water_availability .and. present(iu_supply_m3)) then
         requested_m3 = h_irr * area_m2 / 1000._rk
         if (requested_m3 > iu_supply_m3) then
             h_irr = 0._rk

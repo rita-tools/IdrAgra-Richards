@@ -17,7 +17,7 @@ public :: run_one_cell, pass_outputs
 
 contains
 
-subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, turn_allowed, iu_supply_m3)
+subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, is_in_turn, iu_supply_m3)
     integer, intent(in) :: c, d, doy
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather_ts
@@ -25,8 +25,8 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     type(soil_status), intent(inout) :: soil_stat(:)
     type(cell_information), intent(in) :: cells(:)
     real(rk), intent(inout) :: h_irr(:)
-    logical, intent(in), optional :: turn_allowed
-    real(rk), intent(inout), optional :: iu_supply_m3
+    logical, intent(in), optional :: is_in_turn       ! todo: make mandatory when both standalone and coupled versions are updated
+    real(rk), intent(inout), optional :: iu_supply_m3 ! todo: make mandatory when both standalone and coupled versions are updated
 
     real(rk) :: dtbl_args(dtbl_col_n)
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
@@ -60,7 +60,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
                              & h_irr(c), kc_max, p_raw, soil_stat(c)%fe                                     )!<-- outputs
 
     ! Potentially reduces irrigation demand based on turn and water availability in the irrigation unit
-    call constrain_irrigation_request(h_irr(c), cells(c)%area_m2, turn_allowed, iu_supply_m3)
+    call constrain_irrigation_request(h_irr(c), cells(c)%area_m2, is_in_turn, iu_supply_m3)
 
     ! Solves the water balance, updating soil status and fluxes
     call solve_cell_balance(weather_ts%h_rain(c,d), weather_ts%et0(c,d), dlh,                                            &!<-- weather

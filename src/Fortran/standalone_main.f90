@@ -47,9 +47,13 @@ real(rk), parameter :: default_wtable_z = 9999._rk
 real(rk), allocatable :: h_irr_day(:)
 real(rk), allocatable :: q_supply(:) ! irrigation supply for each irrigation unit for the day (m3/s)
 real(rk), allocatable :: iu_supply_m3(:) ! remaining irrigation supply for each IU for the day (m3)
-logical, allocatable :: iu_turn_allowed(:)
-integer, allocatable :: iu_order(:), iu_level_start(:), iu_level_end(:)
+logical, allocatable :: is_in_turn(:)
 
+! Most efficient way to deal with parallelization of irrigation units:
+integer, allocatable :: iu_ordered_list(:) ! List of the IU, ordered by dependency,                            e.g. = [3, 7, 1, 5, 2, 4]
+integer, allocatable :: iu_level_start(:)  ! For each indipendent level, position in the list where it starts, e.g. = [1, 3, 6]
+integer, allocatable :: iu_level_end(:)    ! For each indipendent level, position in the list where it starts, e.g. = [2, 5, 6]
+                                           !                                                                   e.g. levels are 3,7 | 1,5,2 | 4
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
@@ -147,7 +151,7 @@ subroutine initialize_standalone()
     call import_water_network(water_nodes, network_links)
     call build_irrigation_units(cell, water_nodes, network_links, irrigation_units)
     call import_iu_turns(irrigation_units)
-    call find_parallelization_order(water_nodes, network_links, irrigation_units, iu_order, iu_level_start, iu_level_end)
+    call find_parallelization_order(water_nodes, network_links, irrigation_units, iu_ordered_list, iu_level_start, iu_level_end)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -207,11 +211,11 @@ subroutine start_loop(doy, year)
 
     if (allocated(h_irr_day)) deallocate(h_irr_day)
     if (allocated(iu_supply_m3)) deallocate(iu_supply_m3)
-    if (allocated(iu_turn_allowed)) deallocate(iu_turn_allowed)
+    if (allocated(is_in_turn)) deallocate(is_in_turn)
 
     allocate(h_irr_day(opts%tot_cells))
     allocate(iu_supply_m3(size(irrigation_units)))
-    allocate(iu_turn_allowed(size(irrigation_units)))
+    allocate(is_in_turn(size(irrigation_units)))
 
     doy = opts%start_date%doy
     year = opts%start_date%year
@@ -232,7 +236,7 @@ end subroutine execute_standalone_loop
 
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
-    integer :: c, d, network_day, level, pos, iu_idx, cell_idx
+    integer :: c, d, network_day, level, pos, iu_idx, cell_idx, iu_levels_n
     integer(kind=8) :: cell_clock_start, pass_clock_start
     character(len=10) :: date
 
@@ -273,35 +277,34 @@ subroutine run_one_day(doy, year)
     if (arg%verbose) call logi("Simulating day "//itoa(doy)//"...")
 
     date = get_date_string(year, doy)
+    iu_levels_n = size(iu_level_start)
 
     ! Based on measured discharge data, calculates the irrigation supply for each irrigation unit.
     call compute_irrigation_supply(water_nodes, network_links, irrigation_units, network_day, q_supply)
-    call get_iu_turn_status(irrigation_units, network_day, iu_turn_allowed)
+    call get_iu_turn_status(irrigation_units, network_day, is_in_turn)
     iu_supply_m3 = q_supply * 86400._rk
 
     call system_clock(cell_clock_start)
-    iu_level_by_level: do level = 1, size(iu_level_start)
+
+    ! IU levels are simulated sequentially (IUs in level x+1's can receive irrigation supply from IUs in level x)
+    level_by_level: do level = 1, iu_levels_n
+
+        ! Irrigation units in the same level are simulated in parallel
         !$omp parallel do default(shared) private(pos, iu_idx, cell_idx, c) schedule(dynamic, 1)
         iu_by_iu: do pos = iu_level_start(level), iu_level_end(level)
-            iu_idx = iu_order(pos)
+            iu_idx = iu_ordered_list(pos)
+
+            ! Cells in the same IU are simulated sequentially (IU supply is shared among them)
             cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
                 c = irrigation_units(iu_idx)%cell_ids(cell_idx)
-                if (opts%use_water_availability .and. opts%use_irrigation_turns) then
-                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
-                                    & iu_turn_allowed(iu_idx), iu_supply_m3(iu_idx))
-                else if (opts%use_water_availability) then
-                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
-                                    & iu_supply_m3=iu_supply_m3(iu_idx))
-                else if (opts%use_irrigation_turns) then
-                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, &
-                                    & turn_allowed=iu_turn_allowed(iu_idx))
-                else
-                    call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
-                end if
+                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, is_in_turn(iu_idx), iu_supply_m3(iu_idx))
             end do cell_by_cell
+
         end do iu_by_iu
         !$omp end parallel do
-    end do iu_level_by_level
+
+    end do level_by_level
+
     cell_by_cell_time_s = cell_by_cell_time_s + time_since_start(cell_clock_start)
 
     if (.not. warming_up .or. opts%print_warmup) then
