@@ -52,9 +52,9 @@ subroutine import_water_network(nodes, links)
 
     if (.not. opts%use_water_availability) return
 
-    nodes_file = append_path(paths%irr_network_fold, 'nodes.txt')
-    links_file = append_path(paths%irr_network_fold, 'links.txt')
-    flow_folder = append_path(paths%irr_network_fold, 'measured_flow')
+    nodes_file = append_path(paths%irr_network_fold, 'Nodes.txt')
+    links_file = append_path(paths%irr_network_fold, 'Links.txt')
+    flow_folder = append_path(paths%irr_network_fold, 'Measured flow')
 
     call logi('Importing irrigation distribution network...')
     call read_network_nodes(nodes_file, nodes)
@@ -668,7 +668,7 @@ subroutine read_measured_source_flows(flow_folder, nodes)
 
     do node_idx = 1, size(nodes)
         if (nodes(node_idx)%kind /= measured_source) cycle
-        file_path = append_path(flow_folder, trim(itoa(nodes(node_idx)%id))//'.txt')
+        file_path = append_path(flow_folder, trim("Node " // itoa(nodes(node_idx)%id)) // '.txt')
         call read_measured_flow_file(file_path, nodes(node_idx)%discharge)
     end do
 end subroutine read_measured_source_flows
@@ -861,13 +861,14 @@ function append_path(base, child) result(full_path)
     character(len=*), intent(in) :: base, child
     character(len=1024) :: full_path
     character(len=1024) :: clean_base
-    integer :: n
+    integer :: n, sep_len
 
     clean_base = trim(base)
     n = len_trim(clean_base)
+    sep_len = len_trim(delimiter)
     if (n == 0) then
         full_path = trim(child)
-    else if (clean_base(n:n) == delimiter) then
+    else if (n >= sep_len .and. clean_base(n-sep_len+1:n) == delimiter(:sep_len)) then
         full_path = trim(clean_base)//trim(child)
     else
         full_path = trim(clean_base)//trim(delimiter)//trim(child)

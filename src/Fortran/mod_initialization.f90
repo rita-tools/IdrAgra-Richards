@@ -17,7 +17,7 @@ subroutine import_cell_info(cells, default_wtable_z)
     type(cell_information), allocatable, intent(out) :: cells(:)
     real(rk), intent(in) :: default_wtable_z
     integer :: cell_id, soil_id, iu_id, landuse_id, irr_method
-    integer :: unit, iostat, i, max_cell_id, n_cells
+    integer :: unit, iostat, max_cell_id, n_cells
     real(rk) :: slope, latitude, altitude, area_m2
     character(len=256) :: line
 

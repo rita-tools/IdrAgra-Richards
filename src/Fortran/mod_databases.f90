@@ -300,7 +300,7 @@ subroutine import_landuse_db(db, crop_file_names)
         call assign_value(tokens(1), id)
         if (id > max_id) max_id = id
 
-        do j = 4, nfields
+        do j = 3, nfields
             if (trim(tokens(j)) /= '*' .and. len_trim(tokens(j)) > 0) then
                 found = findloc(temp_crop_files(1:nfiles), trim(tokens(j)), dim=1)
                 if (found == 0) then
@@ -365,7 +365,6 @@ subroutine import_landuse_db(db, crop_file_names)
         end do
         db(id)%id       = id
         db(id)%is_urban = is_urb
-        db(id)%is_wild  = is_wild
     end do
     close(unit)
 end subroutine import_landuse_db
@@ -455,7 +454,7 @@ subroutine import_irr_db(db)
     character(len=256) :: val, comment
     character(len=32) :: label
 
-    full_path = trim(paths%irr_fold) // trim(paths%irr_methods_list)
+    full_path = trim(paths%irr_methods_fold) // trim(paths%irr_methods_list)
     open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
     if (ios /= 0) then
         call loge("Couldn't open irrigation methods list file: "//trim(full_path))
@@ -512,7 +511,7 @@ subroutine import_irr_db(db)
         if (p > 1) then
             read(filename(:p-1), *, iostat=ios) idx
             if (ios == 0 .and. idx >= 1 .and. idx <= max_id) then
-                method_path = trim(paths%irr_fold) // filename
+                method_path = trim(paths%irr_methods_fold) // filename
                 call read_irr_method_file(method_path, db(idx))
                 db(idx)%id = idx
             else
