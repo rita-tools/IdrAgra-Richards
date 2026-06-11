@@ -1,5 +1,5 @@
 program standalone_main
-use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
+use mod_spacetime, only: get_sim_length, is_leap, get_date_string, build_date_strings, update_doy
 use mod_utility, only: rk, itoa, itop, pause_and_stop, import_time_series, array_to_string, get_sim_duration, percent_string
 use mod_technical, only: get_os_information, get_cwd, set_halting_policy, wait_for_input
 use mod_runoff, only: load_cn_table
@@ -99,6 +99,11 @@ print *, "      (input files are no longer needed and may be edited freely)     
 print *, "======================================================================="
 print *, ''
 
+if (.not. arg%reckless) then
+    call logi('Before continuing, you might want to check any warning emerged during initialization!')
+    call wait_for_input()
+end if
+
 initialization_time_s = time_since_start(clock_start)
 call execute_standalone_loop()
 call finalize_standalone()
@@ -108,6 +113,7 @@ contains
 
 subroutine initialize_standalone()
     character(len=64) :: options_file
+    character(len=10), allocatable :: expected_dates(:)
 
     print *, ''
     print *, "======================================================================="
@@ -170,8 +176,9 @@ subroutine initialize_standalone()
     if (opts%wtable_is_measured) then
         print *, ''
         call logi('Importing water table time series...')
-        allocate(wtab_ts(opts%tot_cells, opts%sim_length))
-        wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
+        expected_dates = build_date_strings(opts%start_date, opts%sim_length)
+        wtab_ts = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless, &
+                                   & expected_dates)
         call logi('Water table time series successfully imported!')
     end if
 

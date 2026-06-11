@@ -206,34 +206,133 @@ pure function cumsum(a) result (r)
     r(:) = [(sum(a(1:i)), i=1, size(a))]
 end function cumsum
 
-! reads a txt file (with header) contaning an input time series (e.g. temp_max.txt, LAI.txt, wtable.txt...).
-! Assumes that output_variable is a fixed array with tot_cells and sim_length as dimensions
-! (this means it only works correctly for daily variables! For hourly, implement options%sim_length*24)
+! Reads a dated daily time-series file with two header lines and one ISO date column followed by n_series values.
 ! todo: eventually turn this into a subroutine that fills an existing (passed) array instead of returning a new one. Good for performance + safety.
-function import_time_series(sim_length, tot_cells, path, file_name, is_reckless) result(ts)
-    integer, intent(in) :: sim_length, tot_cells
+function import_time_series(sim_length, n_series, path, file_name, is_reckless, expected_dates, fill_missing_cells) result(ts)
+    integer, intent(in) :: sim_length, n_series
     character(len=*), intent(in) :: path, file_name
     logical, intent(in) :: is_reckless
+    character(len=*), intent(in) :: expected_dates(:)
+    logical, intent(in), optional :: fill_missing_cells
     real(rk), allocatable :: ts(:,:)
-    integer :: unit, ios, i
-    character(256) :: full_path
+
+    integer :: unit, ios, d, data_row, i, n_tokens, n_values
+    character(len=512) :: full_path
+    character(len=16384) :: line
+    character(len=32) :: row_date
+    character(len=128), allocatable :: tokens(:)
+    real(rk), allocatable :: row_values(:)
+    logical :: repeat_last, warned_missing_cols, warned_extra_cols
 
     full_path = trim(path)//trim(file_name)
+    repeat_last = .false.
+    if (present(fill_missing_cells)) repeat_last = fill_missing_cells
+    warned_missing_cols = .false.
+    warned_extra_cols = .false.
+
+    if (size(expected_dates) < sim_length) then
+        call loge('Internal error: fewer expected dates than daily rows requested while reading '//trim(full_path)//'.')
+        call pause_and_stop
+    end if
+
     call open_input_file(full_path, is_reckless, unit)
+    allocate(ts(n_series, sim_length))
+    allocate(row_values(n_series))
+    allocate(tokens(n_series + 2))
+    ts = no_value
 
-    allocate(ts(tot_cells, sim_length))
-
-    do i = 1, sim_length
-        read(unit, *, iostat=ios) ts(:, i) ! copy the entire row of the file into day "i" of the array
+    d = 0
+    data_row = 0
+    do while (d < sim_length)
+        read(unit, '(A)', iostat=ios) line
         if (ios /= 0) then
-            call loge('unexpectedly reached the end of file "'//trim(file_name)//'" at line '//itop(i)//'. &
-                     &Check that it covers the entire simulation period (expected entries: '//itoa(sim_length)//').')
+            if (d == 0) then
+                call loge('Time-series file '//trim(full_path)//' does not contain the simulation start date '//&
+                        & trim(expected_dates(1))//'.')
+            else
+                call loge('Unexpectedly reached the end of file "'//trim(full_path)//'" after reading '//itoa(d)//&
+                        & ' simulation rows. Check that it covers the entire simulation period (expected entries: '//&
+                        & itoa(sim_length)//').')
+            end if
             call pause_and_stop
         end if
+        data_row = data_row + 1
+
+        tokens = ''
+        call split_into_tokens(line, tokens, n_tokens)
+        if (n_tokens == 0) cycle
+        row_date = ''
+        row_date = tokens(1)(1:min(len(row_date), len_trim(tokens(1))))
+        row_date = adjustl(row_date)
+        if (.not. is_date_token(row_date)) then
+            call loge('Time-series file '//trim(full_path)//' must have an ISO date (yyyy-mm-dd) in the first column. '&
+                     &'Found "'//trim(row_date)//'" at data row '//itoa(data_row)//'.')
+            call pause_and_stop
+        end if
+
+        if (d == 0) then
+            if (trim(row_date) < trim(expected_dates(1))) cycle ! Skips leading rows until simulation start date is found
+            if (trim(row_date) > trim(expected_dates(1))) then
+                call loge('Time-series file '//trim(full_path)//' starts its usable data at '//trim(row_date)//&
+                        ', but expected simulation start date '//trim(expected_dates(1))//'.')
+                call pause_and_stop
+            end if
+        end if
+
+        n_values = n_tokens - 1
+        if (n_values < n_series) then
+            if (repeat_last .and. n_values > 0) then
+                if (.not. warned_missing_cols) then
+                    call logw('Time-series file '//trim(full_path)//' has fewer value columns than simulation cells. &
+                            &Missing cells will reuse the last available column.')
+                    warned_missing_cols = .true.
+                end if
+            else
+                call loge('Time-series file '//trim(full_path)//' has '//itoa(n_values)//' value columns at data row '//&
+                        & itoa(data_row)//', but expected '//itoa(n_series)//'.')
+                call pause_and_stop
+            end if
+        else if (n_values > n_series .or. n_tokens == size(tokens)) then
+            if (.not. warned_extra_cols) then
+                call logw('Time-series file '//trim(full_path)//' has more value columns than expected. Extra columns &
+                         &will be ignored. Note that cells are matched to columns based on their order, NOT on header name!')
+                warned_extra_cols = .true.
+            end if
+        end if
+
+        d = d + 1
+        if (trim(row_date) /= trim(expected_dates(d))) then
+            call loge('Time-series file '//trim(full_path)//' has date '//trim(row_date)//' at data row '//itoa(data_row)//&
+                    ', but expected '//trim(expected_dates(d))//'.')
+            call pause_and_stop
+        end if
+
+        do i = 1, min(n_values, n_series)
+            call assign_value(tokens(i + 1), row_values(i))
+        end do
+        if (n_values < n_series) row_values(n_values + 1:n_series) = row_values(n_values)
+        ts(:, d) = row_values
     end do
 
     close(unit)
 end function import_time_series
+
+pure function is_date_token(token) result(is_date)
+    character(len=*), intent(in) :: token
+    logical :: is_date
+    integer :: i
+
+    is_date = len_trim(token) == 10
+    if (.not. is_date) return
+    is_date = token(5:5) == '-' .and. token(8:8) == '-'
+    if (.not. is_date) return
+
+    do i = 1, 10
+        if (i == 5 .or. i == 8) cycle
+        is_date = token(i:i) >= '0' .and. token(i:i) <= '9'
+        if (.not. is_date) return
+    end do
+end function is_date_token
 
 ! From cropcoeff_v4
 subroutine resize_1d_array_real(array, new_size)

@@ -102,6 +102,7 @@ subroutine wait_for_input()
     character(len=1) :: ch
 
     write(*,'(A)') 'Press any key if you wish to continue.'
+    write(*,'(A)') 'Note: pauses during program execution can be avoided by using the "-reckless" (or just "-r") flag.'
     flush(output_unit)
 
     if (len(os) == 0) call get_os_information()

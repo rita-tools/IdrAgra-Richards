@@ -1,9 +1,9 @@
 module mod_water_network
-use mod_utility, only: rk, itoa, pause_and_stop, split_into_tokens, lower_case, assign_value
+use mod_utility, only: rk, itoa, pause_and_stop, split_into_tokens, lower_case, assign_value, import_time_series
 use mod_logger, only: loge, logw, logi
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths
-use mod_spacetime, only: date, get_date_string, update_doy, is_leap
+use mod_spacetime, only: date, build_date_strings, is_leap
 use mod_technical, only: delimiter
 implicit none
 private
@@ -664,63 +664,21 @@ subroutine read_measured_source_flows(flow_folder, nodes)
     type(node_info), intent(inout) :: nodes(:)
 
     integer :: node_idx
-    character(len=1024) :: file_path
+    character(len=10), allocatable :: expected_dates(:)
+    character(len=1024) :: flow_path
+    character(len=64) :: file_name
+    real(rk), allocatable :: flow_ts(:,:)
+
+    expected_dates = build_date_strings(opts%start_date, opts%sim_length)
+    flow_path = append_path(flow_folder, '')
 
     do node_idx = 1, size(nodes)
         if (nodes(node_idx)%kind /= measured_source) cycle
-        file_path = append_path(flow_folder, trim("Node " // itoa(nodes(node_idx)%id)) // '.txt')
-        call read_measured_flow_file(file_path, nodes(node_idx)%discharge)
+        file_name = trim("Node " // itoa(nodes(node_idx)%id)) // '.txt'
+        flow_ts = import_time_series(opts%sim_length, 1, flow_path, file_name, .true., expected_dates)
+        nodes(node_idx)%discharge = flow_ts(1, :)
     end do
 end subroutine read_measured_source_flows
-
-subroutine read_measured_flow_file(file_path, discharge)
-    character(len=*), intent(in) :: file_path
-    real(rk), allocatable, intent(out) :: discharge(:)
-
-    character(len=512) :: line
-    character(len=64) :: tokens(16)
-    character(len=10) :: expected_date
-    integer :: unit, ios, n_tokens, d, doy, year
-
-    allocate(discharge(opts%sim_length))
-    discharge = 0._rk
-
-    call open_existing_file(file_path, unit)
-
-    d = 0
-    doy = opts%start_date%doy
-    year = opts%start_date%year
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        call split_into_tokens(line, tokens, n_tokens)
-        if (n_tokens < 2) cycle
-        if (.not. is_date_token(tokens(1))) cycle
-
-        d = d + 1
-        if (d > opts%sim_length) then
-            call logw('Measured-flow file '//trim(file_path)//' has extra daily rows. Extra rows will be ignored.')
-            exit
-        end if
-
-        expected_date = get_date_string(year, doy)
-        if (trim(tokens(1)) /= expected_date) then
-            call loge('Measured-flow file '//trim(file_path)//' has date '//trim(tokens(1))//' at data row '//&
-                    & itoa(d)//', but expected '//expected_date//'.')
-            call pause_and_stop
-        end if
-
-        call assign_value(tokens(2), discharge(d))
-        call update_doy(doy, year)
-    end do
-    close(unit)
-
-    if (d < opts%sim_length) then
-        call loge('Measured-flow file '//trim(file_path)//' does not cover the full simulation period. Expected '//&
-                & itoa(opts%sim_length)//' daily rows, found '//itoa(d)//'.')
-        call pause_and_stop
-    end if
-end subroutine read_measured_flow_file
 
 subroutine fill_turn_calendar(irr_unit)
     type(irrigation_unit_info), intent(inout) :: irr_unit
@@ -828,14 +786,6 @@ function is_integer_token(token) result(is_integer)
     read(token, *, iostat=ios) value
     is_integer = ios == 0
 end function is_integer_token
-
-function is_date_token(token) result(is_date)
-    character(len=*), intent(in) :: token
-    logical :: is_date
-
-    is_date = len_trim(token) >= 10
-    if (is_date) is_date = token(5:5) == '-' .and. token(8:8) == '-'
-end function is_date_token
 
 subroutine open_existing_file(file_path, unit)
     character(len=*), intent(in) :: file_path

@@ -1,6 +1,6 @@
 module mod_weather
 use mod_utility, only: rk, pi, open_input_file, no_value, itop, split_into_tokens, import_time_series, positive
-use mod_spacetime, only: update_doy
+use mod_spacetime, only: update_doy, build_date_strings
 use mod_settings, only: paths, arg, opts, pars
 use mod_logger, only: loge, logw, logi
 implicit none
@@ -24,17 +24,26 @@ contains
 subroutine read_weather_ts(weather_ts)
     type(weather_time_series), intent(out) :: weather_ts
     integer :: sim_length, tot_cells
+    character(len=10), allocatable :: expected_dates(:)
 
     sim_length = opts%sim_length
     tot_cells = opts%tot_cells
+    expected_dates = build_date_strings(opts%start_date, sim_length)
 
-    weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_max, arg%reckless)
-    weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%temp_min, arg%reckless)
-    weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_max, arg%reckless)
-    weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%hum_min, arg%reckless)
-    weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rad, arg%reckless)
-    weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%wind, arg%reckless)
-    weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, paths%rain, arg%reckless)
+    weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                           & paths%temp_max, arg%reckless, expected_dates, .true.)
+    weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                           & paths%temp_min, arg%reckless, expected_dates, .true.)
+    weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                          & paths%hum_max, arg%reckless, expected_dates, .true.)
+    weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                          & paths%hum_min, arg%reckless, expected_dates, .true.)
+    weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                      & paths%rad, arg%reckless, expected_dates, .true.)
+    weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                       & paths%wind, arg%reckless, expected_dates, .true.)
+    weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, &
+                                         & paths%rain, arg%reckless, expected_dates, .true.)
 end subroutine read_weather_ts
 
 subroutine calc_et0(latitude, altitude, weather)

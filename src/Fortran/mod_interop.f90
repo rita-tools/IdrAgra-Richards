@@ -1,5 +1,5 @@
 module mod_interop
-use mod_spacetime, only: get_sim_length, is_leap, get_date_string, update_doy
+use mod_spacetime, only: get_sim_length, is_leap, get_date_string, build_date_strings, update_doy
 use mod_utility, only: rk, itoa, itop, import_time_series, array_to_string, no_value
 use mod_technical, only: get_os_information, c_to_f_string
 use mod_runoff, only: load_cn_table
@@ -39,6 +39,7 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     character(len=:), allocatable :: sim_path
     integer :: i0
     character(len=64) :: options_file
+    character(len=10), allocatable :: expected_dates(:)
 
     print *, ''
     print*, "======================================================================="
@@ -114,8 +115,9 @@ subroutine initialize_sim(sim_path_c) bind(c, name = "initialize_sim")
     if (opts%wtable_is_measured) then
         print *, ''
         call logi('Importing water table time series...')
-        allocate(wtab_ts(opts%tot_cells, opts%sim_length))
-        wtab_ts(:,:) = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, paths%wtable, arg%reckless)
+        expected_dates = build_date_strings(opts%start_date, opts%sim_length)
+        wtab_ts = import_time_series(opts%sim_length, opts%tot_cells, paths%wtab_fold, &
+                                   & paths%wtable, arg%reckless, expected_dates        )
         call logi('Water table time series successfully imported!')
     end if
 

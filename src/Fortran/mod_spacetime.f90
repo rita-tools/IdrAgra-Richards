@@ -6,8 +6,8 @@ use mod_utility, only: rk, pi, pause_and_stop
 use mod_logger, only: loge, logw, logi
 implicit none
 private
-public :: get_sim_length, is_leap, get_date_string, update_doy, to_hourly_et0, to_hourly_rain, date, fill_date, add_days, &
-        & get_daylight_hrs, parse_date
+public :: get_sim_length, is_leap, get_date_string, build_date_strings, update_doy, to_hourly_et0, to_hourly_rain, date, &
+        & fill_date, add_days, get_daylight_hrs, parse_date
 
 type date
     integer::day
@@ -124,13 +124,31 @@ pure function get_date_string(year, in_doy) result(date_str)
     write(date_str, '(I4, "-", I2.2, "-", I2.2)') year, month, day ! yyyy-mm-dd, as defined by ISO8601
 end function get_date_string
 
+! builds an array of dates (yyyy-mm-dd) for n days, starting from start_date.
+pure function build_date_strings(start_date, n_days) result(date_strings)
+    type(date), intent(in) :: start_date
+    integer, intent(in) :: n_days
+    character(len=10), allocatable :: date_strings(:)
+
+    integer :: d, doy, year
+
+    allocate(date_strings(n_days))
+    doy = start_date%doy
+    year = start_date%year
+
+    do d = 1, n_days
+        date_strings(d) = get_date_string(year, doy)
+        call update_doy(doy, year)
+    end do
+end function build_date_strings
+
 pure function get_daylight_hrs(doy, latitude) result(dhl)
     integer, intent(in) :: doy
     real(rk), intent(in) :: latitude
     real(rk) :: phi, delta, omega_s, dhl
 
     phi = pi / 180 * latitude                      ! latitude [rad],          FAO56: eq. 22 pag 46
-    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39) ! solar declination,       FAO56: eq. 24 pag 46 ! note: FAO56 confirms that 365 is indipendent of leap years
+    delta = 0.409 * sin(2 * pi / 365 * doy - 1.39) ! solar declination,       FAO56: eq. 24 pag 46 ! note: FAO56 confirms that 365 is to be used, regardless of leap years
     omega_s = acos(-tan(phi) * tan(delta))         ! sunset hour angle [rad], FAO56: eq. 25 pag 46
     dhl = 24 / pi * omega_s                        ! daylight hours,          FAO56: eq. 34 pag 48
 end function get_daylight_hrs
