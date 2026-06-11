@@ -25,7 +25,7 @@
 
       "env": {
       // change this to where you want IdrAgra to run from (i.e. where your input files are):
-      "IDRAGRA_DATA_ROOT": "C:/Users/Soffi/Desktop/risaia_v3", // "${workspaceFolder}", "C:/Users/Soffi/Desktop/risaia_v3", "C:/msys64/home/Soffi/IdrAgra_v3"
+      "IDRAGRA_DATA_ROOT": "C:/msys64/home/Soffi/IdrAgra_v3", // "${workspaceFolder}", "C:/Users/Soffi/Desktop/risaia_v3", "C:/msys64/home/Soffi/IdrAgra_v3"
       "IDRAGRA_DLL": "${workspaceFolder}/idragra.dll",
 
         "IDRAGRA_INPROCESS": "1",
@@ -93,7 +93,7 @@
 
       // Build with: make standalone debug=1
       "program": "${workspaceFolder}/idragra_standalone.exe",
-      "cwd": "C:/Users/Soffi/Desktop/risaia_v3", // "C:/Users/Soffi/Desktop/risaia_v3" "${workspaceFolder}"
+      "cwd": "C:/msys64/home/Soffi/IdrAgra_v3", // "C:/Users/Soffi/Desktop/risaia_v3" "C:/msys64/home/Soffi/IdrAgra_v3" "${workspaceFolder}"
       "args": ["-r", "-v"],
       "stopAtEntry": false,
       "externalConsole": true,

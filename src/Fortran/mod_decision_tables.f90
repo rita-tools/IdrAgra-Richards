@@ -145,8 +145,17 @@ subroutine import_decision_tables(filename)
                     call logw('Column "'//trim(canonical_dtbl_names(j))//'" &
                              &not found in decision table. Will be treated as dontcare')
                     map_canon_to_file(j) = 0
+                end if ! todo: add warning for unrecognized columns in the file (i.e. those that are not in canonical_dtbl_names), as they will be ignored
+            end do
+
+            ! Check for any unrecognized column names
+            do i = 1, n_cols
+                if (i /= icol_action .and. i /= icol_out1 .and. i /= icol_out2 .and. i /= icol_out3 .and. &
+                    all(i /= map_canon_to_file(:))) then
+                    call logw('Unrecognized column "'//trim(tok(i))//'" found in decision table. This column will be ignored.')
                 end if
             end do
+
             header_seen = .true.
             cycle
         end if
@@ -808,23 +817,22 @@ contains
     end function keywords_requirements
 end subroutine check_keyword_accessibility
 
-pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg, irr_method, crop_id, &
-                                     & dtbl_args)
+pure subroutine fetch_dtbls_arguments(doy, gdd, h_pond, h_lyr1, h_forecast, t_rootzone, temp_avg, irr_method, crop_id, dtbl_args)
     integer,  intent(in) :: doy, irr_method, crop_id
-    real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_soil_weighted, temp_avg
+    real(rk), intent(in) :: gdd, h_pond, h_lyr1, h_forecast, t_rootzone, temp_avg
     real(rk), intent(out) :: dtbl_args(:)
 
     dtbl_args = no_value
 
-    dtbl_args(dtbl_doy)             = real(doy, rk)
-    dtbl_args(dtbl_gdd)             = gdd
-    dtbl_args(dtbl_h_pond)          = h_pond
-    dtbl_args(dtbl_h_lyr1)          = h_lyr1
-    dtbl_args(dtbl_h_forecast)      = h_forecast
-    dtbl_args(dtbl_t_rootzone) = t_soil_weighted
-    dtbl_args(dtbl_temp_avg)        = temp_avg
-    dtbl_args(dtbl_irr_method)      = real(irr_method, rk)
-    dtbl_args(dtbl_crop_id)         = real(crop_id, rk)
+    dtbl_args(dtbl_doy)        = real(doy, rk)
+    dtbl_args(dtbl_gdd)        = gdd
+    dtbl_args(dtbl_h_pond)     = h_pond
+    dtbl_args(dtbl_h_lyr1)     = h_lyr1
+    dtbl_args(dtbl_h_forecast) = h_forecast
+    dtbl_args(dtbl_t_rootzone) = t_rootzone
+    dtbl_args(dtbl_temp_avg)   = temp_avg
+    dtbl_args(dtbl_irr_method) = real(irr_method, rk)
+    dtbl_args(dtbl_crop_id)    = real(crop_id, rk)
 end subroutine
 
 pure subroutine update_arg_real(args, icol, value)

@@ -813,6 +813,7 @@ subroutine read_crop_file(parFilePath, crop)
 end subroutine read_crop_file
 
 ! Fills missing (i.e. not provided in input) van Genuchten n, m and alpha parameters.
+! Todo: this should also be able to do the opposite - filling thetas based on vg parameters
 subroutine fill_missing_soil_params(db)
     type(soil_properties_database), intent(inout) :: db(:)
     real(rk) :: t_sat, t_fc, t_res

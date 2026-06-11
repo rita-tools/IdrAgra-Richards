@@ -1,5 +1,5 @@
 #	|---------Decision parameters: HOW to perform the action?---------| |-----------Required conditions: WHEN to perform the action?-------------------------------------------------------------------------------------------------------------------|
-Action        Out1                   Out2                 Out3                    DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_soil_weighted  temp_avg  irr_method  LAI
+Action        Out1                   Out2                 Out3                    DOY                                                    GDD                  h_pond   h_lyr1       h_forecast  t_rootzone     temp_avg  irr_method  LAI
 
 #@H	Seeding depth [mm]*	N/A	N/A
 #'Sow'         '-'                    '-'                  '-'                     '>= sow_date_min AND <= sow_date_min + sow_delay_max'  '-'                  '-'      '-'          '-'         '-'              '-'       '-'         '-'
