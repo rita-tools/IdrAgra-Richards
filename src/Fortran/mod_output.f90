@@ -5,17 +5,18 @@ use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db, land_db
-use mod_technical, only: os, get_os_information
+use mod_technical, only: os, get_os_information, delimiter
 use mod_utility, only: rk, itop, ftop, check_optional_flag, itoa, ftoa, btoa, no_value_i, &
                      & lower_case, pause_and_stop
 use mod_crop, only: crop_time_series
+use mod_water_network, only: link_info
 use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_solver_trace, print_substep_bottom_diagnostics, &
         & print_hourly_storage_diagnostics, prepare_output_files, write_balance,       &
         & write_control_cell_pheno, write_control_cell_moisture,                       &
-        & write_nonconvergence_diagnostics, close_output_files
+        & write_network_link_flows, write_nonconvergence_diagnostics, close_output_files
 
 #ifndef IDRAGRA_VERSION
 #define IDRAGRA_VERSION "unknown"
@@ -41,6 +42,7 @@ type(output_file), allocatable :: files(:) ! accessible throughout the module
 
 integer :: full_balance_unit = 0
 integer, allocatable :: balance_unit_by_cell(:), pheno_unit_by_cell(:), moisture_unit_by_cell(:)
+integer, allocatable :: network_flow_unit_by_link(:)
 
 interface set_row_field
     module procedure set_row_field_int, set_row_field_real, set_row_field_string, set_row_field_logical
@@ -227,20 +229,22 @@ subroutine print_solver_trace(date, hr, step, dt_hr, i, cell, ls_iter, used_fall
     write(unit, '(A)') trim(line)
 end subroutine print_solver_trace
 
-subroutine prepare_output_files(cell_i)
+subroutine prepare_output_files(cell_i, network_links)
     type(cell_information), intent(in) :: cell_i(:)
+    type(link_info), intent(in), optional :: network_links(:)
     integer :: i
     print *, ''
     call logi('Preparing output files...')
 
     ! Sets name, columns names, path and other information for each output file
-    call gather_output_info(cell_i, files)
+    call gather_output_info(cell_i, files, network_links)
 
     ! According to simulation options decides which files need to be printed (file%enabled = .true.)
     call apply_output_policy(files, arg%verbose, arg%succint)
 
     do i = 1, size(files)
         if (.not. files(i)%is_enabled) cycle
+        call ensure_output_subfolder(files(i)%path)
         call open_output_file(i)
     end do
     call cache_output_units()
@@ -249,7 +253,7 @@ subroutine prepare_output_files(cell_i)
 end subroutine prepare_output_files
 
 subroutine cache_output_units()
-    integer :: c
+    integer :: c, link_idx
     character(len=32) :: file_name
 
     full_balance_unit = get_enabled_unit_or_zero('full_balance.csv')
@@ -271,14 +275,26 @@ subroutine cache_output_units()
         write(file_name, '("moisture_",I0,".csv")') c
         moisture_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
     end do
+
+    if (allocated(network_flow_unit_by_link)) deallocate(network_flow_unit_by_link)
+    allocate(network_flow_unit_by_link(count_network_flow_files()))
+    network_flow_unit_by_link(:) = 0
+
+    link_idx = 0
+    do c = 1, size(files)
+        if (index(trim(files(c)%name), 'network'//trim(delimiter)//'link_') /= 1) cycle
+        link_idx = link_idx + 1
+        if (files(c)%is_enabled) network_flow_unit_by_link(link_idx) = files(c)%unit
+    end do
 end subroutine cache_output_units
 
 ! Fills the file() array. Currently hardcoded, but could be read from a database in the future. Todo?
-subroutine gather_output_info(cell_i, files_list)
+subroutine gather_output_info(cell_i, files_list, network_links)
     type(cell_information), intent(in) :: cell_i(:)
     type(output_file), allocatable, intent(out) :: files_list(:)
+    type(link_info), intent(in), optional :: network_links(:)
 
-    integer :: c, j
+    integer :: c, j, link_idx
     character(len=32), allocatable :: cols(:)
     character(len=64) :: name
 
@@ -335,6 +351,14 @@ subroutine gather_output_info(cell_i, files_list)
         end if
 
     end do
+
+    if (opts%use_water_availability .and. present(network_links)) then
+        cols = [character(len=32) :: 'DoS', 'Date', 'link id', 'from node', 'to node', 'flow (m3/s)']
+        do link_idx = 1, size(network_links)
+            name = 'network' // trim(delimiter) // 'link_' // itoa(network_links(link_idx)%id) // '.csv'
+            call append_output_file_info(files_list, name, cols, is_essential=.true.)
+        end do
+    end if
 end subroutine gather_output_info
 
 subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug)
@@ -407,6 +431,23 @@ subroutine open_output_file(i)
     end do
     write(unit, '(A)') trim(columns_string)
 end subroutine open_output_file
+
+subroutine ensure_output_subfolder(file_path)
+    character(len=*), intent(in) :: file_path
+
+    character(len=150) :: folder
+    integer :: i
+
+    i = index(trim(file_path), trim(delimiter), back=.true.)
+    if (i <= len_trim(paths%out_fold)) return
+
+    folder = file_path(1:i-1)
+    if (os == "Windows" .or. os == 'W') then
+        call execute_command_line('if not exist "'//trim(folder)//'" mkdir "'//trim(folder)//'"')
+    else
+        call execute_command_line('mkdir -p "'//trim(folder)//'"')
+    end if
+end subroutine ensure_output_subfolder
 
 logical function ask_retry_open_output(path, iomsg) result(should_retry)
     character(len=*), intent(in) :: path, iomsg
@@ -558,6 +599,33 @@ subroutine write_control_cell_moisture(dos, date, soil)
     end do
 end subroutine write_control_cell_moisture
 
+subroutine write_network_link_flows(dos, date, links, q_link_flow)
+    integer, intent(in) :: dos
+    character(len=10), intent(in) :: date
+    type(link_info), intent(in) :: links(:)
+    real(rk), intent(in) :: q_link_flow(:)
+
+    integer :: link_idx, unit, field_n
+    character(len=32) :: val(6)
+
+    if (.not. allocated(network_flow_unit_by_link)) return
+
+    do link_idx = 1, min(size(links), size(q_link_flow), size(network_flow_unit_by_link))
+        unit = network_flow_unit_by_link(link_idx)
+        if (unit == 0) cycle
+
+        field_n = 0
+        call set_row_field(val, field_n, dos)
+        call set_row_field(val, field_n, date)
+        call set_row_field(val, field_n, links(link_idx)%id)
+        call set_row_field(val, field_n, links(link_idx)%from_node)
+        call set_row_field(val, field_n, links(link_idx)%to_node)
+        call set_row_field(val, field_n, q_link_flow(link_idx))
+
+        call write_row_to_unit(unit, val(1:field_n))
+    end do
+end subroutine write_network_link_flows
+
 subroutine write_nonconvergence_diagnostics(nonconvergence_counts, cell_hour_counts)
     integer(kind=8), intent(in) :: nonconvergence_counts(:), cell_hour_counts(:)
     integer :: cell
@@ -643,6 +711,15 @@ function get_enabled_unit_or_zero(file_name) result(unit)
     end do
 end function get_enabled_unit_or_zero
 
+function count_network_flow_files() result(n)
+    integer :: n, i
+
+    n = 0
+    do i = 1, size(files)
+        if (index(trim(files(i)%name), 'network'//trim(delimiter)//'link_') == 1) n = n + 1
+    end do
+end function count_network_flow_files
+
 subroutine close_output_files()
     integer :: i
     do i = 1, size(files)
@@ -652,6 +729,7 @@ subroutine close_output_files()
     if (allocated(balance_unit_by_cell)) deallocate(balance_unit_by_cell)
     if (allocated(pheno_unit_by_cell)) deallocate(pheno_unit_by_cell)
     if (allocated(moisture_unit_by_cell)) deallocate(moisture_unit_by_cell)
+    if (allocated(network_flow_unit_by_link)) deallocate(network_flow_unit_by_link)
 end subroutine close_output_files
 
 end module mod_output

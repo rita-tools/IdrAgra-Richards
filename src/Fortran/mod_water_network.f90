@@ -8,13 +8,15 @@ use mod_technical, only: delimiter
 implicit none
 private
 public :: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns, build_network_adjacency, &
-        & build_irrigation_units, find_parallelization_order, compute_irrigation_supply, get_iu_turn_status
+        & build_irrigation_units, find_parallelization_order, get_iu_supply, compute_network_link_flows,          &
+        & get_turn_status
 
 integer, parameter :: measured_source = 1
 integer, parameter :: private_well    = 2
 integer, parameter :: collective_well = 3
 integer, parameter :: junction        = 4
 integer, parameter :: irrigation_unit = 5
+real(rk), parameter :: seconds_per_day = 86400._rk
 
 type node_info
     integer :: id = 0
@@ -125,28 +127,22 @@ subroutine import_iu_turns(irr_units)
     call logi('Irrigation-unit turns successfully imported.')
 end subroutine import_iu_turns
 
-subroutine get_iu_turn_status(irr_units, day, turn_allowed)
-    type(irrigation_unit_info), intent(in) :: irr_units(:)
+logical function get_turn_status(irr_unit, day) result(turn_allowed)
+    type(irrigation_unit_info), intent(in) :: irr_unit
     integer, intent(in) :: day
-    logical, allocatable, intent(out) :: turn_allowed(:)
 
-    integer :: iu_idx
-
-    allocate(turn_allowed(size(irr_units)))
     turn_allowed = .true.
 
     if (.not. opts%use_irrigation_turns) return
 
-    do iu_idx = 1, size(irr_units)
-        if (.not. allocated(irr_units(iu_idx)%turn_active)) then
-            turn_allowed(iu_idx) = .false.
-        else if (day < 1 .or. day > size(irr_units(iu_idx)%turn_active)) then
-            turn_allowed(iu_idx) = .false.
-        else
-            turn_allowed(iu_idx) = irr_units(iu_idx)%turn_active(day)
-        end if
-    end do
-end subroutine get_iu_turn_status
+    if (.not. allocated(irr_unit%turn_active)) then
+        turn_allowed = .false.
+    else if (day < 1 .or. day > size(irr_unit%turn_active)) then
+        turn_allowed = .false.
+    else
+        turn_allowed = irr_unit%turn_active(day)
+    end if
+end function get_turn_status
 
 subroutine build_network_adjacency(nodes, links)
     type(node_info), allocatable, intent(inout) :: nodes(:)
@@ -371,92 +367,115 @@ subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_s
     level_end = end_tmp(1:level_n)
 end subroutine find_parallelization_order
 
-! Routes measured/source-node discharge through non-IU nodes and reports supply reaching IU nodes.
-subroutine compute_irrigation_supply(nodes, links, irr_units, day, q_supply)
+! Computes the water available to one IU by walking upstream through the network.
+function get_iu_supply(nodes, links, irr_units, iu_idx, day, iu_supply_m3) result(supply_m3)
+    type(node_info), allocatable, intent(in) :: nodes(:)
+    type(link_info), allocatable, intent(in) :: links(:)
+    type(irrigation_unit_info), intent(in) :: irr_units(:)
+    integer, intent(in) :: iu_idx
+    integer, intent(in) :: day
+    real(rk), intent(in) :: iu_supply_m3(:)
+    real(rk) :: supply_m3
+
+    logical, allocatable :: visited_nodes(:)
+    integer :: link_idx, from_idx
+
+    supply_m3 = 0._rk
+    if (.not. allocated(nodes)) return
+    if (.not. allocated(links)) return
+    if (iu_idx < 1 .or. iu_idx > size(irr_units)) return
+    if (.not. allocated(irr_units(iu_idx)%incoming_links)) return
+
+    call validate_links(nodes, links)
+
+    allocate(visited_nodes(size(nodes)))
+    do link_idx = 1, size(irr_units(iu_idx)%incoming_links) ! Loops over all links pointing to this IU node
+        visited_nodes = .false.
+        from_idx = find_node_index(nodes, links(irr_units(iu_idx)%incoming_links(link_idx))%from_node)
+        supply_m3 = supply_m3 + node_available_m3(nodes, links, irr_units, from_idx, day, iu_supply_m3, visited_nodes) * &
+                              & links(irr_units(iu_idx)%incoming_links(link_idx))%share                                * &
+                              & links(irr_units(iu_idx)%incoming_links(link_idx))%efficiency
+    end do
+end function get_iu_supply
+
+! Reconstructs daily link flows for output from source flows and final IU leftovers.
+subroutine compute_network_link_flows(nodes, links, irr_units, day, iu_supply_m3, q_link_flow)
     type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
     type(irrigation_unit_info), intent(in) :: irr_units(:)
     integer, intent(in) :: day
-    real(rk), allocatable, intent(out) :: q_supply(:)
+    real(rk), intent(in) :: iu_supply_m3(:)
+    real(rk), allocatable, intent(out) :: q_link_flow(:)
 
-    real(rk), allocatable :: q_node(:)
-    integer, allocatable :: indegree(:), queue(:)
-    integer :: i, link_idx, from_idx, to_idx, iu_idx, head, tail, processed, non_iu_count
-    real(rk) :: q_link
+    logical, allocatable :: visited_nodes(:)
+    integer :: link_idx, from_idx
 
-    allocate(q_supply(size(irr_units)))
-    q_supply = 0._rk
+    if (allocated(links)) then
+        allocate(q_link_flow(size(links)))
+    else
+        allocate(q_link_flow(0))
+    end if
+    q_link_flow = 0._rk
 
     if (.not. allocated(nodes)) return
     if (.not. allocated(links)) return
 
     call validate_links(nodes, links)
 
-    allocate(q_node(size(nodes))); q_node = 0._rk
-    allocate(indegree(size(nodes))); indegree = 0
-    allocate(queue(size(nodes)))
-
-    do i = 1, size(nodes)
-        if (.not. allocated(nodes(i)%discharge)) cycle
-        if (day < 1 .or. day > size(nodes(i)%discharge)) cycle
-        q_node(i) = nodes(i)%discharge(day)
-    end do
-
+    allocate(visited_nodes(size(nodes)))
     do link_idx = 1, size(links)
+        visited_nodes = .false.
         from_idx = find_node_index(nodes, links(link_idx)%from_node)
-        to_idx = find_node_index(nodes, links(link_idx)%to_node)
-        if (nodes(from_idx)%kind == irrigation_unit) cycle
-        if (nodes(to_idx)%kind == irrigation_unit) cycle
-        indegree(to_idx) = indegree(to_idx) + 1
+        q_link_flow(link_idx) = node_available_m3(nodes, links, irr_units, from_idx, day, iu_supply_m3, visited_nodes) * &
+                              & links(link_idx)%share * links(link_idx)%efficiency / seconds_per_day
     end do
+end subroutine compute_network_link_flows
 
-    head = 1
-    tail = 0
-    non_iu_count = 0
-    do i = 1, size(nodes)
-        if (nodes(i)%kind == irrigation_unit) cycle
-        non_iu_count = non_iu_count + 1
-        if (indegree(i) == 0) then
-            tail = tail + 1
-            queue(tail) = i
-        end if
-    end do
+recursive function node_available_m3(nodes, links, irr_units, node_idx, day, iu_supply_m3, visited_nodes) result(available_m3)
+    type(node_info), intent(in) :: nodes(:)
+    type(link_info), intent(in) :: links(:)
+    type(irrigation_unit_info), intent(in) :: irr_units(:)
+    integer, intent(in) :: node_idx, day
+    real(rk), intent(in) :: iu_supply_m3(:)
+    logical, intent(inout) :: visited_nodes(:)
+    real(rk) :: available_m3
 
-    processed = 0
-    do while (head <= tail)
-        from_idx = queue(head)
-        head = head + 1
-        processed = processed + 1
+    integer :: link_idx, from_idx, iu_idx
 
-        do link_idx = 1, size(links)
-            if (links(link_idx)%from_node /= nodes(from_idx)%id) cycle
-            to_idx = find_node_index(nodes, links(link_idx)%to_node)
+    available_m3 = 0._rk
+    if (node_idx < 1 .or. node_idx > size(nodes)) return
 
-            q_link = q_node(from_idx) * links(link_idx)%share * links(link_idx)%efficiency
-            if (nodes(to_idx)%kind == irrigation_unit) then
-                iu_idx = find_iu_index(irr_units, nodes(to_idx)%id)
-                if (iu_idx > 0) then
-                    q_supply(iu_idx) = q_supply(iu_idx) + q_link
-                else
-                    call logw('Water-network link points to irrigation-unit node '//itoa(nodes(to_idx)%id)//&
-                            &', but no matching simulation IU was found. Ignoring supplied water.')
-                end if
-            else
-                q_node(to_idx) = q_node(to_idx) + q_link
-                indegree(to_idx) = indegree(to_idx) - 1
-                if (indegree(to_idx) == 0) then
-                    tail = tail + 1
-                    queue(tail) = to_idx
-                end if
-            end if
-        end do
-    end do
-
-    if (processed < non_iu_count) then
-        call loge('Water-network links contain a cycle among non-IU nodes. Cannot route source discharge safely.')
+    if (visited_nodes(node_idx)) then
+        call loge('Water-network links contain a cycle. Cannot route source discharge safely.')
         call pause_and_stop
     end if
-end subroutine compute_irrigation_supply
+    visited_nodes(node_idx) = .true.
+
+    if (nodes(node_idx)%kind == irrigation_unit) then
+        iu_idx = find_iu_index(irr_units, nodes(node_idx)%id)
+        if (iu_idx > 0 .and. iu_idx <= size(iu_supply_m3)) available_m3 = iu_supply_m3(iu_idx)
+        visited_nodes(node_idx) = .false.
+        return
+    end if
+
+    if (allocated(nodes(node_idx)%discharge)) then
+        if (day >= 1 .and. day <= size(nodes(node_idx)%discharge)) then
+            available_m3 = available_m3 + nodes(node_idx)%discharge(day) * seconds_per_day
+        end if
+    end if
+
+    if (allocated(nodes(node_idx)%incoming_links)) then
+        do link_idx = 1, size(nodes(node_idx)%incoming_links)
+            from_idx = find_node_index(nodes, links(nodes(node_idx)%incoming_links(link_idx))%from_node)
+            available_m3 = available_m3 + node_available_m3(nodes, links, irr_units, from_idx, day, iu_supply_m3, &
+                                                         & visited_nodes) *                                      &
+                                      & links(nodes(node_idx)%incoming_links(link_idx))%share *                   &
+                                      & links(nodes(node_idx)%incoming_links(link_idx))%efficiency
+        end do
+    end if
+
+    visited_nodes(node_idx) = .false.
+end function node_available_m3
 
 subroutine build_iu_dependency_edges(nodes, links, irr_units, edge)
     type(node_info), allocatable, intent(in) :: nodes(:)

@@ -812,46 +812,46 @@ subroutine read_crop_file(parFilePath, crop)
 
 end subroutine read_crop_file
 
-! Fills missing (i.e. not provided in input) van Genuchten n, m and alpha parameters.
-! Todo: this should also be able to do the opposite - filling thetas based on vg parameters
+! Fills missing soil hydraulic parameters from one explicit source per layer.
 subroutine fill_missing_soil_params(db)
     type(soil_properties_database), intent(inout) :: db(:)
-    real(rk) :: t_sat, t_fc, t_res
-    real(rk) :: se_fc, psi_fc_mm
+    real(rk) :: psi_fc_mm, psi_wp_mm
     integer  :: p, ly, n_done, m_done, a_done
+    integer  :: fc_done, wp_done
+    integer  :: theta_source_done, vg_source_done, both_done
     real(rk), parameter :: g_mps2 = 9.80665_rk
+    logical :: theta_complete, vg_complete
 
     n_done = 0; m_done = 0; a_done = 0
+    fc_done = 0; wp_done = 0
+    theta_source_done = 0; vg_source_done = 0; both_done = 0
 
-    ! 33 kPa expressed as water head in mm: 1 kPa = (1000/g) mm
+    ! kPa expressed as water head in mm: 1 kPa = (1000/g) mm
     psi_fc_mm = 33._rk * (1000._rk / g_mps2)
+    psi_wp_mm = 1500._rk * (1000._rk / g_mps2)
 
     do p = 1, size(db)
         if (db(p)%id == 0) cycle ! Empty entry (remember that size(db) can be higher than the actual number of profiles)
 
         do ly = 1, db(p)%num_layers
-            t_sat = db(p)%t_sat(ly)
-            t_fc  = db(p)%t_fc(ly)
-            t_res = db(p)%t_res(ly)
+            theta_complete = theta_set_is_complete(db(p), ly)
+            vg_complete = vg_set_is_complete(db(p), ly)
 
-            ! n is basically needed; here we just assign a reference value which is better than nothing but not recommended
-            if (db(p)%vg(ly)%n == no_value) then
-                db(p)%vg(ly)%n = 1.56 ! reference value for loam soil
-                n_done = n_done + 1
+            if (theta_complete .and. vg_complete) then
+                call ensure_vg_m(db(p), ly, m_done)
+                call overwrite_fc_wp_from_vg(db(p), ly, psi_fc_mm, psi_wp_mm, fc_done, wp_done)
+                both_done = both_done + 1
+                vg_source_done = vg_source_done + 1
+            else if (vg_complete) then
+                call ensure_vg_m(db(p), ly, m_done)
+                call overwrite_fc_wp_from_vg(db(p), ly, psi_fc_mm, psi_wp_mm, fc_done, wp_done)
+                vg_source_done = vg_source_done + 1
+            else if (theta_complete) then
+                call fill_missing_vg_values(db(p), ly, psi_fc_mm, n_done, m_done, a_done)
+                theta_source_done = theta_source_done + 1
             end if
 
-            ! m = 1 - 1/n
-            if (db(p)%vg(ly)%m == no_value) then
-                db(p)%vg(ly)%m = 1._rk - 1._rk / db(p)%vg(ly)%n
-                m_done = m_done + 1
-            end if
-
-            ! alpha from FC point (33 kPa)
-            if (db(p)%vg(ly)%a == no_value) then
-                se_fc = (t_fc - t_res) / (t_sat - t_res)
-                db(p)%vg(ly)%a = ((se_fc**(-1._rk / db(p)%vg(ly)%m) - 1._rk) ** ( 1._rk / db(p)%vg(ly)%n)) / psi_fc_mm
-                a_done = a_done + 1
-            end if
+            call require_complete_soil_layer(db(p), ly)
         end do
 
         db(p)%tew = max(0._rk, (db(p)%t_fc(1) - max(0.5_rk * db(p)%t_wp(1), db(p)%t_res(1))) * db(p)%thickness(1))
@@ -859,14 +859,124 @@ subroutine fill_missing_soil_params(db)
     end do
 
     if (arg%verbose) then
+        if (theta_source_done > 0) call logi('Used complete theta values as the source for '//itop(theta_source_done)//&
+            &' soil layers and filled missing van Genuchten parameters.')
+        if (vg_source_done > 0) call logi('Used van Genuchten alpha and n as the source for '//itop(vg_source_done)//&
+            &' soil layers and filled missing theta values.')
         if (n_done > 0) call logw('Assigned a generic van Genuchten "n" parameter for '//itop(n_done)//&
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
         if (m_done > 0) call logi('Calculated van Genuchten "m" for '//itop(m_done)//&
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
         if (a_done > 0) call logi('Calculated van Genuchten "alpha" for '//itop(a_done)//&
             &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
+        if (fc_done > 0) call logi('Calculated theta at field capacity for '//itop(fc_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
+        if (wp_done > 0) call logi('Calculated theta at wilting point for '//itop(wp_done)//&
+            &' soil layers (no input data was found for these layers in '//trim(paths%soil_db)//').')
     end if
+
+    if (both_done > 0) call logw('Both complete theta values and van Genuchten alpha+n were provided for '//&
+        & itop(both_done)//' soil layers in '//trim(paths%soil_db)//'. IdrAgra used t_res+t_sat+alpha+n &
+        &as the source and recalculated t_fc and t_wp.')
 end subroutine fill_missing_soil_params
+
+subroutine fill_missing_vg_values(profile, ly, psi_fc_mm, n_done, m_done, a_done)
+    type(soil_properties_database), intent(inout) :: profile
+    integer, intent(in) :: ly
+    real(rk), intent(in) :: psi_fc_mm
+    integer, intent(inout) :: n_done, m_done, a_done
+    real(rk) :: se_fc
+
+    if (profile%vg(ly)%n == no_value) then
+        profile%vg(ly)%n = 1.56_rk ! reference value for loam soil
+        n_done = n_done + 1
+    end if
+
+    call ensure_vg_m(profile, ly, m_done)
+
+    if (profile%vg(ly)%a == no_value .and. profile%t_sat(ly) /= profile%t_res(ly)) then
+        se_fc = (profile%t_fc(ly) - profile%t_res(ly)) / (profile%t_sat(ly) - profile%t_res(ly))
+        if (se_fc > 0._rk .and. se_fc < 1._rk) then
+            profile%vg(ly)%a = ((se_fc**(-1._rk / profile%vg(ly)%m) - 1._rk) ** &
+                              & (1._rk / profile%vg(ly)%n)) / psi_fc_mm
+            a_done = a_done + 1
+        end if
+    end if
+end subroutine fill_missing_vg_values
+
+subroutine ensure_vg_m(profile, ly, m_done)
+    type(soil_properties_database), intent(inout) :: profile
+    integer, intent(in) :: ly
+    integer, intent(inout) :: m_done
+
+    if (profile%vg(ly)%m == no_value) then
+        profile%vg(ly)%m = 1._rk - 1._rk / profile%vg(ly)%n
+        m_done = m_done + 1
+    end if
+end subroutine ensure_vg_m
+
+subroutine overwrite_fc_wp_from_vg(profile, ly, psi_fc_mm, psi_wp_mm, fc_done, wp_done)
+    type(soil_properties_database), intent(inout) :: profile
+    integer, intent(in) :: ly
+    real(rk), intent(in) :: psi_fc_mm, psi_wp_mm
+    integer, intent(inout) :: fc_done, wp_done
+    real(rk) :: se_fc, se_wp
+
+    se_fc = vg_effective_saturation(profile%vg(ly)%a, profile%vg(ly)%n, profile%vg(ly)%m, psi_fc_mm)
+    se_wp = vg_effective_saturation(profile%vg(ly)%a, profile%vg(ly)%n, profile%vg(ly)%m, psi_wp_mm)
+
+    profile%t_fc(ly) = theta_from_effective_saturation(profile%t_sat(ly), profile%t_res(ly), se_fc)
+    profile%t_wp(ly) = theta_from_effective_saturation(profile%t_sat(ly), profile%t_res(ly), se_wp)
+    fc_done = fc_done + 1
+    wp_done = wp_done + 1
+end subroutine overwrite_fc_wp_from_vg
+
+pure real(rk) function vg_effective_saturation(alpha, n, m, psi_mm)
+    real(rk), intent(in) :: alpha, n, m, psi_mm
+    vg_effective_saturation = (1._rk + (alpha * psi_mm)**n)**(-m)
+end function vg_effective_saturation
+
+pure real(rk) function theta_from_effective_saturation(t_sat, t_res, se)
+    real(rk), intent(in) :: t_sat, t_res, se
+    theta_from_effective_saturation = t_res + se * (t_sat - t_res)
+end function theta_from_effective_saturation
+
+pure logical function theta_set_is_complete(profile, ly)
+    type(soil_properties_database), intent(in) :: profile
+    integer, intent(in) :: ly
+
+    theta_set_is_complete = profile%t_sat(ly) /= no_value .and. profile%t_fc(ly) /= no_value .and. &
+                          & profile%t_wp(ly) /= no_value .and. profile%t_res(ly) /= no_value
+end function theta_set_is_complete
+
+pure logical function vg_set_is_complete(profile, ly)
+    type(soil_properties_database), intent(in) :: profile
+    integer, intent(in) :: ly
+
+    vg_set_is_complete = profile%t_sat(ly) /= no_value .and. profile%t_res(ly) /= no_value .and. &
+                       & profile%vg(ly)%a /= no_value .and. profile%vg(ly)%n /= no_value
+end function vg_set_is_complete
+
+subroutine require_complete_soil_layer(profile, ly)
+    type(soil_properties_database), intent(in) :: profile
+    integer, intent(in) :: ly
+
+    if (profile%t_sat(ly) /= no_value .and. profile%t_fc(ly) /= no_value .and. &
+        profile%t_wp(ly) /= no_value .and. profile%t_res(ly) /= no_value .and. &
+        profile%vg(ly)%n /= no_value .and. profile%vg(ly)%m /= no_value .and. &
+        profile%vg(ly)%a /= no_value) return
+
+    if (profile%vg(ly)%a /= no_value .and. profile%vg(ly)%n /= no_value .and. .not. vg_set_is_complete(profile, ly)) then
+        call loge('Could not infer all theta values for soil id'//itop(profile%id)//', layer'//itop(ly)//&
+            &'. Alpha and n define the van Genuchten curve shape, but t_sat and t_res are still needed as endpoints. &
+            &Provide either t_res+t_sat+alpha+n or t_res+t_sat+t_wp+t_fc in '//trim(paths%soil_db)//'.')
+    else
+        call loge('Could not infer all soil hydraulic parameters for soil id'//itop(profile%id)//&
+            &', layer'//itop(ly)//'. Provide either t_res+t_sat+alpha+n or t_res+t_sat+t_wp+t_fc in '//&
+            & trim(paths%soil_db)//'.')
+    end if
+    call pause_and_stop
+end subroutine require_complete_soil_layer
 
 subroutine initialize_soil_geometry_cache(db)
     type(soil_properties_database), intent(inout) :: db(:)

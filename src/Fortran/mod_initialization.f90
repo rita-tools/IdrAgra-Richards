@@ -7,6 +7,7 @@ use mod_settings, only: opts, pars, paths, arg
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens
 use mod_weather, only: weather_time_series
+use mod_water_network, only: node_info, irrigation_unit_info
 implicit none
 private
 public :: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
@@ -172,10 +173,12 @@ subroutine set_initial_moisture_condition(soil_stat, cells)
     end do
 end subroutine set_initial_moisture_condition
 
-subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts)
+subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts, water_nodes, irrigation_units)
     type(weather_time_series), intent(inout) :: weather_ts
     type(crop_time_series), intent(inout) :: crop_ts
     real(rk), allocatable, intent(inout) :: wtable_ts(:,:)
+    type(node_info), allocatable, intent(inout), optional :: water_nodes(:)
+    type(irrigation_unit_info), allocatable, intent(inout), optional :: irrigation_units(:)
     integer :: pad
 
     pad = opts%warmup_days
@@ -204,7 +207,51 @@ subroutine pad_data_for_warmup(weather_ts, crop_ts, wtable_ts)
         call pad_2d(wtable_ts, pad)
     end if
 
+    if (present(water_nodes)) call pad_measured_source_flows(water_nodes, pad)
+    if (present(irrigation_units)) call pad_irrigation_unit_turns(irrigation_units, pad)
+
     call logi('Padding complete!')
 end subroutine pad_data_for_warmup
+
+subroutine pad_measured_source_flows(water_nodes, pad)
+    type(node_info), allocatable, intent(inout) :: water_nodes(:)
+    integer, intent(in) :: pad
+
+    real(rk), allocatable :: flow_ts(:,:)
+    integer :: node_idx
+
+    if (.not. allocated(water_nodes)) return
+
+    do node_idx = 1, size(water_nodes)
+        if (.not. allocated(water_nodes(node_idx)%discharge)) cycle
+
+        allocate(flow_ts(1, size(water_nodes(node_idx)%discharge)))
+        flow_ts(1, :) = water_nodes(node_idx)%discharge
+        call pad_2d(flow_ts, pad)
+        water_nodes(node_idx)%discharge = flow_ts(1, :)
+        deallocate(flow_ts)
+    end do
+end subroutine pad_measured_source_flows
+
+subroutine pad_irrigation_unit_turns(irrigation_units, pad)
+    type(irrigation_unit_info), allocatable, intent(inout) :: irrigation_units(:)
+    integer, intent(in) :: pad
+
+    logical, allocatable :: turn_ts(:,:)
+    integer :: iu_idx
+
+    if (.not. allocated(irrigation_units)) return
+    if (.not. opts%use_irrigation_turns) return
+
+    do iu_idx = 1, size(irrigation_units)
+        if (.not. allocated(irrigation_units(iu_idx)%turn_active)) cycle
+
+        allocate(turn_ts(1, size(irrigation_units(iu_idx)%turn_active)))
+        turn_ts(1, :) = irrigation_units(iu_idx)%turn_active
+        call pad_2d(turn_ts, pad)
+        irrigation_units(iu_idx)%turn_active = turn_ts(1, :)
+        deallocate(turn_ts)
+    end do
+end subroutine pad_irrigation_unit_turns
 
 end module mod_initialization

@@ -11,18 +11,20 @@ public :: calc_daily_irrigation, constrain_irrigation_request
 
 contains
 
-subroutine calc_daily_irrigation(wind, hum_min, h_et0,                             &!<--weather
-                                & c_id, height, kc_b,                              &!<--crop
-                                & s_id, et_frac, h_lyr, k_expl, fw,                &!<--soil
-                                & sim_mode, method, date, cell, dtbl_args, h_pond, &!<--other
-                                & h_irr, kc_max, p_raw, fe                         )!<--outputs
+subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
+                                & c_id, height, kc_b,                               &!<--crop
+                                & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
+                                & sim_mode, method, date, cell, dtbl_args, h_pond,  &!<--other
+                                & area_m2, iu_supply_m3,                            &!<--distribution
+                                & h_irr, kc_max, p_raw, fe                          )!<--outputs
     integer, intent(in) :: sim_mode, method, c_id, s_id, cell
-    real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw
+    real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw, area_m2
     character(len=10), intent(in) :: date
     real(rk), intent(inout) :: h_pond
+    real(rk), intent(inout) :: iu_supply_m3
     real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
-    real(rk) :: t_target, h_pond_target, few
+    real(rk) :: t_target, h_pond_target, few, demanded_m3
     logical :: irrigating
 
     ! Calculates always needed variables
@@ -31,8 +33,8 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     few = min(fe, fw) ! note that, here, fw refers to the day before
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
-    ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
-    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0) then
+    ! Leaves the subroutine if crop doesn't allow irrigation, simulating in no-irrigation mode, IU doesn't have any supply
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. iu_supply_m3 <= 0._rk) then
         h_irr = 0._rk
         return
     end if
@@ -69,7 +71,14 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     end if
 
     ! corrects for irrigation efficiency
-    h_irr = merge(h_irr / irr_db(method)%eff, h_irr, method /= 4) ! todo: temporary no efficiency correction for method 4 (flood irrigation)
+    h_irr = h_irr / irr_db(method)%eff
+
+    ! Constrains based on available water supply
+    if (opts%use_water_availability) then
+        demanded_m3 = min(h_irr * area_m2 / 1000._rk, iu_supply_m3)
+        iu_supply_m3 = iu_supply_m3 - demanded_m3
+        h_irr = demanded_m3 * 1000._rk / area_m2
+    end if
 
 end subroutine calc_daily_irrigation
 

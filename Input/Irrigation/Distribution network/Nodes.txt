@@ -1,4 +1,4 @@
-# comment line!
+# 1=fonte, 2=pozzo privato, 3=pozzo consortile, 4=giuntura, 5=IU
 id	kind
 1	1
 2	4
