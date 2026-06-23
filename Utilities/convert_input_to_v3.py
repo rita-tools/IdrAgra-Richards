@@ -1,0 +1,1094 @@
+#!/usr/bin/env python3
+"""
+Convert an IdrAgra v2 input folder into a v3-style Input folder.
+
+This is a best-effort converter built from the provided v2/v3 examples and
+conversion notes. It intentionally avoids using v2 CropCoef time-series outputs;
+v3 imports static crop parameter files instead.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import zipfile
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+NODATA_DEFAULT = -9999.0
+
+
+def read_text(path: Path) -> str:
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return path.read_text(encoding=enc)
+        except UnicodeDecodeError:
+            continue
+    return path.read_text(errors="replace")
+
+
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def clean_value(value: str) -> str:
+    value = value.split("#", 1)[0].strip()
+    if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
+        value = value[1:-1]
+    return value.strip()
+
+
+def parse_key_values(path: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    if not path.exists():
+        return out
+    for line in read_text(path).splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if key:
+            out[key] = clean_value(value)
+    return out
+
+
+def bool_from_tf(value: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    return str(value).strip().upper() in {"T", "TRUE", "1", "YES", "Y"}
+
+
+def norm_rel_path(value: str) -> Path:
+    value = clean_value(value).replace("\\", "/")
+    return Path(value)
+
+
+def fmt_num(value) -> str:
+    if value is None:
+        return "*"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "*"
+        if abs(value - round(value)) < 1e-10:
+            return str(int(round(value)))
+        return ("%.10g" % value)
+    return str(value)
+
+
+def parse_float(value: str, default: Optional[float] = None) -> Optional[float]:
+    try:
+        return float(str(value).strip())
+    except Exception:
+        return default
+
+
+def parse_int(value: str, default: Optional[int] = None) -> Optional[int]:
+    try:
+        return int(float(str(value).strip()))
+    except Exception:
+        return default
+
+
+class AscGrid:
+    def __init__(self, path: Path, header: Dict[str, float], values: List[float]):
+        self.path = path
+        self.header = header
+        self.values = values
+        self.ncols = int(header.get("ncols", 0))
+        self.nrows = int(header.get("nrows", 0))
+        self.nodata = float(header.get("nodata_value", NODATA_DEFAULT))
+
+    def is_nodata(self, value: float) -> bool:
+        return math.isnan(value) or abs(value - self.nodata) < 1e-9
+
+    def center_xy(self, flat_index: int) -> Tuple[float, float]:
+        row = flat_index // self.ncols
+        col = flat_index % self.ncols
+        xll = self.header.get("xllcorner", self.header.get("xllcenter", 0.0))
+        yll = self.header.get("yllcorner", self.header.get("yllcenter", 0.0))
+        cellsize = self.header.get("cellsize", 1.0)
+        x = xll + (col + 0.5) * cellsize
+        y = yll + (self.nrows - row - 0.5) * cellsize
+        return x, y
+
+
+def read_asc(path: Path) -> AscGrid:
+    lines = read_text(path).splitlines()
+    header: Dict[str, float] = {}
+    data_start = 0
+    for i, line in enumerate(lines):
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[0].lower() in {
+            "ncols", "nrows", "xllcorner", "yllcorner", "xllcenter", "yllcenter", "cellsize", "nodata_value"
+        }:
+            try:
+                header[parts[0].lower()] = float(parts[1])
+            except ValueError:
+                pass
+            data_start = i + 1
+        elif header:
+            data_start = i
+            break
+    values: List[float] = []
+    for line in lines[data_start:]:
+        for part in line.strip().split():
+            try:
+                values.append(float(part))
+            except ValueError:
+                values.append(float("nan"))
+    expected = int(header.get("ncols", 0) * header.get("nrows", 0))
+    if expected and len(values) != expected:
+        raise ValueError(f"{path}: expected {expected} raster values, found {len(values)}")
+    return AscGrid(path, header, values)
+
+
+def find_existing(root: Path, *names: str) -> Optional[Path]:
+    for name in names:
+        p = root / name
+        if p.exists():
+            return p
+    return None
+
+
+def parse_v2_table(path: Path, start_token: str = "table", end_token: str = "endtable") -> List[List[str]]:
+    rows: List[List[str]] = []
+    in_table = False
+    for raw in read_text(path).splitlines():
+        line_no_comment = raw.split("#", 1)[0].strip()
+        if not line_no_comment:
+            continue
+        low = line_no_comment.lower().replace(" ", "")
+        if low.startswith(start_token.lower()) or low.startswith((start_token + "=").lower()):
+            in_table = True
+            continue
+        if low.startswith(end_token.lower()) or low.startswith((end_token + "=").lower()):
+            break
+        if in_table:
+            rows.append(line_no_comment.split())
+    return rows
+
+
+def parse_control_cells(path: Path) -> List[str]:
+    if not path.exists():
+        return []
+    rows = parse_v2_table(path)
+    out: List[str] = []
+    for row in rows:
+        if not row or row[0].lower() == "id":
+            continue
+        out.append(row[0])
+    return out
+
+
+def parse_date_dmy(text: str) -> dt.date:
+    return dt.datetime.strptime(text.strip(), "%d/%m/%Y").date()
+
+
+def doy_to_date(year: int, doy: int) -> dt.date:
+    return dt.date(year, 1, 1) + dt.timedelta(days=max(1, doy) - 1)
+
+
+def date_range(start: dt.date, end: dt.date) -> List[dt.date]:
+    days = (end - start).days
+    if days < 0:
+        raise ValueError(f"Invalid date range {start} to {end}")
+    return [start + dt.timedelta(days=i) for i in range(days + 1)]
+
+
+class Station:
+    def __init__(self, station_id: int, file_name: str, path: Path, x: Optional[float], y: Optional[float]):
+        self.station_id = station_id
+        self.file_name = file_name
+        self.path = path
+        self.x = x
+        self.y = y
+        self.lat: Optional[float] = None
+        self.alt: Optional[float] = None
+        self.start: Optional[dt.date] = None
+        self.end: Optional[dt.date] = None
+        self.columns: List[str] = []
+        self.rows_by_date: Dict[dt.date, Dict[str, float]] = {}
+
+
+def parse_station_file(path: Path, fallback_id: Optional[int] = None) -> Tuple[int, Optional[float], Optional[float], dt.date, dt.date, List[str], Dict[dt.date, Dict[str, float]]]:
+    lines = [ln for ln in read_text(path).splitlines() if ln.strip()]
+    if len(lines) < 5:
+        raise ValueError(f"Weather station file is too short: {path}")
+
+    station_id = fallback_id
+    m_id = re.search(r"(?:Id\s*stazione|station)\s*:\s*(\d+)", lines[0], flags=re.I)
+    if m_id:
+        station_id = int(m_id.group(1))
+    if station_id is None:
+        m_name = re.search(r"(\d+)", path.stem)
+        if not m_name:
+            raise ValueError(f"Cannot determine station id for {path}")
+        station_id = int(m_name.group(1))
+
+    lat_alt = [parse_float(x) for x in lines[1].split()[:2]]
+    lat = lat_alt[0] if len(lat_alt) > 0 else None
+    alt = lat_alt[1] if len(lat_alt) > 1 else None
+
+    m_dates = re.search(r"(\d{2}/\d{2}/\d{4})\s*[-]+>\s*(\d{2}/\d{2}/\d{4})", lines[2])
+    if not m_dates:
+        raise ValueError(f"Cannot parse date range in {path}: {lines[2]}")
+    start = parse_date_dmy(m_dates.group(1))
+    end = parse_date_dmy(m_dates.group(2))
+    columns = lines[3].split()
+    dates = date_range(start, end)
+    data_lines = lines[4:]
+    if len(data_lines) < len(dates):
+        raise ValueError(f"{path}: expected at least {len(dates)} data rows, found {len(data_lines)}")
+    rows_by_date: Dict[dt.date, Dict[str, float]] = {}
+    for d, raw in zip(dates, data_lines):
+        parts = raw.split()
+        if len(parts) < len(columns):
+            raise ValueError(f"{path}: too few values on {d}: {raw}")
+        rows_by_date[d] = {col: float(val) for col, val in zip(columns, parts)}
+    return station_id, lat, alt, start, end, columns, rows_by_date
+
+
+def parse_weather_stations(path: Path, meteo_path: Path) -> Dict[int, Station]:
+    rows = parse_v2_table(path, start_token="table", end_token="endtable")
+    stations: Dict[int, Station] = {}
+    for row in rows:
+        if not row or row[0].lower() in {"sar.dat", "filename", "file", "station"}:
+            continue
+        file_name = row[0]
+        x = parse_float(row[1]) if len(row) > 1 else None
+        y = parse_float(row[2]) if len(row) > 2 else None
+        fallback_id = parse_int(Path(file_name).stem)
+        full_path = meteo_path / file_name
+        station_id, lat, alt, start, end, columns, rows = parse_station_file(full_path, fallback_id)
+        st = Station(station_id, file_name, full_path, x, y)
+        st.lat, st.alt, st.start, st.end, st.columns, st.rows_by_date = lat, alt, start, end, columns, rows
+        stations[station_id] = st
+    if not stations:
+        raise ValueError(f"No weather stations found in {path}")
+    return stations
+
+
+def split_transpirative_layers(total_mm: float, max_thickness_mm: float) -> List[float]:
+    if total_mm <= 0:
+        return []
+    if max_thickness_mm <= 0:
+        raise ValueError("max layer thickness must be positive")
+    n = max(1, int(math.ceil(total_mm / max_thickness_mm)))
+    each = total_mm / n
+    layers = [each for _ in range(n)]
+    # Avoid outputs such as 299.999999999 due to binary rounding.
+    return [round(x, 6) for x in layers]
+
+
+def resolve_v2_root(path: Path) -> Path:
+    path = path.resolve()
+    if (path / "idragra_parameters.txt").exists():
+        return path
+    children = [p for p in path.iterdir() if p.is_dir() and (p / "idragra_parameters.txt").exists()]
+    if len(children) == 1:
+        return children[0]
+    raise FileNotFoundError(f"Cannot find idragra_parameters.txt in {path} or a single child directory")
+
+
+def copy_crop_files(v2_root: Path, out_input: Path, warnings: List[str], add_root_distrib: bool = True) -> None:
+    src = v2_root / "landuses" / "crop_parameters"
+    dst = out_input / "Crop"
+    dst.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        warnings.append(f"Crop parameter folder not found: {src}")
+        return
+    for file in sorted(src.glob("*.tab")):
+        text = read_text(file)
+        if add_root_distrib and re.search(r"^\s*root_distrib\s*=", text, flags=re.I | re.M) is None:
+            add_line = "root_distrib = 0.0  # v3 default; do not map from v2 RFt\n"
+            marker = re.search(r"(^\s*#\s*Add here extra option\(s\).*?$)", text, flags=re.I | re.M)
+            if marker:
+                insert_at = marker.end()
+                text = text[:insert_at] + "\n" + add_line + text[insert_at:]
+            else:
+                table_marker = re.search(r"^\s*#\s*table of GDD", text, flags=re.I | re.M)
+                if table_marker:
+                    text = text[:table_marker.start()] + add_line + "\n" + text[table_marker.start():]
+                else:
+                    text = text.rstrip() + "\n" + add_line
+        write_text(dst / file.name, text)
+
+
+def parse_irrmethods_list(path: Path) -> List[str]:
+    if not path.exists():
+        return []
+    rows = parse_v2_table(path, start_token="list", end_token="endlist")
+    return [row[0] for row in rows if row]
+
+
+def add_eff_to_irrigation_method(text: str, fallback_eff: Optional[float]) -> str:
+    if re.search(r"^\s*eff\s*=", text, flags=re.I | re.M):
+        return text
+    eff = fallback_eff
+    m = re.search(r"Irrigation efficiency\s*:\s*([0-9.+-Ee]+)", text, flags=re.I)
+    if m:
+        eff = parse_float(m.group(1), fallback_eff)
+    if eff is None:
+        return text
+    lines = text.splitlines()
+    out: List[str] = []
+    inserted = False
+    for line in lines:
+        out.append(line)
+        if not inserted and re.search(r"Irrigation efficiency\s*:", line, flags=re.I):
+            out.append(f"eff = {fmt_num(eff)}")
+            inserted = True
+    if not inserted:
+        # Put it after Id if possible.
+        out = []
+        for line in lines:
+            out.append(line)
+            if not inserted and re.match(r"\s*Id\s*=", line, flags=re.I):
+                out.append(f"eff = {fmt_num(eff)}")
+                inserted = True
+    if not inserted:
+        out.append(f"eff = {fmt_num(eff)}")
+    return "\n".join(out) + "\n"
+
+
+def copy_irrigation_methods(v2_root: Path, out_input: Path, geodata: Path, active_indices: List[int], warnings: List[str]) -> None:
+    src = v2_root / "irrmethods"
+    dst = out_input / "Irrigation" / "Methods"
+    dst.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        warnings.append(f"Irrigation methods folder not found: {src}")
+        return
+
+    irr_meth_grid = read_asc(geodata / "irr_meth.asc") if (geodata / "irr_meth.asc").exists() else None
+    appl_eff_grid = read_asc(geodata / "appl_eff.asc") if (geodata / "appl_eff.asc").exists() else None
+    eff_by_method: Dict[int, List[float]] = defaultdict(list)
+    if irr_meth_grid and appl_eff_grid:
+        for idx in active_indices:
+            mid = parse_int(irr_meth_grid.values[idx])
+            eff = appl_eff_grid.values[idx]
+            if mid is not None and not appl_eff_grid.is_nodata(eff):
+                eff_by_method[mid].append(eff)
+    avg_eff = {k: sum(v) / len(v) for k, v in eff_by_method.items() if v}
+
+    method_files = parse_irrmethods_list(src / "irrmethods.txt")
+    if not method_files:
+        method_files = [p.name for p in sorted(src.glob("*.txt")) if p.name.lower() != "irrmethods.txt"]
+
+    for name in method_files:
+        src_file = src / name
+        if not src_file.exists():
+            warnings.append(f"Irrigation method listed but not found: {src_file}")
+            continue
+        text = read_text(src_file)
+        method_id = None
+        m_id = re.search(r"^\s*Id\s*=\s*(\d+)", text, flags=re.I | re.M)
+        if m_id:
+            method_id = int(m_id.group(1))
+        text = add_eff_to_irrigation_method(text, avg_eff.get(method_id) if method_id is not None else None)
+        write_text(dst / name, text)
+
+    # Keep the list consistent with the copied file names.
+    list_text = read_text(src / "irrmethods.txt") if (src / "irrmethods.txt").exists() else ""
+    if list_text:
+        write_text(dst / "irrmethods.txt", list_text)
+    else:
+        body = ["IrrMethNum = " + str(len(method_files)), "", "List ="] + method_files + ["EndList =", ""]
+        write_text(dst / "irrmethods.txt", "\n".join(body))
+
+
+def parse_landuse_rows(path: Path) -> List[Tuple[str, List[str]]]:
+    parsed: List[Tuple[str, List[str]]] = []
+    for raw in read_text(path).splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        low = line.lower().replace(" ", "")
+        if low.startswith("endtable"):
+            break
+        row = line.split()
+        if not row or row[0].lower() in {"cr_id", "id", "table", "table="}:
+            continue
+        crop_names = row[1:]
+        parsed.append((row[0], crop_names))
+    return parsed
+
+
+def write_landuse_db(v2_root: Path, out_input: Path, warnings: List[str]) -> None:
+    src = v2_root / "landuses" / "soil_uses.txt"
+    dst = out_input / "Landuse" / "Landuse_db.txt"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        warnings.append(f"Landuse file not found: {src}")
+        write_text(dst, "# generated by converter\nID\tis_urb\tcrop1\tcrop2\tcrop3\tcrop4\n")
+        return
+    lines = ["# generated from v2 landuses/soil_uses.txt", "ID\tis_urb\tcrop1\tcrop2\tcrop3\tcrop4"]
+    for lu_id, crops in parse_landuse_rows(src):
+        clean_crops = ["" if c == "*" else c for c in crops[:4]]
+        while len(clean_crops) < 4:
+            clean_crops.append("")
+        lines.append("\t".join([lu_id, "0"] + clean_crops))
+    write_text(dst, "\n".join(lines) + "\n")
+
+
+def select_base_landuse_grid(geodata: Path) -> Optional[Path]:
+    base = geodata / "soiluse.asc"
+    if base.exists():
+        return base
+    yearly = sorted(geodata.glob("soiluse_*.asc"))
+    return yearly[0] if yearly else None
+
+
+def active_cell_indices(geodata: Path, warnings: List[str]) -> Tuple[List[int], AscGrid]:
+    domain_path = geodata / "domain.asc"
+    if domain_path.exists():
+        grid = read_asc(domain_path)
+        active = [i for i, v in enumerate(grid.values) if (not grid.is_nodata(v)) and v != 0]
+        return active, grid
+    # Fallback to the first ASC in geodata.
+    asc_files = sorted(geodata.glob("*.asc"))
+    if not asc_files:
+        raise FileNotFoundError(f"No ASC grids found in {geodata}")
+    warnings.append("domain.asc not found; using all non-nodata cells from the first ASC grid")
+    grid = read_asc(asc_files[0])
+    active = [i for i, v in enumerate(grid.values) if not grid.is_nodata(v)]
+    return active, grid
+
+
+def cell_ids_for(active_indices: List[int], geodata: Path, cells_path: Path, source: str, warnings: List[str]) -> List[str]:
+    if source == "sequential":
+        return [str(i + 1) for i in range(len(active_indices))]
+    if source == "id_asc":
+        id_path = geodata / "id.asc"
+        if id_path.exists():
+            grid = read_asc(id_path)
+            return [fmt_num(grid.values[i]) for i in active_indices]
+        warnings.append("--cell-id-source id_asc requested, but id.asc is missing; using sequential IDs")
+        return [str(i + 1) for i in range(len(active_indices))]
+    if source == "cells_txt":
+        ids = parse_control_cells(cells_path)
+        if len(ids) == len(active_indices):
+            return ids
+        warnings.append("--cell-id-source cells_txt requested, but cells.txt row count does not match active cells; using sequential IDs")
+        return [str(i + 1) for i in range(len(active_indices))]
+    raise ValueError(f"Unsupported cell id source: {source}")
+
+
+def grid_values(path: Optional[Path], active_indices: List[int], default, cast=None) -> List:
+    if path is None or not path.exists():
+        return [default for _ in active_indices]
+    grid = read_asc(path)
+    out = []
+    for i in active_indices:
+        v = grid.values[i]
+        if grid.is_nodata(v):
+            out.append(default)
+        elif cast:
+            out.append(cast(v))
+        else:
+            out.append(v)
+    return out
+
+
+def encoded_station_weight(value: float, station_ids: Sequence[int]) -> Optional[Tuple[int, float]]:
+    if math.isnan(value) or value <= -9000:
+        return None
+    sid_floor = int(math.floor(value))
+    frac = value - sid_floor
+    if sid_floor in station_ids:
+        return sid_floor, frac if frac > 0 else 1.0
+    sid_round = int(round(value))
+    if sid_round in station_ids:
+        return sid_round, 1.0
+    # Some rasters may store station rank instead of station id.
+    rank = int(round(value))
+    if 1 <= rank <= len(station_ids):
+        return station_ids[rank - 1], 1.0
+    return None
+
+
+def compute_weather_weights(
+    geodata: Path,
+    active_indices: List[int],
+    domain_grid: AscGrid,
+    stations: Dict[int, Station],
+    n_nearest: int,
+    warnings: List[str],
+) -> List[Dict[int, float]]:
+    station_ids = sorted(stations)
+    meteo_grids = []
+    for p in sorted(geodata.glob("meteo_*.asc"), key=lambda p: int(re.search(r"(\d+)", p.stem).group(1)) if re.search(r"(\d+)", p.stem) else 0):
+        meteo_grids.append(read_asc(p))
+
+    weights_per_cell: List[Dict[int, float]] = []
+    if meteo_grids:
+        for idx in active_indices:
+            weights: Dict[int, float] = defaultdict(float)
+            for grid in meteo_grids:
+                item = encoded_station_weight(grid.values[idx], station_ids)
+                if item is None:
+                    continue
+                sid, w = item
+                weights[sid] += w
+            total = sum(weights.values())
+            if total > 0:
+                weights_per_cell.append({sid: w / total for sid, w in weights.items()})
+            else:
+                weights_per_cell.append({})
+        missing = sum(1 for w in weights_per_cell if not w)
+        if missing == 0:
+            return weights_per_cell
+        warnings.append(f"Meteo weight rasters were incomplete for {missing} cells; falling back to IDW for those cells")
+    else:
+        warnings.append("No meteo_*.asc rasters found; computing weather interpolation weights from station and cell coordinates")
+        weights_per_cell = [{} for _ in active_indices]
+
+    for pos, idx in enumerate(active_indices):
+        if weights_per_cell[pos]:
+            continue
+        if len(stations) == 1:
+            weights_per_cell[pos] = {next(iter(stations)): 1.0}
+            continue
+        x, y = domain_grid.center_xy(idx)
+        distances: List[Tuple[float, int]] = []
+        for sid, st in stations.items():
+            if st.x is None or st.y is None:
+                continue
+            d = math.hypot(x - st.x, y - st.y)
+            distances.append((d, sid))
+        if not distances:
+            weights_per_cell[pos] = {next(iter(stations)): 1.0}
+            continue
+        distances.sort()
+        nearest = distances[: max(1, min(n_nearest, len(distances)))]
+        if nearest[0][0] < 1e-12:
+            weights_per_cell[pos] = {nearest[0][1]: 1.0}
+        else:
+            inv = [(1.0 / (d * d), sid) for d, sid in nearest]
+            total = sum(w for w, _ in inv)
+            weights_per_cell[pos] = {sid: w / total for w, sid in inv}
+    return weights_per_cell
+
+
+def write_weather_files(
+    v2_root: Path,
+    out_input: Path,
+    params: Dict[str, str],
+    geodata: Path,
+    active_indices: List[int],
+    domain_grid: AscGrid,
+    warnings: List[str],
+) -> Tuple[dt.date, dt.date, Dict[int, Station], List[Dict[int, float]]]:
+    meteo_path = v2_root / norm_rel_path(params.get("MeteoPath", "meteodata"))
+    station_list = v2_root / params.get("MeteoFileName", "weather_stations.dat")
+    stations = parse_weather_stations(station_list, meteo_path)
+    starts = [s.start for s in stations.values() if s.start]
+    ends = [s.end for s in stations.values() if s.end]
+    start = max(starts)
+    end = min(ends)
+    dates = date_range(start, end)
+    n_nearest = parse_int(params.get("MeteoStatWeightNum", "1"), 1) or 1
+    weights = compute_weather_weights(geodata, active_indices, domain_grid, stations, n_nearest, warnings)
+
+    variable_map = {
+        "temp_max.txt": "T_max",
+        "temp_min.txt": "T_min",
+        "rain.txt": "P_tot",
+        "hum_max.txt": "U_max",
+        "hum_min.txt": "U_min",
+        "wind.txt": "V_med",
+        "rad.txt": "RG_CORR",
+    }
+    out_dir = out_input / "Weather"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    header = "Date\t" + "\t".join(f"cell{i+1}" for i in range(len(active_indices)))
+    for out_name, col in variable_map.items():
+        lines = ["# generated from v2 station weather files", header]
+        for d in dates:
+            vals: List[str] = []
+            for wmap in weights:
+                value = 0.0
+                for sid, w in wmap.items():
+                    st = stations[sid]
+                    try:
+                        value += w * st.rows_by_date[d][col]
+                    except KeyError as exc:
+                        raise KeyError(f"Missing weather column/date {col}/{d} for station {sid}") from exc
+                vals.append(fmt_num(round(value, 6)))
+            lines.append(d.isoformat() + "\t" + "\t".join(vals))
+        write_text(out_dir / out_name, "\n".join(lines) + "\n")
+    return start, end, stations, weights
+
+
+def write_co2(v2_root: Path, out_input: Path, warnings: List[str]) -> bool:
+    src = v2_root / "CO2_conc.dat"
+    if not src.exists():
+        warnings.append("CO2_conc.dat not found; FixedCanopyRes will be enabled in the main file")
+        return False
+    rows: List[Tuple[str, str]] = []
+    for raw in read_text(src).splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.replace("\t", " ").split()
+        if not parts or parts[0].lower() == "year":
+            continue
+        if len(parts) >= 2 and re.match(r"^\d{4}$", parts[0]):
+            rows.append((parts[0], parts[1]))
+    lines = ["# generated from v2 CO2_conc.dat", "year\tco2_concentration (ppm)"]
+    for year, co2 in rows:
+        lines.append(f"{year}\t{co2}")
+    write_text(out_input / "Weather" / "CO2_conc.txt", "\n".join(lines) + "\n")
+    return bool(rows)
+
+
+def representative_by_soil(
+    soil_ids: List[int],
+    active_indices: List[int],
+    geodata: Path,
+    raster_name: str,
+    label: str,
+    warnings: List[str],
+) -> Dict[int, Optional[float]]:
+    path = geodata / raster_name
+    if not path.exists():
+        warnings.append(f"Missing soil parameter raster: {path.name}")
+        return {sid: None for sid in sorted(set(soil_ids))}
+    grid = read_asc(path)
+    vals: Dict[int, List[float]] = defaultdict(list)
+    for sid, idx in zip(soil_ids, active_indices):
+        v = grid.values[idx]
+        if not grid.is_nodata(v):
+            vals[sid].append(v)
+    out: Dict[int, Optional[float]] = {}
+    for sid in sorted(set(soil_ids)):
+        values = vals.get(sid, [])
+        if not values:
+            out[sid] = None
+            continue
+        first = values[0]
+        if any(abs(v - first) > 1e-9 for v in values[1:]):
+            warnings.append(f"Soil id {sid} has multiple {label} values; using the first value encountered")
+        out[sid] = first
+    return out
+
+
+def write_soil_db(
+    v2_root: Path,
+    out_input: Path,
+    params: Dict[str, str],
+    geodata: Path,
+    active_indices: List[int],
+    max_layer2_thickness_mm: float,
+    warnings: List[str],
+) -> Tuple[List[int], List[float]]:
+    soil_grid_path = geodata / "soilid.asc"
+    if not soil_grid_path.exists():
+        raise FileNotFoundError(f"Required soilid.asc not found in {geodata}")
+    soil_grid = read_asc(soil_grid_path)
+    soil_ids = [int(round(soil_grid.values[i])) for i in active_indices]
+    unique_soils = sorted(set(soil_ids))
+
+    z_evap_m = parse_float(params.get("zEvap", "0.1"), 0.1) or 0.1
+    z_root_m = parse_float(params.get("zRoot", "0.9"), 0.9) or 0.9
+    layer_thicknesses = [round(z_evap_m * 1000.0, 6)] + split_transpirative_layers(z_root_m * 1000.0, max_layer2_thickness_mm)
+
+    layer1_rasters = {
+        "Ksat": "Ksat_I.asc",
+        "Theta_sat": "ThetaI_sat.asc",
+        "Theta_FC": "ThetaI_FC.asc",
+        "Theta_WP": "ThetaI_WP.asc",
+        "Theta_r": "ThetaI_r.asc",
+    }
+    layer2_rasters = {
+        "Ksat": "Ksat_II.asc",
+        "Theta_sat": "ThetaII_sat.asc",
+        "Theta_FC": "ThetaII_FC.asc",
+        "Theta_WP": "ThetaII_WP.asc",
+        "Theta_r": "ThetaII_r.asc",
+    }
+    first = {name: representative_by_soil(soil_ids, active_indices, geodata, raster, f"{name}_I", warnings) for name, raster in layer1_rasters.items()}
+    second = {name: representative_by_soil(soil_ids, active_indices, geodata, raster, f"{name}_II", warnings) for name, raster in layer2_rasters.items()}
+
+    lines = [
+        "# generated from v2 soil rasters. ksat is assumed to be mm/h; VG curve parameters are left to v3 (*)",
+        "id\tlyr\tthic\tksat\tt_sat\tt_fc\tt_wp\tt_res\tn\tm\ta",
+    ]
+    for sid in unique_soils:
+        for lyr_idx, thic in enumerate(layer_thicknesses, start=1):
+            source = first if lyr_idx == 1 else second
+            row = [
+                sid,
+                lyr_idx,
+                thic,
+                source["Ksat"].get(sid),
+                source["Theta_sat"].get(sid),
+                source["Theta_FC"].get(sid),
+                source["Theta_WP"].get(sid),
+                source["Theta_r"].get(sid),
+                "*",
+                "*",
+                "*",
+            ]
+            lines.append("\t".join(fmt_num(x) for x in row))
+    write_text(out_input / "Soil" / "soil_db.txt", "\n".join(lines) + "\n")
+    return soil_ids, layer_thicknesses
+
+
+def write_initial_conditions(
+    v2_root: Path,
+    out_input: Path,
+    params: Dict[str, str],
+    geodata: Path,
+    active_indices: List[int],
+    cell_ids: List[str],
+    layer_thicknesses: List[float],
+    warnings: List[str],
+) -> bool:
+    init_path = v2_root / norm_rel_path(params.get("InitialConditionPath", "init_cond"))
+    base = params.get("InitialCondition", "IC_theta")
+    p_i = init_path / f"{base}I.asc"
+    p_ii = init_path / f"{base}II.asc"
+    if not p_i.exists():
+        p_i = init_path / "IC_thetaI.asc"
+    if not p_ii.exists():
+        p_ii = init_path / "IC_thetaII.asc"
+    if not p_i.exists() or not p_ii.exists():
+        warnings.append("Initial condition rasters not found; v3 can default to field capacity if InitConditionFile is blank")
+        return False
+    g_i = read_asc(p_i)
+    g_ii = read_asc(p_ii)
+    n_layers = len(layer_thicknesses)
+    lines = [
+        "# generated from v2 initial soil moisture rasters",
+        "cell_id\t" + "\t".join(f"theta{i}" for i in range(1, n_layers + 1)),
+    ]
+    for cell_id, idx in zip(cell_ids, active_indices):
+        vals = [g_i.values[idx]] + [g_ii.values[idx] for _ in range(n_layers - 1)]
+        lines.append(cell_id + "\t" + "\t".join(fmt_num(v) for v in vals))
+    write_text(out_input / "Soil" / "initial_condition.txt", "\n".join(lines) + "\n")
+    return True
+
+
+def write_cell_info(
+    out_input: Path,
+    geodata: Path,
+    active_indices: List[int],
+    cell_ids: List[str],
+    stations: Dict[int, Station],
+    weights: List[Dict[int, float]],
+    warnings: List[str],
+) -> None:
+    soil_ids = grid_values(geodata / "soilid.asc", active_indices, 1, lambda v: int(round(v)))
+    landuse_path = select_base_landuse_grid(geodata)
+    if landuse_path is None:
+        warnings.append("No soiluse.asc or soiluse_YYYY.asc found; landuse_id defaults to 1")
+    landuse_ids = grid_values(landuse_path, active_indices, 1, lambda v: int(round(v)))
+    irr_unit_ids = grid_values(geodata / "irr_units.asc", active_indices, 0, lambda v: int(round(v)))
+    irr_methods = grid_values(geodata / "irr_meth.asc", active_indices, 0, lambda v: int(round(v)))
+    slopes = grid_values(geodata / "slope.asc", active_indices, 0.0)
+    areas = grid_values(geodata / "shapearea.asc", active_indices, None)
+
+    # Default area from ASC cellsize if shapearea is absent.
+    if all(a is None for a in areas):
+        ref_grid = read_asc(geodata / "domain.asc") if (geodata / "domain.asc").exists() else read_asc(next(geodata.glob("*.asc")))
+        cell_area = ref_grid.header.get("cellsize", 1.0) ** 2
+        areas = [cell_area for _ in active_indices]
+
+    first_station = next(iter(stations.values()))
+    lines = ["cell\tsoil_id\tlanduse_id\tirr_unit_id\tirr_method\tslope\tlatitude\taltitude\tarea[m2]"]
+    for i, cell_id in enumerate(cell_ids):
+        wmap = weights[i] if i < len(weights) else {}
+        if wmap:
+            lat = sum((stations[sid].lat or 0.0) * w for sid, w in wmap.items())
+            alt = sum((stations[sid].alt or 0.0) * w for sid, w in wmap.items())
+        else:
+            lat = first_station.lat or 0.0
+            alt = first_station.alt or 0.0
+        row = [
+            cell_id,
+            soil_ids[i],
+            landuse_ids[i],
+            irr_unit_ids[i],
+            irr_methods[i],
+            slopes[i],
+            lat,
+            alt,
+            areas[i],
+        ]
+        lines.append("\t".join(fmt_num(x) for x in row))
+    write_text(out_input / "cell_info.txt", "\n".join(lines) + "\n")
+
+
+def write_decision_table(out_input: Path, mode: int) -> None:
+    lines = [
+        "# generated from v2 default IdrAgra behavior",
+        "Action\tOut1\tOut2\tOut3\tDOY\tGDD\th_pond\th_lyr1\th_forecast\tt_rootzone\ttemp_avg\tirr_method\tcrop_id",
+        "'Sow'\t'-'\t'-'\t'-'\t'>= sow_date_min AND <= sow_date_min + sow_delay_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'>= temp_sow_min'\t'-'\t'-'",
+        "'Sow'\t'-'\t'-'\t'-'\t'= sow_date_min + sow_delay_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
+        "'Harvest'\t'-'\t'-'\t'-'\t'= harv_date_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
+        "'Harvest'\t'-'\t'-'\t'-'\t'< harv_date_max'\t'>= gdd_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
+        "'Harvest'\t'-'\t'-'\t'-'\t'= next_crop_sow_date_min - next_crop_prep_days'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
+    ]
+    if mode == 2:
+        lines.append("'Irrigate'\t'-'\t't_fc'\t'-'\t'>= irr_start AND <= irr_end'\t'-'\t'-'\t'-'\t'-'\t'< t_trigger'\t'-'\t'-'\t'-'")
+    elif mode in (1, 3):
+        lines.append("'Irrigate'\t'h_method'\t'-'\t'-'\t'>= irr_start AND <= irr_end'\t'-'\t'-'\t'-'\t'-'\t'< t_trigger'\t'-'\t'-'\t'-'")
+    elif mode == 4:
+        lines.append("# Mode 4 uses fixed irrigation applications; copy/check the v2 irrigation-event file manually if it is not in the output.")
+    write_text(out_input / "Decision_table.txt", "\n".join(lines) + "\n")
+
+
+def write_main_parameters(
+    out_input: Path,
+    params: Dict[str, str],
+    start: dt.date,
+    end: dt.date,
+    control_cells: List[str],
+    co2_written: bool,
+    init_written: bool,
+    geodata: Path,
+    active_indices: List[int],
+) -> None:
+    mode = parse_int(params.get("Mode", "0"), 0) or 0
+    initial_theta_flag = bool_from_tf(params.get("InitialThetaFlag", "F"))
+    needs_warmup = "F" if (initial_theta_flag and init_written) else "T"
+    init_file = "initial_condition.txt" if init_written else ""
+
+    start_irr = doy_to_date(start.year, parse_int(params.get("StartIrrSeason", "1"), 1) or 1)
+    end_irr = doy_to_date(start.year, parse_int(params.get("EndIrrSeason", "366"), 366) or 366)
+    if end_irr.year != start.year:
+        end_irr = dt.date(start.year, 12, 31)
+
+    use_water = "T" if mode == 1 else "F"
+    use_turns = "T" if mode == 1 else "F"
+
+    # v3 still has a global cell_size. Use average cell area when available.
+    area_vals = grid_values(geodata / "shapearea.asc", active_indices, None)
+    numeric_areas = [a for a in area_vals if isinstance(a, (int, float)) and a is not None and not math.isnan(a)]
+    cell_size = sum(numeric_areas) / len(numeric_areas) if numeric_areas else 10000
+
+    control = " ".join(control_cells)
+    fixed_canopy = "F" if co2_written else "T"
+
+    text = f"""################ Input file for IdrAgra v3 ################
+# Generated by convert_idragra_v2_to_v3.py
+
+########## Settings ##########
+
+ProjectName =
+StartDate = {start.isoformat()}
+EndDate   = {end.isoformat()}
+
+Mode = {mode}
+
+use_modflow_sim = F
+use_measured_wtable = F
+use_water_availability = {use_water}
+use_irrigation_turns = {use_turns}
+
+StartIrrSeason = {start_irr.isoformat()}
+EndIrrSeason   = {end_irr.isoformat()}
+
+ControlCells = {control}
+
+NeedsWarmup = {needs_warmup}
+WarmupYears = 1
+InitConditionFile = {init_file}
+
+FixedCanopyres = {fixed_canopy}
+
+########## Parameters ##########
+
+cell_size = {fmt_num(cell_size)}
+MaxIterations = 20
+max_hour_splits = 2
+IterationsConverg = 0.0001
+ForecastDays = 4
+kc_min = 0.175
+significantRain = 3
+CanopyResistance = 70
+h_pond_max = 20
+pond_drain_rate = 1.0
+pond_drain_slope_factor = 10.0
+
+########## Input files ##########
+
+WeatherPath = Input\\Weather\\
+SoilPath = Input\\Soil\\
+LandusePath = Input\\Landuse\\
+IrrigationMethodsPath = Input\\Irrigation\\Methods\\
+DistributionNetworkPath = "Input\\Irrigation\\Distribution network\\"
+IrrigationTurnsPath = Input\\Irrigation\\Turn\\
+CropsPath = Input\\Crop\\
+
+wtable_path = Input\\
+Wtable_file = wtable.txt
+
+SoilDB = soil_db.txt
+LandDB = Landuse_db.txt
+CellInfo = Input\\cell_info.txt
+
+max_hum = hum_max.txt
+min_hum = hum_min.txt
+max_temp = temp_max.txt
+min_temp = temp_min.txt
+rain = rain.txt
+radiation = rad.txt
+wind_speed = wind.txt
+CO2_conc = CO2_conc.txt
+
+DecisionTables = Input\\Decision_table.txt
+IrrMethFileName = irrmethods.txt
+NoCrop = 0_empty_crop.tab
+
+TimeStep = daily
+OutputPath = Output\\
+csvSeparator = ;
+print_cell_balance_files = control
+print_full_balance_file = F
+print_warmup = F
+"""
+    write_text(out_input / "idragra_parameters.txt", text)
+
+
+def copy_mode4_fixed_irrigation_files(v2_root: Path, out_input: Path, mode: int, warnings: List[str]) -> None:
+    if mode != 4:
+        return
+    # No definitive v2 file name was provided. Copy plausible root-level fixed-irrigation text/dat files.
+    dst = out_input / "Irrigation" / "Fixed applications"
+    patterns = ["*fixed*", "*irrig*", "*irr*app*", "*events*"]
+    copied = 0
+    for pattern in patterns:
+        for p in v2_root.glob(pattern):
+            if p.is_file() and p.suffix.lower() in {".txt", ".dat", ".csv"} and p.name.lower() not in {"idragra_parameters.txt"}:
+                dst.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dst / p.name)
+                copied += 1
+    if copied == 0:
+        warnings.append("Mode 4 detected, but no obvious fixed-irrigation event file was found. Copy it manually into the v3 input folder.")
+
+
+def convert(args: argparse.Namespace) -> int:
+    warnings: List[str] = []
+    temp_dir = None
+    v2_arg = Path(args.v2).resolve()
+    if v2_arg.is_file() and v2_arg.suffix.lower() == ".zip":
+        temp_dir = tempfile.TemporaryDirectory(prefix="idragra_v2_")
+        with zipfile.ZipFile(v2_arg) as zf:
+            zf.extractall(temp_dir.name)
+        v2_root = resolve_v2_root(Path(temp_dir.name))
+    else:
+        v2_root = resolve_v2_root(v2_arg)
+    output_root = Path(args.output).resolve()
+    out_input = output_root / "Input"
+    if output_root.exists():
+        if not args.overwrite:
+            raise FileExistsError(f"Output folder already exists: {output_root}. Use --overwrite to replace it.")
+        shutil.rmtree(output_root)
+    out_input.mkdir(parents=True, exist_ok=True)
+
+    params = parse_key_values(v2_root / "idragra_parameters.txt")
+    geodata = v2_root / norm_rel_path(params.get("InputPath", "geodata"))
+    if not geodata.exists():
+        raise FileNotFoundError(f"InputPath/geodata folder not found: {geodata}")
+
+    active_indices, domain_grid = active_cell_indices(geodata, warnings)
+    cells_path = v2_root / "cells.txt"
+    cell_ids = cell_ids_for(active_indices, geodata, cells_path, args.cell_id_source, warnings)
+
+    copy_crop_files(v2_root, out_input, warnings, add_root_distrib=not args.no_add_root_distrib)
+    write_landuse_db(v2_root, out_input, warnings)
+    soil_ids, layer_thicknesses = write_soil_db(
+        v2_root, out_input, params, geodata, active_indices, args.max_layer2_thickness_mm, warnings
+    )
+    init_written = write_initial_conditions(v2_root, out_input, params, geodata, active_indices, cell_ids, layer_thicknesses, warnings)
+    copy_irrigation_methods(v2_root, out_input, geodata, active_indices, warnings)
+
+    start, end, stations, weather_weights = write_weather_files(
+        v2_root, out_input, params, geodata, active_indices, domain_grid, warnings
+    )
+    co2_written = write_co2(v2_root, out_input, warnings)
+    write_cell_info(out_input, geodata, active_indices, cell_ids, stations, weather_weights, warnings)
+    control_cells = parse_control_cells(cells_path)
+    write_decision_table(out_input, parse_int(params.get("Mode", "0"), 0) or 0)
+    write_main_parameters(out_input, params, start, end, control_cells, co2_written, init_written, geodata, active_indices)
+    copy_mode4_fixed_irrigation_files(v2_root, out_input, parse_int(params.get("Mode", "0"), 0) or 0, warnings)
+
+    # Place empty optional folders so the v3 layout is recognizable.
+    (out_input / "Irrigation" / "Distribution network").mkdir(parents=True, exist_ok=True)
+    (out_input / "Irrigation" / "Turn").mkdir(parents=True, exist_ok=True)
+
+    log_lines = [
+        "IdrAgra v2 -> v3 conversion report",
+        f"v2 root: {v2_root}",
+        f"output: {output_root}",
+        f"active cells: {len(active_indices)}",
+        f"soil ids: {' '.join(map(str, sorted(set(soil_ids))))}",
+        f"soil layer thicknesses [mm]: {' '.join(fmt_num(x) for x in layer_thicknesses)}",
+        f"weather dates: {start.isoformat()} to {end.isoformat()}",
+        "",
+    ]
+    if warnings:
+        log_lines.append("Warnings / assumptions:")
+        log_lines.extend(f"- {w}" for w in warnings)
+    else:
+        log_lines.append("Warnings / assumptions: none")
+    write_text(output_root / "conversion_report.txt", "\n".join(log_lines) + "\n")
+
+    print("Converted IdrAgra input written to", output_root)
+    if warnings:
+        print(f"Completed with {len(warnings)} warning(s). See conversion_report.txt.")
+    if temp_dir is not None:
+        temp_dir.cleanup()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Convert an IdrAgra v2 input dataset to a v3-style Input folder.")
+    p.add_argument("v2", help="Path to the IdrAgra v2 input folder, or its parent if it contains one v2 folder")
+    p.add_argument("output", help="Output folder to create. The converter will create output/Input/...")
+    p.add_argument("--overwrite", action="store_true", help="Replace the output folder if it already exists")
+    p.add_argument(
+        "--max-layer2-thickness-mm",
+        type=float,
+        default=350.0,
+        help="Maximum thickness for each v3 sublayer created from v2 zRoot, in mm. Default: 350 mm.",
+    )
+    p.add_argument(
+        "--cell-id-source",
+        choices=["sequential", "id_asc", "cells_txt"],
+        default="sequential",
+        help="Source for v3 cell IDs. Default: sequential active-cell numbering.",
+    )
+    p.add_argument(
+        "--no-add-root-distrib",
+        action="store_true",
+        help="Copy crop .tab files without adding root_distrib = 0.0 when absent.",
+    )
+    return p
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return convert(args)
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

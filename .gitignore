@@ -1,7 +1,6 @@
 obj
 Output
 release
-Risaia\ v3.xlsx
 *.o
 *.mod
 *.exe
@@ -18,4 +17,6 @@ src/python/build_info.py
 Input/Decision_table_editor.xlsm
 Utilities/Decision_table.txt
 *.bat
+!Utilities/convert_input_to_v3.bat
 .codex_tmp
+*.zip

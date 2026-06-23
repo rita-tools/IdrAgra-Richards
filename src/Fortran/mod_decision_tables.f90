@@ -448,8 +448,8 @@ end subroutine release_raw_table_expressions
 
 ! ############### actual usage during the simulation ###############
 
-subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1, out2, out3,  &
-                                 & c_id, s_id, irr_method, et_frac, p_raw, next_c_id)
+subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1, out2, out3, &
+                                & c_id, s_id, irr_method, et_frac, p_raw, next_c_id          )
     character(len=*), intent(in) :: name ! i.e. 'sow', 'harvest', 'irrigate', etc.
     real(rk),         intent(in) :: arguments(:)
     integer,          intent(in) :: cell_n
@@ -558,7 +558,6 @@ logical function compare_condition(argument, kwords_values, expr_token_list, con
             call loge('Found an unknown sign ("'//trim(cond%sign)//'")when interpreting decision table.')
             call pause_and_stop()
     end select
-
 end function compare_condition
 
 
@@ -618,6 +617,8 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = crop_db(next_c_id)%sow_date_min
             case('prepdaysnextcrop', 'next_crop_prep_days', 'next_prep_days')
                 values(i) = crop_db(next_c_id)%crops_overlap
+            case('temp_sow_min', 'temp_sowing_min', 'temp_sow', 'temp_sowing')
+                values(i) = crop_db(c_id)%sow_temp
             case default
                 call suggest_keyword(trim(keywords(i)), did_you_mean)
                 call loge('Could not assign a value to keyword "'//trim(keywords(i))//'" when interpreting decision table.' &
@@ -625,7 +626,7 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                          &' If you need to add a new keyword, look for this error message in the code; &
                          &there, add a new case for your keyword following the commented-out preset (just below).')
                 call pause_and_stop()
-!           case('your_keyword') note: lowercase is required
+!           case('your_keyword') ! note: lowercase is required
 !               values(i) = keyword_value(within)%the_code (note that it might be necessary to pass additional arguments to this subroutine)
         end select
     end do
@@ -643,7 +644,7 @@ subroutine suggest_keyword(got, msg)
     character(len=32), parameter :: allowed_keys(*) = [character(len=32) :: &
     'h_fc1','h_sat1','sow_date_min','sow_delay_max','harv_date_max','gdd_maturity','gdd_max','t_trigger','t_sat','temp_lim', &
     'temp_crit','temp_cutoff','temp_base','irr_method','t_fc','next_crop_sow_date_min','next_crop_prep_days', 'irr_start', &
-    'irr_end']
+    'irr_end', 'fixed_amt_method', 'temp_sow_min', 'temp_sowing_min', 'temp_sow', 'temp_sowing']
 
     gnorm = normalize_key(got)
     la = len_trim(gnorm)
@@ -799,7 +800,9 @@ contains
                 r%known = .true.; r%sid = .true.
 
             ! Needs crop id only
-            case('sowdatemin','sowdelaymax','harvdatemax','gddmaturity')
+            case('sow_datemin','sow_date_min','sowdelaymax', 'sow_delay_max', 'harvdatemax', 'harv_date_max', &
+                 'gddmaturity', 'gdd_maturity', 'gdd_max', 'temp_lim', 'temp_crit', 'temp_cutoff', &
+                 'temp_base', 'temp_sow_min', 'temp_sowing_min', 'temp_sow', 'temp_sowing')
                 r%known = .true.; r%cid = .true.
 
             ! Needs soil id + et_frac

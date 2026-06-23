@@ -1,0 +1,10 @@
+Linea di commento. Per IU assenti il turno potrebbe essere impostato di default a 1 (irrigazione potenzialmente giornaliera)
+IU_ID	turn[days]
+4	7
+5	7
+6	7
+7	1
+8	1
+11	10
+12	10
+13	10
