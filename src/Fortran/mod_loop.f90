@@ -8,7 +8,7 @@ use mod_spacetime, only: get_daylight_hrs
 use mod_solve_balance, only: solve_cell_balance
 use mod_utility, only: rk, no_value, pause_and_stop
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_rootzone
-use mod_irrigation, only: calc_daily_irrigation, constrain_irrigation_request
+use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
 use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
 implicit none
@@ -17,7 +17,7 @@ public :: run_one_cell, pass_outputs
 
 contains
 
-subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, iu_supply_m3)
+subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, iu_supply_m3, is_in_turn)
     integer, intent(in) :: c, d, doy
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather_ts
@@ -26,6 +26,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     type(cell_information), intent(in) :: cells(:)
     real(rk), intent(inout) :: h_irr(:)
     real(rk), intent(inout), optional :: iu_supply_m3 ! todo: make mandatory when both standalone and coupled versions are updated
+    logical, intent(in), optional :: is_in_turn
 
     real(rk) :: dtbl_args(dtbl_col_n)
     real(rk) :: h_forecast, kc_max, p_raw, temp_avg, dlh
@@ -56,7 +57,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
                              & cells(c)%soil_id, soil_stat(c)%lyr(:)%et_frac, soil_stat(c)%lyr(:)%h,        &!<-- soil
                              & soil_stat(c)%lyr(:)%k_expl, soil_stat(c)%fw,                                 &!<-- soil
                              & opts%sim_mode, cells(c)%irr_method, date, c, dtbl_args, soil_stat(c)%h_pond, &!<-- misc.
-                             & cells(c)%area_m2, iu_supply_m3,                                              &!<-- distribution
+                             & cells(c)%area_m2, iu_supply_m3, is_in_turn,                                  &!<-- distribution
                              & h_irr(c), kc_max, p_raw, soil_stat(c)%fe                                     )!<-- outputs
 
     ! Solves the water balance, updating soil status and fluxes

@@ -302,7 +302,7 @@ subroutine run_one_day(doy, year)
 
             ! Calculates constraints to irrigation for the IU today
             is_in_turn = get_turn_status(irrigation_units(iu_idx), d)
-            if (opts%use_water_availability .and. is_in_turn) then
+            if (opts%use_water_availability .and. (is_in_turn .or. .not. opts%iu_flow_only_in_turn)) then
                 iu_supply_m3(iu_idx) = get_iu_supply(water_nodes, network_links, irrigation_units, iu_idx, d, iu_supply_m3)
             else
                 iu_supply_m3(iu_idx) = 0._rk
@@ -311,7 +311,7 @@ subroutine run_one_day(doy, year)
             ! Cells in the same IU are simulated sequentially (IU supply is shared among them)
             cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
                 c = irrigation_units(iu_idx)%cell_ids(cell_idx)
-                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, iu_supply_m3(iu_idx))
+                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, iu_supply_m3(iu_idx), is_in_turn)
             end do cell_by_cell
 
         end do iu_by_iu

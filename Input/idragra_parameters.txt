@@ -28,6 +28,7 @@ use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated 
 use_measured_wtable = F  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
 use_water_availability = T # If T, irrigation is constrained by IU water availability from distribution network
 use_irrigation_turns = F   # If T, irrigation is constrained by IU turns
+iu_flow_only_in_turn = T    # If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
 
 # StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
 StartIrrSeason = 2020-01-01

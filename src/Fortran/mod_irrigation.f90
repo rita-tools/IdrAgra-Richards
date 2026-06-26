@@ -7,21 +7,22 @@ use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
 implicit none
 private
-public :: calc_daily_irrigation, constrain_irrigation_request
+public :: calc_daily_irrigation
 
 contains
 
-subroutine calc_daily_irrigation(wind, hum_min, h_et0,                              &!<--weather
-                                & c_id, height, kc_b,                               &!<--crop
-                                & s_id, et_frac, h_lyr, k_expl, fw,                 &!<--soil
-                                & sim_mode, method, date, cell, dtbl_args, h_pond,  &!<--other
-                                & area_m2, iu_supply_m3,                            &!<--distribution
-                                & h_irr, kc_max, p_raw, fe                          )!<--outputs
-    integer, intent(in) :: sim_mode, method, c_id, s_id, cell
+subroutine calc_daily_irrigation(wind, hum_min, h_et0,                                &!<--weather
+                                & c_id, height, kc_b,                                 &!<--crop
+                                & s_id, et_frac, h_lyr, k_expl, fw,                   &!<--soil
+                                & sim_mode, method, date, cell_id, dtbl_args, h_pond, &!<--other
+                                & area_m2, iu_supply_m3, is_in_turn,                  &!<--distribution
+                                & h_irr, kc_max, p_raw, fe                            )!<--outputs
+    integer, intent(in) :: sim_mode, method, c_id, s_id, cell_id
     real(rk), intent(in) :: dtbl_args(:), wind, hum_min, height, kc_b, h_et0, et_frac(:), h_lyr(:), k_expl(:), fw, area_m2
     character(len=10), intent(in) :: date
     real(rk), intent(inout) :: h_pond
-    real(rk), intent(inout) :: iu_supply_m3
+    real(rk), intent(inout), optional :: iu_supply_m3
+    logical, intent(in), optional :: is_in_turn
     real(rk), intent(out) :: h_irr, kc_max, p_raw, fe
 
     real(rk) :: t_target, h_pond_target, few, demanded_m3
@@ -33,14 +34,30 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     few = min(fe, fw) ! note that, here, fw refers to the day before
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
-    ! Leaves the subroutine if crop doesn't allow irrigation, simulating in no-irrigation mode, IU doesn't have any supply
-    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0 .or. iu_supply_m3 <= 0._rk) then
+    ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
+    if (.not. crop_db(c_id)%is_irrig .or. sim_mode == 0) then
         h_irr = 0._rk
         return
     end if
+    if (present(is_in_turn)) then
+        if (.not. is_in_turn) then
+            h_irr = 0._rk
+            return
+        end if
+    end if
+    if (opts%use_water_availability) then
+        if (.not. present(iu_supply_m3)) then
+            h_irr = 0._rk
+            return
+        end if
+        if (iu_supply_m3 <= 0._rk) then
+            h_irr = 0._rk
+            return
+        end if
+    end if
 
-    call consult_decision_table('irrigate', dtbl_args, cell, date, irrigating, out1=h_irr, out2=t_target, out3=h_pond_target, &
-                               & c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method                        )
+    call consult_decision_table('irrigate', dtbl_args, cell_id, date, irrigating, out1=h_irr, out2=t_target,             &
+                              & out3=h_pond_target, c_id=c_id, s_id=s_id, p_raw=p_raw, et_frac=et_frac, irr_method=method)
 
     ! Leaves the subroutine if irrigation is not triggered
     if (.not. irrigating) then
@@ -62,7 +79,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     if (t_target /= no_value) then
         if (h_irr /= no_value) call logw("both irrigation amount and target theta found in table. &
                                         &Target theta will be used.", date                        )
-        h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date)
+        h_irr = reach_target_theta(t_target, h_lyr, k_expl, s_id, date, cell_id)
     end if
     if (h_pond_target /= no_value) then
         if (h_irr /= no_value) call logw("both irrigation amount and target pond height found in table. &
@@ -74,7 +91,7 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
     h_irr = h_irr / irr_db(method)%eff
 
     ! Constrains based on available water supply
-    if (opts%use_water_availability) then
+    if (opts%use_water_availability .and. present(iu_supply_m3)) then
         demanded_m3 = min(h_irr * area_m2 / 1000._rk, iu_supply_m3)
         iu_supply_m3 = iu_supply_m3 - demanded_m3
         h_irr = demanded_m3 * 1000._rk / area_m2
@@ -82,11 +99,12 @@ subroutine calc_daily_irrigation(wind, hum_min, h_et0,                          
 
 end subroutine calc_daily_irrigation
 
-function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed)
+function reach_target_theta(t_target, h_lyr, k_expl, s_id, date, cell_id) result(h_needed)
     real(rk), intent(in) :: t_target
     real(rk), intent(in) :: h_lyr(:), k_expl(:)
     integer, intent(in) :: s_id
     character(len=10), intent(in) :: date
+    integer, intent(in) :: cell_id
 
     real(rk) :: h_needed, h_target_i, h_deficit_i
     integer :: i
@@ -101,38 +119,9 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date) result(h_needed
 
     if (h_needed < 0) then
         call logw("target theta for irrigation ("//ftoa(t_target)//") is lower than current theta! Irrigation will not &
-                 & be performed. Please doublecheck your decision table. Soil id:"//itoa(s_id), date) ! todo add cell
+                 & be performed. Please doublecheck your decision table. Soil id:"//itoa(s_id), date, cell_id)
         h_needed = 0._rk
     end if
 end function reach_target_theta
-
-subroutine constrain_irrigation_request(h_irr, area_m2, turn_allowed, iu_supply_m3)
-    real(rk), intent(inout) :: h_irr
-    real(rk), intent(in) :: area_m2
-    logical, intent(in), optional :: turn_allowed
-    real(rk), intent(inout), optional :: iu_supply_m3
-
-    real(rk) :: requested_m3
-
-    if (h_irr <= 0._rk) return
-
-    ! If turn mode is on and the cell is not in turn, cancels irrigation (todo: eventually move this check to before irrigation demand calculation)
-    if (opts%use_irrigation_turns .and. present(turn_allowed)) then
-        if (.not. turn_allowed) then
-            h_irr = 0._rk
-            return
-        end if
-    end if
-
-    ! If network mode is on and the irrigation unit doesn't have enough water to satisfy the request, constrains irrigation to availability
-    if (opts%use_water_availability .and. present(iu_supply_m3)) then
-        requested_m3 = h_irr * area_m2 / 1000._rk
-        if (requested_m3 > iu_supply_m3) then
-            h_irr = 0._rk
-        else
-            iu_supply_m3 = iu_supply_m3 - requested_m3
-        end if
-    end if
-end subroutine constrain_irrigation_request
 
 end module mod_irrigation

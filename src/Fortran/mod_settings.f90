@@ -80,6 +80,7 @@ type simulation_options
     logical :: wtable_is_measured = .false. ! if .true., water table depth is read from input files instead of being provided by MODFLOW.
     logical :: use_water_availability = .false. ! if .true., irrigation is constrained by IU water availability (distribution network).
     logical :: use_irrigation_turns = .false.   ! if .true., irrigation is constrained by IU turn calendars.
+    logical :: iu_flow_only_in_turn = .true.    ! if .true., network flow cannot pass through out-of-turn IUs (flow is redistributed to sibling nodes).
     character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' - which cell balance files to print
     logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
 
@@ -247,6 +248,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%use_water_availability)
             case('use_irrigation_turns', 'use_irr_turns', 'use_turns', 'use_turn')
                 call assign_value(val, opt%use_irrigation_turns)
+            case('iu_flow_only_in_turn', 'water_enters_iu_only_in_turn', 'gate_iu_flow_by_turn', 'turns_gate_iu_flow')
+                call assign_value(val, opt%iu_flow_only_in_turn)
             case('startdate')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string)

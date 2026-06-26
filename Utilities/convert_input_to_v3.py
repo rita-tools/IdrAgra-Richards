@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """
-Convert an IdrAgra v2 input folder into a v3-style Input folder.
-
-This is a best-effort converter built from the provided v2/v3 examples and
-conversion notes. It intentionally avoids using v2 CropCoef time-series outputs;
-v3 imports static crop parameter files instead.
+Converts an IdrAgra v2 input folder into a v3 input folder.
 """
 
 from __future__ import annotations
@@ -897,6 +893,7 @@ use_modflow_sim = F
 use_measured_wtable = F
 use_water_availability = {use_water}
 use_irrigation_turns = {use_turns}
+iu_flow_only_in_turn = T
 
 StartIrrSeason = {start_irr.isoformat()}
 EndIrrSeason   = {end_irr.isoformat()}
