@@ -14,7 +14,7 @@ use mod_logger, only: logi
 use iso_c_binding
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
 use mod_loop, only: run_one_cell, pass_outputs
-use mod_initialization, only: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+use mod_initialization, only: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
 use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
                            & print_nonconvergence_diagnostics
@@ -233,6 +233,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     end if
     if (arg%verbose) call logi("Simulating day "//itoa(doy)//"...")
 
+    call switch_yearly_cell_info(cell, year)
     current_date = get_date_string(year, doy)
 
     !$omp parallel do default(shared) private(c) schedule(static)

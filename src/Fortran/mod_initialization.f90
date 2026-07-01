@@ -5,12 +5,12 @@ use mod_databases, only: soil_db, land_db, irr_db
 use mod_logger, only: loge, logw, logi
 use mod_settings, only: opts, pars, paths, arg
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
-use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens
+use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens, path_to_sibiling_file
 use mod_weather, only: weather_time_series
 use mod_water_network, only: node_info, irrigation_unit_info
 implicit none
 private
-public :: import_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+public :: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 
 contains
 
@@ -86,11 +86,121 @@ subroutine import_cell_info(cells, default_wtable_z)
     end do
     close(unit)
 
+    ! Deals with information that might change over the simulation years: landuse and irrigation method
+    call initialize_yearly_cell_info(cells)
+    call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_landuse_by_year.txt'), 'landuse')
+    if (opts%sim_mode /= 0) then
+        call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_irr_method_by_year.txt'), 'irrigation')
+    end if
+    call switch_yearly_cell_info(cells, opts%start_date%year)
+
     if (any(opts%control_cells > size(cells))) then
         call loge('Control cells IDs cannot be greater than the total number of cells ('//itoa(size(cells))//').')
         call pause_and_stop
     end if
 end subroutine import_cell_info
+
+subroutine initialize_yearly_cell_info(cells)
+    type(cell_information), intent(inout) :: cells(:)
+    integer :: c, y0, y1
+
+    y0 = opts%start_date%year
+    y1 = opts%end_date%year
+
+    do c = 1, size(cells)
+        if (allocated(cells(c)%landuse_by_year)) deallocate(cells(c)%landuse_by_year)
+        if (allocated(cells(c)%irr_method_by_year)) deallocate(cells(c)%irr_method_by_year)
+
+        allocate(cells(c)%landuse_by_year(y0:y1))
+        allocate(cells(c)%irr_method_by_year(y0:y1))
+
+        cells(c)%landuse_by_year(:) = cells(c)%landuse_id
+        cells(c)%irr_method_by_year(:) = cells(c)%irr_method
+    end do
+end subroutine initialize_yearly_cell_info
+
+subroutine switch_yearly_cell_info(cells, year)
+    type(cell_information), intent(inout) :: cells(:)
+    integer, intent(in) :: year
+    integer :: c
+
+    if (size(cells) == 0) return
+    if (.not. allocated(cells(1)%landuse_by_year)) return
+    if (year < lbound(cells(1)%landuse_by_year, 1) .or. year > ubound(cells(1)%landuse_by_year, 1)) return
+
+    do c = 1, size(cells)
+        cells(c)%landuse_id = cells(c)%landuse_by_year(year)
+        cells(c)%irr_method = cells(c)%irr_method_by_year(year)
+    end do
+end subroutine switch_yearly_cell_info
+
+subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
+    type(cell_information), intent(inout) :: cells(:)
+    character(len=*), intent(in) :: filepath, schedule_kind
+
+    character(len=512) :: line
+    character(len=32), allocatable :: tokens(:)
+    integer :: unit, ios, year, nfields, cell_id, id
+    logical :: exists
+
+    inquire(file=filepath, exist=exists)
+    if (.not. exists) return
+
+    call logi('Importing yearly cell '//trim(schedule_kind)//' overrides from '//trim(filepath))
+    call open_input_file(filepath, arg%reckless, unit)
+    allocate(tokens(max(2 * size(cells) + 1, 32)))
+
+    do
+        read(unit, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+
+        call split_into_tokens(line, tokens, nfields)
+        if (nfields == 0) cycle
+
+        read(tokens(1), *, iostat=ios) year
+        if (ios /= 0) then
+            call loge('Could not read year in '//trim(filepath)//': '//trim(tokens(1)))
+            call pause_and_stop
+        end if
+        if (year < opts%start_date%year .or. year > opts%end_date%year) cycle
+
+        if (nfields /= size(cells) + 1) then
+            call loge('Invalid row format in '//trim(filepath)//' for year '//itop(year)//&
+                    &'. Expected one value for each simulation cell.')
+            call pause_and_stop
+        end if
+
+        do cell_id = 1, size(cells)
+            if (trim(tokens(cell_id + 1)) == '*') return
+
+            read(tokens(cell_id + 1), *, iostat=ios) id
+            if (ios /= 0) then
+                call loge('Invalid '//trim(schedule_kind)//' ID in '//trim(filepath)//' for cell '//itop(cell_id)//&
+                        &' year '//itop(year)//': '//trim(trim(tokens(cell_id + 1))))
+                call pause_and_stop
+            end if
+
+            select case (schedule_kind)
+                case('landuse')
+                    if (all(land_db(:)%id /= id)) then
+                        call loge('Yearly landuse override references ID '//itop(id)//&
+                                &', which is not present in the landuse database.',cell=cell_id)
+                        call pause_and_stop
+                    end if
+                    cells(cell_id)%landuse_by_year(year) = id
+                case('irrigation')
+                    if (all(irr_db(:)%id /= id)) then
+                        call loge('Yearly irrigation override references method ID '//itop(id)//&
+                                &', which is not present in the irrigation database.', cell=cell_id)
+                        call pause_and_stop
+                    end if
+                    cells(cell_id)%irr_method_by_year(year) = id
+            end select
+        end do
+    end do
+
+    close(unit)
+end subroutine import_yearly_cell_info
 
 ! Initializes the soil_stat variable for each cell, according to user options
 subroutine set_initial_moisture_condition(soil_stat, cells)

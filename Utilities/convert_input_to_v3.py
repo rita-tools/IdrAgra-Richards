@@ -827,6 +827,118 @@ def write_cell_info(
     write_text(out_input / "cell_info.txt", "\n".join(lines) + "\n")
 
 
+def year_from_raster_name(path: Path, prefix: str) -> Optional[int]:
+    """Return YYYY from files such as soiluse_2014.asc or irr_meth_2014.asc."""
+    pattern = rf"^{re.escape(prefix)}_(\d{{4}})\.asc$"
+    match = re.match(pattern, path.name, flags=re.I)
+    return int(match.group(1)) if match else None
+
+
+def find_yearly_rasters(geodata: Path, prefix: str) -> List[Tuple[int, Path]]:
+    """Find yearly override rasters and return them sorted by year."""
+    found: List[Tuple[int, Path]] = []
+    for path in geodata.glob(f"{prefix}_*.asc"):
+        year = year_from_raster_name(path, prefix)
+        if year is not None:
+            found.append((year, path))
+    return sorted(found, key=lambda item: (item[0], item[1].name.lower()))
+
+
+def yearly_grid_values(
+    path: Path,
+    active_indices: List[int],
+    fallback_values: Optional[List[int]],
+    default: int,
+    cast,
+    warnings: List[str],
+    label: str,
+) -> List[int]:
+    """Extract active-cell values from a yearly raster, replacing NODATA consistently with cell_info defaults."""
+    grid = read_asc(path)
+    out: List[int] = []
+    nodata_count = 0
+    for pos, idx in enumerate(active_indices):
+        if idx >= len(grid.values):
+            raise ValueError(f"{path}: active cell index {idx} is outside the raster")
+        value = grid.values[idx]
+        if grid.is_nodata(value):
+            nodata_count += 1
+            if fallback_values is not None and pos < len(fallback_values):
+                out.append(fallback_values[pos])
+            else:
+                out.append(default)
+        else:
+            out.append(cast(value))
+    if nodata_count:
+        warnings.append(
+            f"{path.name} contains NODATA for {nodata_count} active {label} cell(s); "
+            "using the base cell_info value where available"
+        )
+    return out
+
+
+def write_yearly_override_table(path: Path, cell_ids: List[str], rows: List[Tuple[int, List[int]]]) -> None:
+    """Write a v3 year-by-year cell override table.
+
+    Columns after year are the active v3 cell IDs in the same order used by cell_info.txt.
+    Each row contains the land-use ID or irrigation-method ID assigned to that cell for that year.
+    """
+    lines = ["year\t" + "\t".join(cell_ids)]
+    for year, values in rows:
+        lines.append(str(year) + "\t" + "\t".join(fmt_num(v) for v in values))
+    write_text(path, "\n".join(lines) + "\n")
+
+
+def write_yearly_cell_overrides(
+    out_input: Path,
+    geodata: Path,
+    active_indices: List[int],
+    cell_ids: List[str],
+    warnings: List[str],
+) -> Dict[str, List[int]]:
+    """Convert v2 yearly ASC rasters into v3 cell_*_by_year.txt override tables."""
+    written: Dict[str, List[int]] = {"landuse": [], "irr_method": []}
+
+    landuse_yearly = find_yearly_rasters(geodata, "soiluse")
+    if landuse_yearly:
+        base_landuse_path = select_base_landuse_grid(geodata)
+        base_landuse = grid_values(base_landuse_path, active_indices, 1, lambda v: int(round(v)))
+        rows: List[Tuple[int, List[int]]] = []
+        for year, raster_path in landuse_yearly:
+            values = yearly_grid_values(
+                raster_path,
+                active_indices,
+                fallback_values=base_landuse,
+                default=1,
+                cast=lambda v: int(round(v)),
+                warnings=warnings,
+                label="landuse",
+            )
+            rows.append((year, values))
+        write_yearly_override_table(out_input / "cell_landuse_by_year.txt", cell_ids, rows)
+        written["landuse"] = [year for year, _ in rows]
+
+    irr_yearly = find_yearly_rasters(geodata, "irr_meth")
+    if irr_yearly:
+        base_irr = grid_values(geodata / "irr_meth.asc", active_indices, 0, lambda v: int(round(v)))
+        rows = []
+        for year, raster_path in irr_yearly:
+            values = yearly_grid_values(
+                raster_path,
+                active_indices,
+                fallback_values=base_irr,
+                default=0,
+                cast=lambda v: int(round(v)),
+                warnings=warnings,
+                label="irrigation-method",
+            )
+            rows.append((year, values))
+        write_yearly_override_table(out_input / "cell_irr_method_by_year.txt", cell_ids, rows)
+        written["irr_method"] = [year for year, _ in rows]
+
+    return written
+
+
 def write_decision_table(out_input: Path, mode: int) -> None:
     lines = [
         "# generated from v2 default IdrAgra behavior",
@@ -1018,6 +1130,9 @@ def convert(args: argparse.Namespace) -> int:
     )
     co2_written = write_co2(v2_root, out_input, warnings)
     write_cell_info(out_input, geodata, active_indices, cell_ids, stations, weather_weights, warnings)
+    yearly_overrides = {"landuse": [], "irr_method": []}
+    if not args.no_yearly_overrides:
+        yearly_overrides = write_yearly_cell_overrides(out_input, geodata, active_indices, cell_ids, warnings)
     control_cells = parse_control_cells(cells_path)
     write_decision_table(out_input, parse_int(params.get("Mode", "0"), 0) or 0)
     write_main_parameters(out_input, params, start, end, control_cells, co2_written, init_written, geodata, active_indices)
@@ -1035,6 +1150,8 @@ def convert(args: argparse.Namespace) -> int:
         f"soil ids: {' '.join(map(str, sorted(set(soil_ids))))}",
         f"soil layer thicknesses [mm]: {' '.join(fmt_num(x) for x in layer_thicknesses)}",
         f"weather dates: {start.isoformat()} to {end.isoformat()}",
+        f"yearly landuse override years: {' '.join(map(str, yearly_overrides.get('landuse', []))) or 'none'}",
+        f"yearly irrigation-method override years: {' '.join(map(str, yearly_overrides.get('irr_method', []))) or 'none'}",
         "",
     ]
     if warnings:
@@ -1068,6 +1185,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["sequential", "id_asc", "cells_txt"],
         default="sequential",
         help="Source for v3 cell IDs. Default: sequential active-cell numbering.",
+    )
+    p.add_argument(
+        "--no-yearly-overrides",
+        action="store_true",
+        help="Do not create cell_landuse_by_year.txt or cell_irr_method_by_year.txt from yearly v2 ASC rasters.",
     )
     p.add_argument(
         "--no-add-root-distrib",

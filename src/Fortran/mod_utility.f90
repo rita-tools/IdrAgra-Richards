@@ -12,7 +12,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
         & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series, tiny_rk, positive, &
-        & percent_string
+        & percent_string, path_to_sibiling_file
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -1606,5 +1606,18 @@ pure function percent_string(part, total) result(percent)
     write(percent, '(F6.2," %")') pct
     percent = adjustl(percent)
 end function percent_string
+
+function path_to_sibiling_file(base_path, filename) result(path)
+    character(len=*), intent(in) :: base_path, filename
+    character(len=512) :: path
+    integer :: split
+
+    split = scan(trim(base_path), trim(delimiter), back=.true.)
+    if (split > 0) then
+        path = trim(base_path(:split))//trim(filename)
+    else
+        path = trim(filename)
+    end if
+end function path_to_sibiling_file
 
 end module mod_utility
