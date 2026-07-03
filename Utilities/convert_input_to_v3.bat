@@ -16,6 +16,7 @@ python ^
     "C:\msys64\home\Soffi\IdrAgra_v3\Utilities\convert_input_to_v3.py" ^
     "%~1" ^
     "%~dpn1_v3" ^
+    --overwrite ^
     --max-layer2-thickness-mm ^
     %MAX_LAYER_THICKNESS_MM%
 

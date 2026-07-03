@@ -11,10 +11,10 @@
 #ProjectName: used to tag output files. If edited out or left blank, the name of the working folder is used instead.
 ProjectName =
 
-# StartDate: simulation start day. Format according to ISO 8601 [yyyy-mm-dd].
-StartDate = 2020-01-01
-#EndDate: simulation end date. Format according to ISO 8601 [yyyy-mm-dd].
-EndDate   = 2020-12-31
+# start_date: simulation start day. Format according to ISO 8601 [yyyy-mm-dd].
+start_date = 2020-01-01
+# end_date: simulation end date. Format according to ISO 8601 [yyyy-mm-dd].
+end_date   = 2020-12-31
 
 # Mode: type of simulation [0...4]
  	# Mode = 0 --> simulation without irrigation
@@ -30,10 +30,10 @@ use_water_availability = T # If T, irrigation is constrained by IU water availab
 use_irrigation_turns = F   # If T, irrigation is constrained by IU turns
 iu_flow_only_in_turn = T    # If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
 
-# StartIrrSeason: date in which irrigation season starts. Format according to ISO 8601 [yyyy-mm-dd].
-StartIrrSeason = 2020-01-01
-# EndIrrSeason: date in which irrigation season ends. Format according to ISO 8601 [yyyy-mm-dd].
-EndIrrSeason   = 2020-12-31
+# irr_season_start: irrigation season start. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
+irr_season_start = ****-04-21
+# irr_season_end: irrigation season end. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
+irr_season_end   = ****-08-10
 
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells

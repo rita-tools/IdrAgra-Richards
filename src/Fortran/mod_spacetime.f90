@@ -6,30 +6,31 @@ use mod_utility, only: rk, pi, pause_and_stop
 use mod_logger, only: loge, logw, logi
 implicit none
 private
-public :: get_sim_length, is_leap, get_date_string, build_date_strings, update_doy, to_hourly_et0, to_hourly_rain, date, &
-        & fill_date, add_days, get_daylight_hrs, parse_date
+public :: get_sim_length, is_leap, get_date_string, build_date_strings, update_doy, to_hourly_et0, to_hourly_rain, date_type, &
+        & fill_date, add_days, get_daylight_hrs, parse_date, parse_season_date, same_month_day_in_year, doy_in_year,          &
+        & date_to_ordinal, is_date_string_yearless
 
-type date
+type date_type
     integer::day
     integer::month
     integer::year
     integer::doy
     integer::weekday
-end type date
+end type date_type
 
 ! todo: consider adding "days_in_month" as a module-level variable
 contains
 
-! Converts an input string (dd/mm/yyyy or mm/dd/yyyy) to a type(date) variable
+! Converts an input string (yyyy-mm-dd) to a type(date_type) variable
 function parse_date(str) result(dt)
     character(len=*), intent(in) :: str
-    type(date) :: dt
+    type(date_type) :: dt
     integer :: dd, mm, yyyy, ios
 
     read(str, '(I4,1X,I2,1X,I2)', iostat=ios) yyyy, mm, dd
 
-    if (ios /= 0 .or. dd > 31 .or. mm > 12) then
-        call loge('Could not correctly parse string "'//trim(str)//'"as a date. Is it in the correct format (yyyy-mm-dd)?')
+    if (ios /= 0 .or. .not. is_a_valid_date(dd, mm, yyyy)) then
+        call loge('Could not correctly parse string "'//trim(str)//'" as a date. Is it in the correct format (yyyy-mm-dd)?')
         call pause_and_stop
     end if
 
@@ -39,9 +40,107 @@ function parse_date(str) result(dt)
     call fill_date(dt)
 end function parse_date
 
+! Converts an irrigation-season date string to a date.
+! Accepted formats are yyyy-mm-dd, ****-mm-dd, and mm-dd.
+! Wildcard-year inputs use reference_year only to calculate doy/weekday; the month/day is what matters.
+function parse_season_date(str, reference_year) result(dt)
+    character(len=*), intent(in) :: str
+    integer, intent(in) :: reference_year
+    type(date_type) :: dt
+
+    character(len=10) :: clean_str
+    integer :: dd, mm, ios
+
+    clean_str = adjustl(str)
+
+    if (len_trim(clean_str) == 5) then
+        read(clean_str, '(I2,1X,I2)', iostat=ios) mm, dd
+    else if (len_trim(clean_str) == 10 .and. clean_str(1:4) == '****') then
+        read(clean_str(6:10), '(I2,1X,I2)', iostat=ios) mm, dd
+    else
+        dt = parse_date(clean_str)
+        return
+    end if
+
+    if (ios /= 0 .or. .not. is_a_valid_date(dd, mm, reference_year)) then
+        call loge('Could not correctly parse irrigation-season date "'//trim(str)//&
+                & '". Accepted formats are yyyy-mm-dd, ****-mm-dd, and mm-dd.')
+        call pause_and_stop
+    end if
+
+    dt%day = dd
+    dt%month = mm
+    dt%year = reference_year
+    call fill_date(dt)
+end function parse_season_date
+
+function same_month_day_in_year(dt, year) result(new_date)
+    type(date_type), intent(in) :: dt
+    integer, intent(in) :: year
+    type(date_type) :: new_date
+
+    character(len=5) :: month_day
+    character(len=10) :: year_str
+
+    if (.not. is_a_valid_date(dt%day, dt%month, year)) then
+        write(month_day, '(I2.2, "-", I2.2)') dt%month, dt%day
+        write(year_str, '(I0)') year
+        call loge('Cannot use recurring date '//month_day//' in year '//trim(year_str)//&
+                & ' because that month/day does not exist.')
+        call pause_and_stop
+    end if
+
+    new_date = dt
+    new_date%year = year
+    call fill_date(new_date)
+end function same_month_day_in_year
+
+function doy_in_year(dt, year) result(doy)
+    type(date_type), intent(in) :: dt
+    integer, intent(in) :: year
+    integer :: doy
+    type(date_type) :: new_date
+
+    new_date = same_month_day_in_year(dt, year)
+    doy = new_date%doy
+end function doy_in_year
+
+function date_to_ordinal(dt) result(ordinal)
+    type(date_type), intent(in) :: dt
+    integer :: ordinal, year
+
+    ordinal = dt%doy
+    do year = 1, dt%year - 1
+        ordinal = ordinal + merge(366, 365, is_leap(year))
+    end do
+end function date_to_ordinal
+
+pure function is_a_valid_date(dd, mm, yyyy) result(is_valid)
+    integer, intent(in) :: dd, mm, yyyy
+    logical :: is_valid
+    integer :: days_in_month(12)
+
+    days_in_month = [31,28,31,30,31,30,31,31,30,31,30,31]
+
+    is_valid = yyyy >= 1 .and. mm >= 1 .and. mm <= 12
+    if (.not. is_valid) return
+
+    if (is_leap(yyyy)) days_in_month(2) = 29
+    is_valid = dd >= 1 .and. dd <= days_in_month(mm)
+end function is_a_valid_date
+
+function is_date_string_yearless(str) result(is_yearless)
+    character(len=*), intent(in) :: str
+    logical :: is_yearless
+    character(len=10) :: clean_str
+
+    clean_str = adjustl(str)
+    is_yearless = len_trim(clean_str) == 5 .or. (len_trim(clean_str) == 10 .and. clean_str(1:4) == '****')
+end function is_date_string_yearless
+
 ! calculates doy and weekday from day, month and year
 pure subroutine fill_date(dt)
-    type(date), intent(inout) :: dt
+    type(date_type), intent(inout) :: dt
     integer, dimension(12) :: days_in_month
     integer :: y, m, d, i
 
@@ -66,7 +165,7 @@ end subroutine fill_date
 ! for each year of simulation, sums 365 (366 if leap year) to sim_length.
 ! treats all years as full-years (365/366 days), and corrects for mid-year start/end dates at the end.
 pure function get_sim_length(start_date, end_date) result(sim_length)
-    type(date), intent(in) :: start_date, end_date
+    type(date_type), intent(in) :: start_date, end_date
     integer :: sim_length, start_buffer, end_buffer, year
 
     sim_length = 0
@@ -126,7 +225,7 @@ end function get_date_string
 
 ! builds an array of dates (yyyy-mm-dd) for n days, starting from start_date.
 pure function build_date_strings(start_date, n_days) result(date_strings)
-    type(date), intent(in) :: start_date
+    type(date_type), intent(in) :: start_date
     integer, intent(in) :: n_days
     character(len=10), allocatable :: date_strings(:)
 
@@ -186,9 +285,9 @@ pure function to_hourly_rain(h_rain) result(h_rain_24)
 end function to_hourly_rain
 
 pure function add_days(dt, n_days) result(new_date)
-    type(date), intent(in) :: dt
+    type(date_type), intent(in) :: dt
     integer, intent(in) :: n_days
-    type(date) :: new_date
+    type(date_type) :: new_date
     integer :: i, days_in_month(12)
     new_date = dt
 

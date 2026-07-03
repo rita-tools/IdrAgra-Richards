@@ -36,6 +36,10 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def progress(message: str) -> None:
+    print(f"[convert] {message}", flush=True)
+
+
 def clean_value(value: str) -> str:
     value = value.split("#", 1)[0].strip()
     if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
@@ -56,6 +60,101 @@ def parse_key_values(path: Path) -> Dict[str, str]:
         if key:
             out[key] = clean_value(value)
     return out
+
+
+def looks_like_main_parameters(path: Path) -> bool:
+    values = parse_key_values(path)
+    if not values:
+        return False
+    keys = {key.lower() for key in values}
+    return (
+        "mode" in keys
+        and ("inputpath" in keys or "meteopath" in keys)
+        and ("zevap" in keys or "zroot" in keys or "startirrseason" in keys)
+    )
+
+
+def find_case_insensitive(parent: Path, name: str) -> Optional[Path]:
+    candidate = parent / name
+    if candidate.exists():
+        return candidate
+    lower_name = name.lower()
+    for item in parent.iterdir():
+        if item.name.lower() == lower_name:
+            return item
+    return None
+
+
+def bat_parameter_candidates(path: Path) -> List[str]:
+    text = read_text(path)
+    candidates: List[str] = []
+    # The common v2 launcher form is: executable -f parameter_file.txt
+    for match in re.finditer(r'''(?:^|\s)[-/]f\s+([^\s"']+|"[^"]+"|'[^']+')''', text, flags=re.I | re.M):
+        token = match.group(1).strip().strip('\"\'')
+        if token.lower().endswith(".txt"):
+            candidates.append(token)
+    # Fallback: collect text-file tokens from the BAT, then validate them as IdrAgra parameter files.
+    for match in re.finditer(r'''([^\s"']+\.txt|"[^"]+\.txt"|'[^']+\.txt')''', text, flags=re.I):
+        token = match.group(1).strip().strip('\"\'')
+        if token not in candidates:
+            candidates.append(token)
+    return candidates
+
+
+def discover_main_file(root: Path) -> Tuple[Path, Optional[Path]]:
+    default = find_case_insensitive(root, "idragra_parameters.txt")
+    if default is not None and looks_like_main_parameters(default):
+        return default, None
+
+    for bat in sorted(root.glob("*.bat")):
+        for candidate_name in bat_parameter_candidates(bat):
+            candidate = find_case_insensitive(root, candidate_name)
+            if candidate is not None and candidate.is_file() and looks_like_main_parameters(candidate):
+                return candidate, bat
+
+    candidates = [p for p in sorted(root.glob("*.txt")) if looks_like_main_parameters(p)]
+    if len(candidates) == 1:
+        return candidates[0], None
+    if len(candidates) > 1:
+        names = ", ".join(p.name for p in candidates)
+        raise FileNotFoundError(
+            f"Multiple possible IdrAgra parameter files found in {root}: {names}. "
+            "Use the folder with the BAT file that specifies the correct -f file, or rename the desired file."
+        )
+    raise FileNotFoundError(f"Cannot find an IdrAgra main parameter file in {root}")
+
+
+def resolve_v2_root_and_main_file(path: Path) -> Tuple[Path, Path, Optional[Path]]:
+    path = path.resolve()
+    if path.is_file():
+        if path.suffix.lower() == ".txt" and looks_like_main_parameters(path):
+            return path.parent, path, None
+        if path.suffix.lower() == ".bat":
+            for candidate_name in bat_parameter_candidates(path):
+                candidate = find_case_insensitive(path.parent, candidate_name)
+                if candidate is not None and looks_like_main_parameters(candidate):
+                    return path.parent, candidate, path
+        raise FileNotFoundError(f"Cannot resolve an IdrAgra v2 dataset from file: {path}")
+
+    try:
+        main_file, bat_file = discover_main_file(path)
+        return path, main_file, bat_file
+    except FileNotFoundError:
+        pass
+
+    child_matches: List[Tuple[Path, Path, Optional[Path]]] = []
+    for child in sorted(p for p in path.iterdir() if p.is_dir()):
+        try:
+            child_main, child_bat = discover_main_file(child)
+            child_matches.append((child, child_main, child_bat))
+        except FileNotFoundError:
+            continue
+    if len(child_matches) == 1:
+        return child_matches[0]
+    if len(child_matches) > 1:
+        names = ", ".join(item[0].name for item in child_matches)
+        raise FileNotFoundError(f"Multiple child IdrAgra datasets found in {path}: {names}")
+    raise FileNotFoundError(f"Cannot find an IdrAgra main parameter file in {path} or a single child directory")
 
 
 def bool_from_tf(value: str, default: bool = False) -> bool:
@@ -81,6 +180,48 @@ def fmt_num(value) -> str:
             return str(int(round(value)))
         return ("%.10g" % value)
     return str(value)
+
+
+
+
+def format_table(rows: List[Sequence[object]], tab_size: int = 8, min_gap: int = 2) -> str:
+    """Return a whitespace-separated table aligned using tab stops.
+
+    The file uses tab characters, but it may write more than one tab between
+    adjacent fields. Column start positions are calculated from the widest value
+    in each previous column and rounded up to the next tab stop. This displays
+    neatly in editors using standard 8-character tab stops.
+    """
+    str_rows = [[fmt_num(cell) for cell in row] for row in rows]
+    if not str_rows:
+        return ""
+    col_count = max(len(row) for row in str_rows)
+    widths = [0] * col_count
+    for row in str_rows:
+        for i, value in enumerate(row):
+            widths[i] = max(widths[i], len(value))
+
+    starts = [0] * col_count
+    for i in range(1, col_count):
+        raw_start = starts[i - 1] + widths[i - 1] + min_gap
+        starts[i] = ((raw_start + tab_size - 1) // tab_size) * tab_size
+
+    lines: List[str] = []
+    for row in str_rows:
+        parts: List[str] = []
+        col_pos = 0
+        for i, value in enumerate(row):
+            parts.append(value)
+            col_pos += len(value)
+            if i == len(row) - 1:
+                continue
+            target = starts[i + 1]
+            spaces_needed = max(1, target - col_pos)
+            tabs_needed = max(1, (spaces_needed + tab_size - 1) // tab_size)
+            parts.append("\t" * tabs_needed)
+            col_pos += tabs_needed * tab_size - (col_pos % tab_size)
+        lines.append("".join(parts).rstrip())
+    return "\n".join(lines)
 
 
 def parse_float(value: str, default: Optional[float] = None) -> Optional[float]:
@@ -192,8 +333,52 @@ def parse_date_dmy(text: str) -> dt.date:
     return dt.datetime.strptime(text.strip(), "%d/%m/%Y").date()
 
 
+def is_leap_year(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
 def doy_to_date(year: int, doy: int) -> dt.date:
     return dt.date(year, 1, 1) + dt.timedelta(days=max(1, doy) - 1)
+
+
+def doy_to_v3_month_day(doy: int, start: dt.date, end: dt.date) -> str:
+    """Convert a v2 irrigation-season DOY to a v3 recurring month-day token.
+
+    v3 accepts yyyy-mm-dd, ****-mm-dd and mm-dd. For v2 DOY values, use
+    ****-mm-dd so the irrigation season is repeated every simulation year. The
+    DOY calendar is non-leap by default. If the simulation spans exactly one
+    year and that year is leap, interpret the DOY in that leap year instead.
+    """
+    one_year = start.year == end.year
+    year = start.year if (one_year and is_leap_year(start.year)) else 2001
+    max_doy = 366 if is_leap_year(year) else 365
+    doy = max(1, min(int(doy), max_doy))
+    date = dt.date(year, 1, 1) + dt.timedelta(days=doy - 1)
+    return f"****-{date.month:02d}-{date.day:02d}"
+
+
+def irrigation_season_value_to_v3(value: str, start: dt.date, end: dt.date, default_doy: int) -> str:
+    """Return a v3 irrigation-season date token from a v2 value.
+
+    Integer values are interpreted as DOY. Existing yyyy-mm-dd, ****-mm-dd,
+    mm-dd, yyyy/mm/dd, ****/mm/dd or mm/dd values are normalized and passed on.
+    """
+    raw = clean_value(value or "")
+    if not raw:
+        return doy_to_v3_month_day(default_doy, start, end)
+    if re.fullmatch(r"\d{1,3}", raw):
+        return doy_to_v3_month_day(int(raw), start, end)
+    normalized = raw.replace("/", "-")
+    if re.fullmatch(r"\*{4}-\d{1,2}-\d{1,2}", normalized):
+        _, month, day = normalized.split("-")
+        return f"****-{int(month):02d}-{int(day):02d}"
+    if re.fullmatch(r"\d{1,2}-\d{1,2}", normalized):
+        month, day = normalized.split("-")
+        return f"****-{int(month):02d}-{int(day):02d}"
+    if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", normalized):
+        year, month, day = normalized.split("-")
+        return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    return raw
 
 
 def date_range(start: dt.date, end: dt.date) -> List[dt.date]:
@@ -286,16 +471,6 @@ def split_transpirative_layers(total_mm: float, max_thickness_mm: float) -> List
     layers = [each for _ in range(n)]
     # Avoid outputs such as 299.999999999 due to binary rounding.
     return [round(x, 6) for x in layers]
-
-
-def resolve_v2_root(path: Path) -> Path:
-    path = path.resolve()
-    if (path / "idragra_parameters.txt").exists():
-        return path
-    children = [p for p in path.iterdir() if p.is_dir() and (p / "idragra_parameters.txt").exists()]
-    if len(children) == 1:
-        return children[0]
-    raise FileNotFoundError(f"Cannot find idragra_parameters.txt in {path} or a single child directory")
 
 
 def copy_crop_files(v2_root: Path, out_input: Path, warnings: List[str], add_root_distrib: bool = True) -> None:
@@ -427,15 +602,16 @@ def write_landuse_db(v2_root: Path, out_input: Path, warnings: List[str]) -> Non
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not src.exists():
         warnings.append(f"Landuse file not found: {src}")
-        write_text(dst, "# generated by converter\nID\tis_urb\tcrop1\tcrop2\tcrop3\tcrop4\n")
+        rows = [["ID", "is_urb", "crop1", "crop2", "crop3", "crop4"]]
+        write_text(dst, "# generated by converter\n" + format_table(rows) + "\n")
         return
-    lines = ["# generated from v2 landuses/soil_uses.txt", "ID\tis_urb\tcrop1\tcrop2\tcrop3\tcrop4"]
+    rows: List[List[object]] = [["ID", "is_urb", "crop1", "crop2", "crop3", "crop4"]]
     for lu_id, crops in parse_landuse_rows(src):
         clean_crops = ["" if c == "*" else c for c in crops[:4]]
         while len(clean_crops) < 4:
             clean_crops.append("")
-        lines.append("\t".join([lu_id, "0"] + clean_crops))
-    write_text(dst, "\n".join(lines) + "\n")
+        rows.append([lu_id, "0"] + clean_crops)
+    write_text(dst, "# generated from v2 landuses/soil_uses.txt\n" + format_table(rows) + "\n")
 
 
 def select_base_landuse_grid(geodata: Path) -> Optional[Path]:
@@ -462,23 +638,14 @@ def active_cell_indices(geodata: Path, warnings: List[str]) -> Tuple[List[int], 
     return active, grid
 
 
-def cell_ids_for(active_indices: List[int], geodata: Path, cells_path: Path, source: str, warnings: List[str]) -> List[str]:
-    if source == "sequential":
-        return [str(i + 1) for i in range(len(active_indices))]
-    if source == "id_asc":
-        id_path = geodata / "id.asc"
-        if id_path.exists():
-            grid = read_asc(id_path)
-            return [fmt_num(grid.values[i]) for i in active_indices]
-        warnings.append("--cell-id-source id_asc requested, but id.asc is missing; using sequential IDs")
-        return [str(i + 1) for i in range(len(active_indices))]
-    if source == "cells_txt":
-        ids = parse_control_cells(cells_path)
-        if len(ids) == len(active_indices):
-            return ids
-        warnings.append("--cell-id-source cells_txt requested, but cells.txt row count does not match active cells; using sequential IDs")
-        return [str(i + 1) for i in range(len(active_indices))]
-    raise ValueError(f"Unsupported cell id source: {source}")
+def domain_cell_ids(active_indices: List[int]) -> List[str]:
+    """Assign v3 cell IDs from the active cells in the domain raster.
+
+    ASC grids are read in their natural row-major order: left-to-right within
+    each row, and top-to-bottom across rows. Active cells receive IDs starting
+    from 1 in that order.
+    """
+    return [str(i + 1) for i in range(len(active_indices))]
 
 
 def grid_values(path: Optional[Path], active_indices: List[int], default, cast=None) -> List:
@@ -594,7 +761,8 @@ def write_weather_files(
     start = max(starts)
     end = min(ends)
     dates = date_range(start, end)
-    n_nearest = parse_int(params.get("MeteoStatWeightNum", "1"), 1) or 1
+    n_nearest = parse_int(params.get("MeteoStatWeightNum", "5"), 5) or 5
+    progress(f"Using up to {n_nearest} nearest meteorological station(s) for weather interpolation")
     weights = compute_weather_weights(geodata, active_indices, domain_grid, stations, n_nearest, warnings)
 
     variable_map = {
@@ -608,11 +776,12 @@ def write_weather_files(
     }
     out_dir = out_input / "Weather"
     out_dir.mkdir(parents=True, exist_ok=True)
-    header = "Date\t" + "\t".join(f"cell{i+1}" for i in range(len(active_indices)))
+    header = ["Date"] + [f"cell{i+1}" for i in range(len(active_indices))]
     for out_name, col in variable_map.items():
-        lines = ["# generated from v2 station weather files", header]
+        progress(f"Writing weather file {out_name} ({col})")
+        rows: List[List[object]] = [header]
         for d in dates:
-            vals: List[str] = []
+            vals: List[object] = []
             for wmap in weights:
                 value = 0.0
                 for sid, w in wmap.items():
@@ -621,9 +790,9 @@ def write_weather_files(
                         value += w * st.rows_by_date[d][col]
                     except KeyError as exc:
                         raise KeyError(f"Missing weather column/date {col}/{d} for station {sid}") from exc
-                vals.append(fmt_num(round(value, 6)))
-            lines.append(d.isoformat() + "\t" + "\t".join(vals))
-        write_text(out_dir / out_name, "\n".join(lines) + "\n")
+                vals.append(round(value, 6))
+            rows.append([d.isoformat()] + vals)
+        write_text(out_dir / out_name, "# generated from v2 station weather files\n" + format_table(rows) + "\n")
     return start, end, stations, weights
 
 
@@ -642,42 +811,102 @@ def write_co2(v2_root: Path, out_input: Path, warnings: List[str]) -> bool:
             continue
         if len(parts) >= 2 and re.match(r"^\d{4}$", parts[0]):
             rows.append((parts[0], parts[1]))
-    lines = ["# generated from v2 CO2_conc.dat", "year\tco2_concentration (ppm)"]
+    table_rows: List[List[object]] = [["year", "co2_concentration (ppm)"]]
     for year, co2 in rows:
-        lines.append(f"{year}\t{co2}")
-    write_text(out_input / "Weather" / "CO2_conc.txt", "\n".join(lines) + "\n")
+        table_rows.append([year, co2])
+    write_text(out_input / "Weather" / "CO2_conc.txt", "# generated from v2 CO2_conc.dat\n" + format_table(table_rows) + "\n")
     return bool(rows)
 
 
-def representative_by_soil(
-    soil_ids: List[int],
-    active_indices: List[int],
+SOIL_PARAMS = ["Ksat", "Theta_sat", "Theta_FC", "Theta_WP", "Theta_r"]
+SOIL_LAYER1_RASTERS = {
+    "Ksat": "Ksat_I.asc",
+    "Theta_sat": "ThetaI_sat.asc",
+    "Theta_FC": "ThetaI_FC.asc",
+    "Theta_WP": "ThetaI_WP.asc",
+    "Theta_r": "ThetaI_r.asc",
+}
+SOIL_LAYER2_RASTERS = {
+    "Ksat": "Ksat_II.asc",
+    "Theta_sat": "ThetaII_sat.asc",
+    "Theta_FC": "ThetaII_FC.asc",
+    "Theta_WP": "ThetaII_WP.asc",
+    "Theta_r": "ThetaII_r.asc",
+}
+
+
+def load_soil_parameter_grids(geodata: Path, warnings: List[str]) -> Dict[Tuple[str, str], Optional[AscGrid]]:
+    """Load soil hydraulic rasters used to define generated v3 soil IDs."""
+    grids: Dict[Tuple[str, str], Optional[AscGrid]] = {}
+    for layer_name, raster_map in (("I", SOIL_LAYER1_RASTERS), ("II", SOIL_LAYER2_RASTERS)):
+        for param_name, raster_name in raster_map.items():
+            path = geodata / raster_name
+            if path.exists():
+                grids[(layer_name, param_name)] = read_asc(path)
+            else:
+                grids[(layer_name, param_name)] = None
+                warnings.append(f"Missing soil parameter raster: {raster_name}; generated soil classes will use '*' for {param_name}_{layer_name}")
+    return grids
+
+
+def soil_param_value(
+    grid: Optional[AscGrid],
+    idx: int,
+    raster_label: str,
+    nodata_counts: Dict[str, int],
+) -> str:
+    """Return a stable string value for a soil parameter at one active cell."""
+    if grid is None:
+        return "*"
+    if idx >= len(grid.values):
+        raise ValueError(f"{grid.path}: active cell index {idx} is outside the raster")
+    value = grid.values[idx]
+    if grid.is_nodata(value):
+        nodata_counts[raster_label] += 1
+        return "*"
+    return fmt_num(value)
+
+
+def build_generated_soil_classes(
     geodata: Path,
-    raster_name: str,
-    label: str,
+    active_indices: List[int],
     warnings: List[str],
-) -> Dict[int, Optional[float]]:
-    path = geodata / raster_name
-    if not path.exists():
-        warnings.append(f"Missing soil parameter raster: {path.name}")
-        return {sid: None for sid in sorted(set(soil_ids))}
-    grid = read_asc(path)
-    vals: Dict[int, List[float]] = defaultdict(list)
-    for sid, idx in zip(soil_ids, active_indices):
-        v = grid.values[idx]
-        if not grid.is_nodata(v):
-            vals[sid].append(v)
-    out: Dict[int, Optional[float]] = {}
-    for sid in sorted(set(soil_ids)):
-        values = vals.get(sid, [])
-        if not values:
-            out[sid] = None
-            continue
-        first = values[0]
-        if any(abs(v - first) > 1e-9 for v in values[1:]):
-            warnings.append(f"Soil id {sid} has multiple {label} values; using the first value encountered")
-        out[sid] = first
-    return out
+) -> Tuple[List[int], Dict[int, Dict[str, Dict[str, str]]]]:
+    """Generate v3 soil IDs from unique combinations of soil parameter values.
+
+    v2 soilid.asc is intentionally ignored. Each active cell is represented by
+    the tuple of its layer-I and layer-II hydraulic parameters. The first unique
+    tuple encountered receives soil ID 1, the next receives ID 2, and so on.
+    """
+    grids = load_soil_parameter_grids(geodata, warnings)
+    nodata_counts: Dict[str, int] = defaultdict(int)
+    class_by_key: Dict[Tuple[str, ...], int] = {}
+    classes: Dict[int, Dict[str, Dict[str, str]]] = {}
+    soil_ids: List[int] = []
+
+    for idx in active_indices:
+        layer_values: Dict[str, Dict[str, str]] = {"I": {}, "II": {}}
+        key_parts: List[str] = []
+        for layer_name in ("I", "II"):
+            for param_name in SOIL_PARAMS:
+                value = soil_param_value(
+                    grids[(layer_name, param_name)],
+                    idx,
+                    f"{param_name}_{layer_name}",
+                    nodata_counts,
+                )
+                layer_values[layer_name][param_name] = value
+                key_parts.append(value)
+        key = tuple(key_parts)
+        if key not in class_by_key:
+            soil_id = len(class_by_key) + 1
+            class_by_key[key] = soil_id
+            classes[soil_id] = layer_values
+        soil_ids.append(class_by_key[key])
+
+    for label, count in sorted(nodata_counts.items()):
+        warnings.append(f"Soil parameter {label} contains NODATA for {count} active cell(s); generated soil classes use '*' for those values")
+    return soil_ids, classes
 
 
 def write_soil_db(
@@ -689,56 +918,36 @@ def write_soil_db(
     max_layer2_thickness_mm: float,
     warnings: List[str],
 ) -> Tuple[List[int], List[float]]:
-    soil_grid_path = geodata / "soilid.asc"
-    if not soil_grid_path.exists():
-        raise FileNotFoundError(f"Required soilid.asc not found in {geodata}")
-    soil_grid = read_asc(soil_grid_path)
-    soil_ids = [int(round(soil_grid.values[i])) for i in active_indices]
-    unique_soils = sorted(set(soil_ids))
-
     z_evap_m = parse_float(params.get("zEvap", "0.1"), 0.1) or 0.1
     z_root_m = parse_float(params.get("zRoot", "0.9"), 0.9) or 0.9
     layer_thicknesses = [round(z_evap_m * 1000.0, 6)] + split_transpirative_layers(z_root_m * 1000.0, max_layer2_thickness_mm)
 
-    layer1_rasters = {
-        "Ksat": "Ksat_I.asc",
-        "Theta_sat": "ThetaI_sat.asc",
-        "Theta_FC": "ThetaI_FC.asc",
-        "Theta_WP": "ThetaI_WP.asc",
-        "Theta_r": "ThetaI_r.asc",
-    }
-    layer2_rasters = {
-        "Ksat": "Ksat_II.asc",
-        "Theta_sat": "ThetaII_sat.asc",
-        "Theta_FC": "ThetaII_FC.asc",
-        "Theta_WP": "ThetaII_WP.asc",
-        "Theta_r": "ThetaII_r.asc",
-    }
-    first = {name: representative_by_soil(soil_ids, active_indices, geodata, raster, f"{name}_I", warnings) for name, raster in layer1_rasters.items()}
-    second = {name: representative_by_soil(soil_ids, active_indices, geodata, raster, f"{name}_II", warnings) for name, raster in layer2_rasters.items()}
+    soil_ids, soil_classes = build_generated_soil_classes(geodata, active_indices, warnings)
 
-    lines = [
-        "# generated from v2 soil rasters. ksat is assumed to be mm/h; VG curve parameters are left to v3 (*)",
-        "id\tlyr\tthic\tksat\tt_sat\tt_fc\tt_wp\tt_res\tn\tm\ta",
-    ]
-    for sid in unique_soils:
+    rows: List[List[object]] = [["id", "lyr", "thic", "ksat", "t_sat", "t_fc", "t_wp", "t_res", "n", "m", "a"]]
+    for sid in sorted(soil_classes):
         for lyr_idx, thic in enumerate(layer_thicknesses, start=1):
-            source = first if lyr_idx == 1 else second
-            row = [
+            source_layer = "I" if lyr_idx == 1 else "II"
+            source = soil_classes[sid][source_layer]
+            rows.append([
                 sid,
                 lyr_idx,
                 thic,
-                source["Ksat"].get(sid),
-                source["Theta_sat"].get(sid),
-                source["Theta_FC"].get(sid),
-                source["Theta_WP"].get(sid),
-                source["Theta_r"].get(sid),
+                source["Ksat"],
+                source["Theta_sat"],
+                source["Theta_FC"],
+                source["Theta_WP"],
+                source["Theta_r"],
                 "*",
                 "*",
                 "*",
-            ]
-            lines.append("\t".join(fmt_num(x) for x in row))
-    write_text(out_input / "Soil" / "soil_db.txt", "\n".join(lines) + "\n")
+            ])
+    write_text(
+        out_input / "Soil" / "soil_db.txt",
+        "# generated from unique active-cell soil parameter combinations. ksat is assumed to be mm/h; VG curve parameters are left to v3 (*)\n"
+        + format_table(rows)
+        + "\n",
+    )
     return soil_ids, layer_thicknesses
 
 
@@ -761,19 +970,20 @@ def write_initial_conditions(
     if not p_ii.exists():
         p_ii = init_path / "IC_thetaII.asc"
     if not p_i.exists() or not p_ii.exists():
-        warnings.append("Initial condition rasters not found; v3 can default to field capacity if InitConditionFile is blank")
+        if bool_from_tf(params.get("InitialThetaFlag", "F")):
+            warnings.append(
+                "InitialThetaFlag is T, but initial condition rasters were not found; "
+                "the generated v3 parameters will use warmup instead."
+            )
         return False
     g_i = read_asc(p_i)
     g_ii = read_asc(p_ii)
     n_layers = len(layer_thicknesses)
-    lines = [
-        "# generated from v2 initial soil moisture rasters",
-        "cell_id\t" + "\t".join(f"theta{i}" for i in range(1, n_layers + 1)),
-    ]
+    rows: List[List[object]] = [["cell_id"] + [f"theta{i}" for i in range(1, n_layers + 1)]]
     for cell_id, idx in zip(cell_ids, active_indices):
         vals = [g_i.values[idx]] + [g_ii.values[idx] for _ in range(n_layers - 1)]
-        lines.append(cell_id + "\t" + "\t".join(fmt_num(v) for v in vals))
-    write_text(out_input / "Soil" / "initial_condition.txt", "\n".join(lines) + "\n")
+        rows.append([cell_id] + vals)
+    write_text(out_input / "Soil" / "initial_condition.txt", "# generated from v2 initial soil moisture rasters\n" + format_table(rows) + "\n")
     return True
 
 
@@ -782,11 +992,11 @@ def write_cell_info(
     geodata: Path,
     active_indices: List[int],
     cell_ids: List[str],
+    soil_ids: List[int],
     stations: Dict[int, Station],
     weights: List[Dict[int, float]],
     warnings: List[str],
 ) -> None:
-    soil_ids = grid_values(geodata / "soilid.asc", active_indices, 1, lambda v: int(round(v)))
     landuse_path = select_base_landuse_grid(geodata)
     if landuse_path is None:
         warnings.append("No soiluse.asc or soiluse_YYYY.asc found; landuse_id defaults to 1")
@@ -803,7 +1013,7 @@ def write_cell_info(
         areas = [cell_area for _ in active_indices]
 
     first_station = next(iter(stations.values()))
-    lines = ["cell\tsoil_id\tlanduse_id\tirr_unit_id\tirr_method\tslope\tlatitude\taltitude\tarea[m2]"]
+    rows: List[List[object]] = [["cell", "soil_id", "landuse_id", "irr_unit_id", "irr_method", "slope", "latitude", "altitude", "area[m2]"]]
     for i, cell_id in enumerate(cell_ids):
         wmap = weights[i] if i < len(weights) else {}
         if wmap:
@@ -812,7 +1022,7 @@ def write_cell_info(
         else:
             lat = first_station.lat or 0.0
             alt = first_station.alt or 0.0
-        row = [
+        rows.append([
             cell_id,
             soil_ids[i],
             landuse_ids[i],
@@ -822,9 +1032,8 @@ def write_cell_info(
             lat,
             alt,
             areas[i],
-        ]
-        lines.append("\t".join(fmt_num(x) for x in row))
-    write_text(out_input / "cell_info.txt", "\n".join(lines) + "\n")
+        ])
+    write_text(out_input / "cell_info.txt", format_table(rows) + "\n")
 
 
 def year_from_raster_name(path: Path, prefix: str) -> Optional[int]:
@@ -852,10 +1061,14 @@ def yearly_grid_values(
     cast,
     warnings: List[str],
     label: str,
-) -> List[int]:
-    """Extract active-cell values from a yearly raster, replacing NODATA consistently with cell_info defaults."""
+) -> List[object]:
+    """Extract active-cell values from a yearly raster.
+
+    NODATA in an active cell is written as '*', which v3 interprets as
+    'use the regular value from cell_info.txt'.
+    """
     grid = read_asc(path)
-    out: List[int] = []
+    out: List[object] = []
     nodata_count = 0
     for pos, idx in enumerate(active_indices):
         if idx >= len(grid.values):
@@ -863,30 +1076,27 @@ def yearly_grid_values(
         value = grid.values[idx]
         if grid.is_nodata(value):
             nodata_count += 1
-            if fallback_values is not None and pos < len(fallback_values):
-                out.append(fallback_values[pos])
-            else:
-                out.append(default)
+            out.append("*")
         else:
             out.append(cast(value))
     if nodata_count:
         warnings.append(
             f"{path.name} contains NODATA for {nodata_count} active {label} cell(s); "
-            "using the base cell_info value where available"
+            "writing '*' so v3 uses the regular cell_info.txt value"
         )
     return out
 
 
-def write_yearly_override_table(path: Path, cell_ids: List[str], rows: List[Tuple[int, List[int]]]) -> None:
+def write_yearly_override_table(path: Path, cell_ids: List[str], rows: List[Tuple[int, List[object]]]) -> None:
     """Write a v3 year-by-year cell override table.
 
     Columns after year are the active v3 cell IDs in the same order used by cell_info.txt.
     Each row contains the land-use ID or irrigation-method ID assigned to that cell for that year.
     """
-    lines = ["year\t" + "\t".join(cell_ids)]
+    table_rows: List[List[object]] = [["year"] + list(cell_ids)]
     for year, values in rows:
-        lines.append(str(year) + "\t" + "\t".join(fmt_num(v) for v in values))
-    write_text(path, "\n".join(lines) + "\n")
+        table_rows.append([year] + list(values))
+    write_text(path, format_table(table_rows) + "\n")
 
 
 def write_yearly_cell_overrides(
@@ -940,22 +1150,25 @@ def write_yearly_cell_overrides(
 
 
 def write_decision_table(out_input: Path, mode: int) -> None:
-    lines = [
-        "# generated from v2 default IdrAgra behavior",
-        "Action\tOut1\tOut2\tOut3\tDOY\tGDD\th_pond\th_lyr1\th_forecast\tt_rootzone\ttemp_avg\tirr_method\tcrop_id",
-        "'Sow'\t'-'\t'-'\t'-'\t'>= sow_date_min AND <= sow_date_min + sow_delay_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'>= temp_sow_min'\t'-'\t'-'",
-        "'Sow'\t'-'\t'-'\t'-'\t'= sow_date_min + sow_delay_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
-        "'Harvest'\t'-'\t'-'\t'-'\t'= harv_date_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
-        "'Harvest'\t'-'\t'-'\t'-'\t'< harv_date_max'\t'>= gdd_max'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
-        "'Harvest'\t'-'\t'-'\t'-'\t'= next_crop_sow_date_min - next_crop_prep_days'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'\t'-'",
+    rows: List[List[object]] = [
+        ["Action", "Out1", "Out2", "Out3", "DOY", "GDD", "h_pond", "h_lyr1", "h_forecast", "t_rootzone", "temp_avg", "irr_method", "crop_id"],
+        ["'Sow'", "'-'", "'-'", "'-'", "'>= sow_date_min AND <= sow_date_min + sow_delay_max'", "'-'", "'-'", "'-'", "'-'", "'-'", "'>= temp_sow_min'", "'-'", "'-'"],
+        ["'Sow'", "'-'", "'-'", "'-'", "'= sow_date_min + sow_delay_max'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'"],
+        ["'Harvest'", "'-'", "'-'", "'-'", "'= harv_date_max'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'"],
+        ["'Harvest'", "'-'", "'-'", "'-'", "'< harv_date_max'", "'>= gdd_max'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'"],
+        ["'Harvest'", "'-'", "'-'", "'-'", "'= next_crop_sow_date_min - next_crop_prep_days'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'", "'-'"],
     ]
+    extra_lines: List[str] = []
     if mode == 2:
-        lines.append("'Irrigate'\t'-'\t't_fc'\t'-'\t'>= irr_start AND <= irr_end'\t'-'\t'-'\t'-'\t'-'\t'< t_trigger'\t'-'\t'-'\t'-'")
+        rows.append(["'Irrigate'", "'-'", "'t_fc'", "'-'", "'>= irr_start AND <= irr_end'", "'-'", "'-'", "'-'", "'-'", "'< t_trigger'", "'-'", "'-'", "'-'"])
     elif mode in (1, 3):
-        lines.append("'Irrigate'\t'h_method'\t'-'\t'-'\t'>= irr_start AND <= irr_end'\t'-'\t'-'\t'-'\t'-'\t'< t_trigger'\t'-'\t'-'\t'-'")
+        rows.append(["'Irrigate'", "'h_method'", "'-'", "'-'", "'>= irr_start AND <= irr_end'", "'-'", "'-'", "'-'", "'-'", "'< t_trigger'", "'-'", "'-'", "'-'"])
     elif mode == 4:
-        lines.append("# Mode 4 uses fixed irrigation applications; copy/check the v2 irrigation-event file manually if it is not in the output.")
-    write_text(out_input / "Decision_table.txt", "\n".join(lines) + "\n")
+        extra_lines.append("# Mode 4 uses fixed irrigation applications; copy/check the v2 irrigation-event file manually if it is not in the output.")
+    text = "# generated from v2 default IdrAgra behavior\n" + format_table(rows) + "\n"
+    if extra_lines:
+        text += "\n" + "\n".join(extra_lines) + "\n"
+    write_text(out_input / "Decision_table.txt", text)
 
 
 def write_main_parameters(
@@ -968,16 +1181,15 @@ def write_main_parameters(
     init_written: bool,
     geodata: Path,
     active_indices: List[int],
+    params_filename: str,
 ) -> None:
     mode = parse_int(params.get("Mode", "0"), 0) or 0
     initial_theta_flag = bool_from_tf(params.get("InitialThetaFlag", "F"))
     needs_warmup = "F" if (initial_theta_flag and init_written) else "T"
     init_file = "initial_condition.txt" if init_written else ""
 
-    start_irr = doy_to_date(start.year, parse_int(params.get("StartIrrSeason", "1"), 1) or 1)
-    end_irr = doy_to_date(start.year, parse_int(params.get("EndIrrSeason", "366"), 366) or 366)
-    if end_irr.year != start.year:
-        end_irr = dt.date(start.year, 12, 31)
+    start_irr = irrigation_season_value_to_v3(params.get("StartIrrSeason", "1"), start, end, 1)
+    end_irr = irrigation_season_value_to_v3(params.get("EndIrrSeason", "366"), start, end, 366)
 
     use_water = "T" if mode == 1 else "F"
     use_turns = "T" if mode == 1 else "F"
@@ -1007,8 +1219,8 @@ use_water_availability = {use_water}
 use_irrigation_turns = {use_turns}
 iu_flow_only_in_turn = T
 
-StartIrrSeason = {start_irr.isoformat()}
-EndIrrSeason   = {end_irr.isoformat()}
+StartIrrSeason = {start_irr}
+EndIrrSeason   = {end_irr}
 
 ControlCells = {control}
 
@@ -1062,6 +1274,8 @@ DecisionTables = Input\\Decision_table.txt
 IrrMethFileName = irrmethods.txt
 NoCrop = 0_empty_crop.tab
 
+########## Output ##########
+
 TimeStep = daily
 OutputPath = Output\\
 csvSeparator = ;
@@ -1069,7 +1283,32 @@ print_cell_balance_files = control
 print_full_balance_file = F
 print_warmup = F
 """
-    write_text(out_input / "idragra_parameters.txt", text)
+    write_text(out_input / params_filename, text)
+
+
+def derive_bat_name(source_bat: Optional[Path], params_filename: str) -> str:
+    if source_bat is not None:
+        stem = source_bat.stem
+        if not stem.lower().endswith("_v3"):
+            stem = stem + "_v3"
+        return stem + ".bat"
+    stem = Path(params_filename).stem
+    return f"run_{stem}_v3.bat"
+
+
+def write_v3_launcher_bat(output_root: Path, params_filename: str, source_bat: Optional[Path], executable: str) -> Path:
+    bat_name = derive_bat_name(source_bat, params_filename)
+    exe = executable.strip() or "idragra_v3.exe"
+    lines = [
+        "@echo off",
+        "cd /d \"%~dp0\"",
+        f'"{exe}" -f "Input\\{params_filename}"',
+        "pause",
+        "",
+    ]
+    path = output_root / bat_name
+    write_text(path, "\n".join(lines))
+    return path
 
 
 def copy_mode4_fixed_irrigation_files(v2_root: Path, out_input: Path, mode: int, warnings: List[str]) -> None:
@@ -1093,49 +1332,74 @@ def convert(args: argparse.Namespace) -> int:
     warnings: List[str] = []
     temp_dir = None
     v2_arg = Path(args.v2).resolve()
+    progress(f"Reading v2 input: {v2_arg}")
     if v2_arg.is_file() and v2_arg.suffix.lower() == ".zip":
+        progress("Extracting v2 ZIP archive")
         temp_dir = tempfile.TemporaryDirectory(prefix="idragra_v2_")
         with zipfile.ZipFile(v2_arg) as zf:
             zf.extractall(temp_dir.name)
-        v2_root = resolve_v2_root(Path(temp_dir.name))
+        v2_root, params_file, source_bat = resolve_v2_root_and_main_file(Path(temp_dir.name))
     else:
-        v2_root = resolve_v2_root(v2_arg)
+        v2_root, params_file, source_bat = resolve_v2_root_and_main_file(v2_arg)
+    progress(f"Using v2 root: {v2_root}")
+    progress(f"Using main parameter file: {params_file.name}")
+    if source_bat:
+        progress(f"Main parameter file discovered from BAT: {source_bat.name}")
     output_root = Path(args.output).resolve()
     out_input = output_root / "Input"
     if output_root.exists():
         if not args.overwrite:
             raise FileExistsError(f"Output folder already exists: {output_root}. Use --overwrite to replace it.")
+        progress(f"Removing existing output folder: {output_root}")
         shutil.rmtree(output_root)
+    progress(f"Creating output folder: {output_root}")
     out_input.mkdir(parents=True, exist_ok=True)
 
-    params = parse_key_values(v2_root / "idragra_parameters.txt")
+    progress("Parsing main parameters")
+    params = parse_key_values(params_file)
+    params_filename = params_file.name
     geodata = v2_root / norm_rel_path(params.get("InputPath", "geodata"))
     if not geodata.exists():
         raise FileNotFoundError(f"InputPath/geodata folder not found: {geodata}")
 
+    progress("Reading domain and assigning cell IDs")
     active_indices, domain_grid = active_cell_indices(geodata, warnings)
+    progress(f"Found {len(active_indices)} active cell(s)")
     cells_path = v2_root / "cells.txt"
-    cell_ids = cell_ids_for(active_indices, geodata, cells_path, args.cell_id_source, warnings)
+    cell_ids = domain_cell_ids(active_indices)
 
+    progress("Copying crop parameter files")
     copy_crop_files(v2_root, out_input, warnings, add_root_distrib=not args.no_add_root_distrib)
+    progress("Writing land-use database")
     write_landuse_db(v2_root, out_input, warnings)
+    progress("Building soil database from unique hydraulic parameter combinations")
     soil_ids, layer_thicknesses = write_soil_db(
         v2_root, out_input, params, geodata, active_indices, args.max_layer2_thickness_mm, warnings
     )
+    progress(f"Generated {len(set(soil_ids))} soil class(es)")
+    progress("Writing initial conditions if available")
     init_written = write_initial_conditions(v2_root, out_input, params, geodata, active_indices, cell_ids, layer_thicknesses, warnings)
+    progress("Copying irrigation method files")
     copy_irrigation_methods(v2_root, out_input, geodata, active_indices, warnings)
 
+    progress("Spatializing weather station data to cells")
     start, end, stations, weather_weights = write_weather_files(
         v2_root, out_input, params, geodata, active_indices, domain_grid, warnings
     )
+    progress("Writing CO2 data if available")
     co2_written = write_co2(v2_root, out_input, warnings)
-    write_cell_info(out_input, geodata, active_indices, cell_ids, stations, weather_weights, warnings)
-    yearly_overrides = {"landuse": [], "irr_method": []}
-    if not args.no_yearly_overrides:
-        yearly_overrides = write_yearly_cell_overrides(out_input, geodata, active_indices, cell_ids, warnings)
+    progress("Writing cell_info.txt")
+    write_cell_info(out_input, geodata, active_indices, cell_ids, soil_ids, stations, weather_weights, warnings)
+    progress("Writing yearly land-use and irrigation-method overrides if present")
+    yearly_overrides = write_yearly_cell_overrides(out_input, geodata, active_indices, cell_ids, warnings)
+    progress("Writing decision table")
     control_cells = parse_control_cells(cells_path)
     write_decision_table(out_input, parse_int(params.get("Mode", "0"), 0) or 0)
-    write_main_parameters(out_input, params, start, end, control_cells, co2_written, init_written, geodata, active_indices)
+    progress("Writing v3 main parameter file")
+    write_main_parameters(out_input, params, start, end, control_cells, co2_written, init_written, geodata, active_indices, params_filename)
+    progress("Writing v3 launcher BAT")
+    launcher_bat = write_v3_launcher_bat(output_root, params_filename, source_bat, args.v3_executable)
+    progress("Copying fixed-irrigation files if mode 4")
     copy_mode4_fixed_irrigation_files(v2_root, out_input, parse_int(params.get("Mode", "0"), 0) or 0, warnings)
 
     # Place empty optional folders so the v3 layout is recognizable.
@@ -1145,11 +1409,18 @@ def convert(args: argparse.Namespace) -> int:
     log_lines = [
         "IdrAgra v2 -> v3 conversion report",
         f"v2 root: {v2_root}",
+        f"v2 main parameter file: {params_file.name}",
+        f"v2 launcher BAT used for discovery: {source_bat.name if source_bat else 'none'}",
         f"output: {output_root}",
+        f"v3 main parameter file: Input/{params_filename}",
+        f"v3 launcher BAT: {launcher_bat.name}",
+        "cell IDs: generated sequentially from active domain.asc cells in ASC row order",
         f"active cells: {len(active_indices)}",
+        f"generated soil classes: {len(set(soil_ids))}",
         f"soil ids: {' '.join(map(str, sorted(set(soil_ids))))}",
         f"soil layer thicknesses [mm]: {' '.join(fmt_num(x) for x in layer_thicknesses)}",
         f"weather dates: {start.isoformat()} to {end.isoformat()}",
+        f"weather interpolation stations: {parse_int(params.get('MeteoStatWeightNum', '5'), 5) or 5}",
         f"yearly landuse override years: {' '.join(map(str, yearly_overrides.get('landuse', []))) or 'none'}",
         f"yearly irrigation-method override years: {' '.join(map(str, yearly_overrides.get('irr_method', []))) or 'none'}",
         "",
@@ -1159,6 +1430,7 @@ def convert(args: argparse.Namespace) -> int:
         log_lines.extend(f"- {w}" for w in warnings)
     else:
         log_lines.append("Warnings / assumptions: none")
+    progress("Writing conversion report")
     write_text(output_root / "conversion_report.txt", "\n".join(log_lines) + "\n")
 
     print("Converted IdrAgra input written to", output_root)
@@ -1181,15 +1453,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum thickness for each v3 sublayer created from v2 zRoot, in mm. Default: 350 mm.",
     )
     p.add_argument(
-        "--cell-id-source",
-        choices=["sequential", "id_asc", "cells_txt"],
-        default="sequential",
-        help="Source for v3 cell IDs. Default: sequential active-cell numbering.",
-    )
-    p.add_argument(
-        "--no-yearly-overrides",
-        action="store_true",
-        help="Do not create cell_landuse_by_year.txt or cell_irr_method_by_year.txt from yearly v2 ASC rasters.",
+        "--v3-executable",
+        default="idragra_v3.exe",
+        help="Executable name/path written into the generated v3 launcher BAT. Default: idragra_v3.exe.",
     )
     p.add_argument(
         "--no-add-root-distrib",
@@ -1211,3 +1477,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# FORMAT_VERSION = domain_cell_ids_generated_soils_progress_2026_07_03
+
+# FORMAT_VERSION = domain_soil_progress_irrdates_2026_07_03

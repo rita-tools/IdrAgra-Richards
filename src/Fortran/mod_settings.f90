@@ -2,7 +2,7 @@ module mod_settings
 use mod_utility, only: rk, no_value, replace_str, lower_case, parse_input_line, count_string_elements, lower_case, &
                      & itoa, ftoa, pause_and_stop, assign_value
 use mod_technical, only: os, delimiter, wait_for_input, get_work_folder_name
-use mod_spacetime, only: date, fill_date, parse_date
+use mod_spacetime, only: date_type, parse_date, parse_season_date, date_to_ordinal, is_date_string_yearless
 use mod_logger, only: log_error, log_warn, log_info, log_level, logw, loge, logi
 implicit none
 private
@@ -67,8 +67,8 @@ type simulation_options
     ! read in input
     character(len=64) :: proj_name = ''     ! name of the project
     integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
-    type(date) :: start_date, end_date      ! simulation start and end dates
-    type(date) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
+    type(date_type) :: start_date, end_date      ! simulation start and end dates
+    type(date_type) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
     character(len=1) :: separator           ! separator to use in .csv files - e.g. , ;
     character(len=16) :: time_step          ! time step for printing outputs - daily, weekly, monthly, yearly.
@@ -88,6 +88,7 @@ type simulation_options
     integer :: sim_length
     integer :: tot_cells
     integer :: warmup_days
+    logical :: irr_season_is_recurring      ! if .true., irrigation season repeats every year using only month/day.
 end type
 type(simulation_options) :: opts !GLOBAL VARIABLE!
 
@@ -208,10 +209,12 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     character(len=512) :: line, full_path
     character(len=256) :: val, comment
     character(len=64) :: label, main_folder_name
-    character(len=10) :: date_string
+    character(len=10) :: date_string, irr_start_string, irr_end_string
     integer :: ios, line_n = 0, unit, n_contr_cells
 
     paths%wd = sim_path ! todo: can this be moved earlier in the code?
+    irr_start_string = ''
+    irr_end_string = ''
 
     ! Gets the name of the simulation fodler and set it as the project's name
     call get_work_folder_name(paths%wd, main_folder_name)
@@ -250,18 +253,16 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%use_irrigation_turns)
             case('iu_flow_only_in_turn', 'water_enters_iu_only_in_turn', 'gate_iu_flow_by_turn', 'turns_gate_iu_flow')
                 call assign_value(val, opt%iu_flow_only_in_turn)
-            case('startdate')
+            case('startdate', 'start_date')
                 date_string = trim(val)
                 opt%start_date = parse_date(date_string)
-            case('enddate')
+            case('enddate', 'end_date')
                 date_string = trim(val)
                 opt%end_date = parse_date(date_string)
-            case('startirrseason')
-                date_string = trim(val)
-                opt%irr_s_start = parse_date(date_string)
-            case('endirrseason')
-                date_string = trim(val)
-                opt%irr_s_end = parse_date(date_string)
+            case('startirrseason', 'irr_season_start')
+                irr_start_string = trim(val)
+            case('endirrseason', 'irr_season_end')
+                irr_end_string = trim(val)
             case('controlcells')
                 call count_string_elements(val, n_contr_cells)
                 allocate(opt%control_cells(n_contr_cells))
@@ -401,6 +402,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     end do
     close(unit)
 
+    call set_irrigation_season_options(opt, irr_start_string, irr_end_string)
+
     if (.not. allocated(opt%control_cells)) allocate(opt%control_cells(0))
 
     if (par%psi_sat_smoothing_mm < 0._rk) then
@@ -412,6 +415,32 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
         call pause_and_stop
     end if
 end subroutine read_settings_file
+
+subroutine set_irrigation_season_options(opt, irr_start_string, irr_end_string)
+    type(simulation_options), intent(inout) :: opt
+    character(len=*), intent(in) :: irr_start_string, irr_end_string
+
+    logical :: irr_start_is_recurring, irr_end_is_recurring
+
+    irr_start_is_recurring = is_date_string_yearless(irr_start_string)
+    irr_end_is_recurring = is_date_string_yearless(irr_end_string)
+
+    if (irr_start_is_recurring .neqv. irr_end_is_recurring) then
+        call loge('StartIrrSeason and EndIrrSeason must both be absolute dates (yyyy-mm-dd) or both be recurring dates '//&
+                & '(****-mm-dd or mm-dd).')
+        call pause_and_stop
+    end if
+
+    opt%irr_season_is_recurring = irr_start_is_recurring
+    opt%irr_s_start = parse_season_date(irr_start_string, opt%start_date%year)
+    opt%irr_s_end = parse_season_date(irr_end_string, opt%start_date%year)
+
+    if (.not. opt%irr_season_is_recurring .and. date_to_ordinal(opt%irr_s_end) < date_to_ordinal(opt%irr_s_start)) then
+        call loge('EndIrrSeason must not be earlier than StartIrrSeason when full yyyy-mm-dd dates are used. '//&
+                & 'Use ****-mm-dd or mm-dd for recurring seasons that cross New Year.')
+        call pause_and_stop
+    end if
+end subroutine set_irrigation_season_options
 
 subroutine warn_ignored_setting(label, line_n, filename)
     character(len=*), intent(in) :: label, filename

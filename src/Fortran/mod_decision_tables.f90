@@ -4,6 +4,7 @@ use mod_utility, only: rk, pause_and_stop, split_string, no_value, clean_whitesp
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: soil_db, crop_db, irr_db
 use mod_settings, only: opts, arg, is_control_cell
+use mod_spacetime, only: date_type, parse_date, doy_in_year, date_to_ordinal
 use mod_expression_parser, only: expr_token, collect_expression_keywords, compile_expression, append_compiled_expression,   &
                                & evaluate_expression_slice, expression_is_present, sign_to_code, sign_lt, sign_le, sign_gt, &
                                & sign_ge, sign_eq, sign_ne
@@ -478,8 +479,8 @@ subroutine consult_decision_table(name, arguments, cell_n, date, decision, out1,
         allocate(kword_values(size(table%kwords)))
 
         ! resolve keywords used anywhere in this table
-        call keywords_to_real_values(table%kwords(:)%name, kword_values, s_id=s_id, c_id=c_id, p_raw=p_raw, &
-                                   & irr_method=irr_method, et_frac=et_frac, next_c_id=next_c_id            )
+        call keywords_to_real_values(table%kwords(:)%name, kword_values, s_id=s_id, c_id=c_id, p_raw=p_raw,        &
+                                   & irr_method=irr_method, et_frac=et_frac, next_c_id=next_c_id, current_date=date)
 
         ! evaluate rows
         do r = 1, size(table%cell, 1)
@@ -555,16 +556,17 @@ logical function compare_condition(argument, kwords_values, expr_token_list, con
         case(sign_ne)
             is_satisfied = (argument /= num_value)
         case default
-            call loge('Found an unknown sign ("'//trim(cond%sign)//'")when interpreting decision table.')
+            call loge('Found an unknown sign ("'//trim(cond%sign)//'") when interpreting decision table.')
             call pause_and_stop()
     end select
 end function compare_condition
 
 
-subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_frac, p_raw, next_c_id)
+subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_frac, p_raw, next_c_id, current_date)
     character(len=32), intent(in) :: keywords(:)
     integer, intent(in), optional :: s_id, c_id, irr_method, next_c_id
     real(rk), intent(in), optional :: p_raw, et_frac(:)
+    character(len=10), intent(in), optional :: current_date
     real(rk), intent(out) :: values(:)
 
     integer :: i
@@ -608,9 +610,9 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
             case('fixed_amt_method')
                 values(i) = real(irr_db(irr_method)%h_fixed, rk)
             case('irrstart', 'irr_start')
-                values(i) = real(opts%irr_s_start%doy, rk)
+                values(i) = real(get_irr_start_doy(current_date), rk)
             case('irrend', 'irr_end')
-                values(i) = real(opts%irr_s_end%doy, rk)
+                values(i) = real(get_irr_end_doy(current_date), rk)
             case('t_fc')
                 values(i) = sum(soil_db(s_id)%t_fc(:) * et_frac(:)) ! todo: check logic
             case('sowdateminnextcrop', 'next_crop_sow_date_min', 'next_sow_date_min')
@@ -631,6 +633,56 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
         end select
     end do
 end subroutine keywords_to_real_values
+
+function get_irr_start_doy(current_date) result(irr_start_doy)
+    character(len=10), intent(in), optional :: current_date
+    integer :: irr_start_doy
+    type(date_type) :: dt
+
+    dt = current_sim_date(current_date)
+
+    if (opts%irr_season_is_recurring) then
+        irr_start_doy = doy_in_year(opts%irr_s_start, dt%year)
+    else if (date_is_in_absolute_irr_season(dt)) then
+        irr_start_doy = 0
+    else
+        irr_start_doy = 367
+    end if
+end function get_irr_start_doy
+
+function get_irr_end_doy(current_date) result(irr_end_doy)
+    character(len=10), intent(in), optional :: current_date
+    integer :: irr_end_doy
+    type(date_type) :: dt
+
+    dt = current_sim_date(current_date)
+
+    if (opts%irr_season_is_recurring) then
+        irr_end_doy = doy_in_year(opts%irr_s_end, dt%year)
+    else if (date_is_in_absolute_irr_season(dt)) then
+        irr_end_doy = 367
+    else
+        irr_end_doy = 0
+    end if
+end function get_irr_end_doy
+
+function current_sim_date(current_date) result(dt)
+    character(len=10), intent(in), optional :: current_date
+    type(date_type) :: dt
+
+    dt = opts%start_date
+    if (present(current_date)) dt = parse_date(current_date)
+end function current_sim_date
+
+function date_is_in_absolute_irr_season(dt) result(is_in_season)
+    type(date_type), intent(in) :: dt
+    logical :: is_in_season
+    integer :: current_ordinal
+
+    current_ordinal = date_to_ordinal(dt)
+    is_in_season = current_ordinal >= date_to_ordinal(opts%irr_s_start) .and. &
+                 & current_ordinal <= date_to_ordinal(opts%irr_s_end)
+end function date_is_in_absolute_irr_season
 
 !----------------------- "Keyword not recognized. Did you mean...?" -----------------------------
 subroutine suggest_keyword(got, msg)

@@ -3,7 +3,7 @@ use mod_utility, only: rk, itoa, pause_and_stop, split_into_tokens, lower_case, 
 use mod_logger, only: loge, logw, logi
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths
-use mod_spacetime, only: date, build_date_strings, is_leap
+use mod_spacetime, only: date_type, build_date_strings, add_days, same_month_day_in_year, date_to_ordinal
 use mod_technical, only: delimiter
 implicit none
 private
@@ -702,22 +702,77 @@ end subroutine read_measured_source_flows
 subroutine fill_turn_calendar(irr_unit)
     type(irrigation_unit_info), intent(inout) :: irr_unit
 
-    integer :: d, sim_start_ordinal, irr_start_ordinal, irr_end_ordinal, current_ordinal
+    integer :: d, current_ordinal, season_start_ordinal, irr_start_ordinal, irr_end_ordinal
+    type(date_type) :: current_date, season_start_date
 
     if (allocated(irr_unit%turn_active)) deallocate(irr_unit%turn_active)
     allocate(irr_unit%turn_active(opts%sim_length))
     irr_unit%turn_active = .false.
 
-    sim_start_ordinal = date_to_ordinal(opts%start_date)
-    irr_start_ordinal = date_to_ordinal(opts%irr_s_start)
-    irr_end_ordinal = date_to_ordinal(opts%irr_s_end)
+    if (.not. opts%irr_season_is_recurring) then
+        current_date = opts%start_date
+        irr_start_ordinal = date_to_ordinal(opts%irr_s_start)
+        irr_end_ordinal = date_to_ordinal(opts%irr_s_end)
 
+        do d = 1, opts%sim_length
+            current_ordinal = date_to_ordinal(current_date)
+            if (current_ordinal >= irr_start_ordinal .and. current_ordinal <= irr_end_ordinal) then
+                irr_unit%turn_active(d) = mod(current_ordinal - irr_start_ordinal, irr_unit%turn_period_days) == 0
+            end if
+            current_date = add_days(current_date, 1)
+        end do
+        return
+    end if
+
+    current_date = opts%start_date
     do d = 1, opts%sim_length
-        current_ordinal = sim_start_ordinal + d - 1
-        if (current_ordinal < irr_start_ordinal .or. current_ordinal > irr_end_ordinal) cycle
-        irr_unit%turn_active(d) = mod(current_ordinal - irr_start_ordinal, irr_unit%turn_period_days) == 0
+        if (is_in_irrigation_season(current_date)) then
+            season_start_date = season_start_for_date(current_date)
+            current_ordinal = date_to_ordinal(current_date)
+            season_start_ordinal = date_to_ordinal(season_start_date)
+            irr_unit%turn_active(d) = mod(current_ordinal - season_start_ordinal, irr_unit%turn_period_days) == 0
+        end if
+        current_date = add_days(current_date, 1)
     end do
 end subroutine fill_turn_calendar
+
+function is_in_irrigation_season(dt) result(is_in_season)
+    type(date_type), intent(in) :: dt
+    logical :: is_in_season
+    integer :: current_key, start_key, end_key
+
+    current_key = month_day_key(dt)
+    start_key = month_day_key(opts%irr_s_start)
+    end_key = month_day_key(opts%irr_s_end)
+
+    if (start_key <= end_key) then
+        is_in_season = current_key >= start_key .and. current_key <= end_key
+    else
+        is_in_season = current_key >= start_key .or. current_key <= end_key
+    end if
+end function is_in_irrigation_season
+
+function season_start_for_date(dt) result(season_start)
+    type(date_type), intent(in) :: dt
+    type(date_type) :: season_start
+    integer :: current_key, start_key, end_key
+
+    current_key = month_day_key(dt)
+    start_key = month_day_key(opts%irr_s_start)
+    end_key = month_day_key(opts%irr_s_end)
+
+    season_start = same_month_day_in_year(opts%irr_s_start, dt%year)
+    if (start_key > end_key .and. current_key <= end_key) then
+        season_start = same_month_day_in_year(opts%irr_s_start, dt%year - 1)
+    end if
+end function season_start_for_date
+
+pure function month_day_key(dt) result(key)
+    type(date_type), intent(in) :: dt
+    integer :: key
+
+    key = dt%month * 100 + dt%day
+end function month_day_key
 
 function count_numeric_records(file_path, min_tokens) result(n_records)
     character(len=*), intent(in) :: file_path
@@ -786,16 +841,6 @@ subroutine validate_node_kind(kind, token)
             call pause_and_stop
     end select
 end subroutine validate_node_kind
-
-function date_to_ordinal(dt) result(ordinal)
-    type(date), intent(in) :: dt
-    integer :: ordinal, year
-
-    ordinal = dt%doy
-    do year = 1, dt%year - 1
-        ordinal = ordinal + merge(366, 365, is_leap(year))
-    end do
-end function date_to_ordinal
 
 function is_integer_token(token) result(is_integer)
     character(len=*), intent(in) :: token

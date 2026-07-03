@@ -3,7 +3,7 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
                      & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i, positive
 use mod_logger, only: loge, logw, logi
-use mod_spacetime, only: date
+use mod_spacetime, only: date_type
 use mod_settings, only: paths, opts, arg, pars
 implicit none
 private
