@@ -1,6 +1,6 @@
 module mod_utility
 use, intrinsic :: iso_c_binding, only: c_double
-use, intrinsic :: iso_fortran_env, only: real32, real64, real128
+use, intrinsic :: iso_fortran_env, only: real32, real64, real128, iostat_eor
 use mod_technical, only: delimiter, wait_for_input
 use mod_logger, only: loge, logw, logi
 implicit none
@@ -12,7 +12,7 @@ public :: rk, no_value, no_value_i, itop, ftop, proportion, add_padding, get_mov
         & pad_2d, pause_and_stop, open_input_file, clean_whitespace, assign_value, get_sim_duration, solve_simple_math,     &
         & split_txt_columns, move_back_one_line, parse_sign_and_value, trim_array, upper_case, append_str, append_real,     &
         & parse_by_quotes, build_string_array, check_optional_flag, array_to_string, import_time_series, tiny_rk, positive, &
-        & percent_string, path_to_sibiling_file
+        & percent_string, path_to_sibiling_file, read_full_line
 
 ! rk: real kind. Precision is switched here (it can't be modified at runtime)
 !integer, parameter :: rk = real32 ! former 'kind(1.0)'
@@ -206,6 +206,33 @@ pure function cumsum(a) result (r)
     r(:) = [(sum(a(1:i)), i=1, size(a))]
 end function cumsum
 
+! Reads one complete formatted record, growing LINE as needed.
+subroutine read_full_line(unit, line, ios)
+    integer, intent(in) :: unit
+    character(len=:), allocatable, intent(out) :: line
+    integer, intent(out) :: ios
+
+    integer, parameter :: chunk_len = 8192
+    character(len=chunk_len) :: chunk
+    integer :: chunk_size, read_ios
+
+    line = ''
+    do
+        read(unit, '(A)', advance='NO', size=chunk_size, iostat=read_ios) chunk
+        if (chunk_size > 0) line = line // chunk(:chunk_size)
+
+        if (read_ios == iostat_eor) then ! End of record reached
+            ios = 0
+            exit
+        else if (read_ios == 0) then
+            cycle
+        else
+            ios = read_ios
+            exit
+        end if
+    end do
+end subroutine read_full_line
+
 ! Reads a dated daily time-series file with two header lines and one ISO date column followed by n_series values.
 ! todo: eventually turn this into a subroutine that fills an existing (passed) array instead of returning a new one. Good for performance + safety.
 function import_time_series(sim_length, n_series, path, file_name, is_reckless, expected_dates, fill_missing_cells) result(ts)
@@ -218,7 +245,7 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
 
     integer :: unit, ios, d, data_row, i, n_tokens, n_values
     character(len=512) :: full_path
-    character(len=16384) :: line
+    character(len=:), allocatable :: line
     character(len=32) :: row_date
     character(len=128), allocatable :: tokens(:)
     real(rk), allocatable :: row_values(:)
@@ -244,7 +271,7 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
     d = 0
     data_row = 0
     do while (d < sim_length)
-        read(unit, '(A)', iostat=ios) line
+        call read_full_line(unit, line, ios)
         if (ios /= 0) then
             if (d == 0) then
                 call loge('Time-series file '//trim(full_path)//' does not contain the simulation start date '//&
@@ -560,36 +587,45 @@ subroutine split_into_tokens(line, tokens, nfields)
     character(len=*), intent(out) :: tokens(:) ! not allocatable: requires the calling subroutine to have allocated the actual array beforehand
     integer, intent(out) :: nfields
 
-    character(len=len(line)) :: temp_line
     integer :: p1, p2, ntok, llen
 
-    ! Make a local copy and clean it
-    temp_line = line
-    call clean_whitespace(temp_line)
+    if (size(tokens) == 0) then
+        nfields = 0
+        return
+    end if
 
-    llen = len_trim(temp_line)
+    llen = len_trim(line)
     ntok = 0
     p1 = 1
     do
-        ! Skip leading spaces
-        do while (p1 <= llen .and. temp_line(p1:p1) == ' ')
+        ! Skip leading whitespace and non-printable separators
+        do while (p1 <= llen .and. is_token_separator(line(p1:p1)))
             p1 = p1 + 1
         end do
         if (p1 > llen) exit
-        ! Find next space
-        p2 = index(temp_line(p1:), ' ')
-        if (p2 == 0) then
-            ntok = ntok + 1
-            tokens(ntok) = trim(adjustl(temp_line(p1:llen)))
-            exit
-        else
-            ntok = ntok + 1
-            tokens(ntok) = trim(adjustl(temp_line(p1:p1+p2-2)))
-            p1 = p1 + p2 - 1
-        end if
+
+        p2 = p1
+        do while (p2 <= llen .and. .not. is_token_separator(line(p2:p2)))
+            p2 = p2 + 1
+        end do
+
+        ntok = ntok + 1
+        tokens(ntok) = line(p1:p2-1)
         if (ntok >= size(tokens)) exit
+        p1 = p2
     end do
     nfields = ntok
+
+contains
+
+    pure function is_token_separator(ch) result(is_separator)
+        character(len=1), intent(in) :: ch
+        logical :: is_separator
+        integer :: c
+
+        c = iachar(ch)
+        is_separator = (ch == ' ') .or. (c < 32) .or. (c > 126)
+    end function is_token_separator
 end subroutine split_into_tokens
 
 subroutine assign_value_real(token, destination)
@@ -655,7 +691,7 @@ end subroutine assign_value_bool
     character(len=*), intent(in) :: line
     character(len=*), intent(out) :: lab, val, comment
 
-    character(len=512) :: string
+    character(len=:), allocatable :: string
     integer :: split
     lab = ''; val = ''; comment = ''
     string = line
@@ -973,9 +1009,9 @@ subroutine open_input_file(path, reckless, unit)
     character(len=*), intent(in) :: path
     logical, intent(in) :: reckless      ! if .true., skips checks on file structure. .false. by default; modified in command line
     integer, intent(out) :: unit
-    integer :: i, ios
+    integer :: ios
     logical :: exists
-    character(len=1028), dimension(3) :: line
+    character(len=:), allocatable :: line1, line2, line3
     character(len=10), dimension(3) :: line_type
 
     inquire(file=path, exist=exists)
@@ -991,8 +1027,8 @@ subroutine open_input_file(path, reckless, unit)
     end if
 
     ! Skips the first two lines (comment and header)
-    read(unit,'(A)',iostat=ios) line(1)
-    read(unit,'(A)',iostat=ios) line(2)
+    call read_full_line(unit, line1, ios)
+    if (ios == 0) call read_full_line(unit, line2, ios)
     if (ios /= 0) then
         call loge("Can't read the first two lines in input file: "//trim(path))
         call pause_and_stop()
@@ -1003,33 +1039,43 @@ subroutine open_input_file(path, reckless, unit)
 !   vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv optional checks vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
 
     rewind(unit=unit)
-    do i = 1, 3 ! Assumes a standard structure of the first three lines: comment --> header --> data
-        read(unit,'(A)') line(i)
-        call clean_whitespace(line(i))
-        call classify_input_line(line(i), line_type(i))
-    end do
+    ! Assumes a standard structure of the first three lines: comment --> header --> data
+    call read_full_line(unit, line1, ios)
+    if (ios == 0) call read_full_line(unit, line2, ios)
+    if (ios == 0) call read_full_line(unit, line3, ios)
+    if (ios /= 0) then
+        call loge("Can't read the first three lines in input file: "//trim(path))
+        call pause_and_stop()
+    end if
+
+    call clean_whitespace(line1)
+    call clean_whitespace(line2)
+    call clean_whitespace(line3)
+    call classify_input_line(line1, line_type(1))
+    call classify_input_line(line2, line_type(2))
+    call classify_input_line(line3, line_type(3))
 
     if (line_type(1) == 'data') then
-        call loge('First line in input file '//trim(path)//' appears to contain numerical data: '//trim(line(1))//'. &
+        call loge('First line in input file '//trim(path)//' appears to contain numerical data: '//trim(line1)//'. &
                  &Please ensure the first line contains a comment (can be left blank). In case this is in fact a comment &
                  &(i.e. not data), you can either: 1. Modify it, making it look more like a text string; 2. Use the -reckless &
                  &(-r) argument to ignore input files checks (not recommended).')
         call pause_and_stop()
     end if
     if (line_type(2) == 'data') then
-        call loge('Second line in input file '//trim(path)//' appears to contain numerical data: '//trim(line(2))//'. &
+        call loge('Second line in input file '//trim(path)//' appears to contain numerical data: '//trim(line2)//'. &
                  &Please ensure the second line contains the header (fist line should be a comment). &
                  &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
     end if
     if (line_type(2) == 'empty') then
-        call loge('Second line in input file '//trim(path)//' appears to be empty: '//trim(line(2))//'. &
+        call loge('Second line in input file '//trim(path)//' appears to be empty: '//trim(line2)//'. &
                  & Please ensure the second line contains the header (fist line should be a comment). &
                  &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
     end if
     if (line_type(3) /= 'data') then
-        call loge('Third line in input file '//trim(path)//" doesn't seem to contain numerical data: "//trim(line(3))//'. &
+        call loge('Third line in input file '//trim(path)//" doesn't seem to contain numerical data: "//trim(line3)//'. &
                  &This line should be the first line of data (first is comment; second is header). &
                  &Is this a mistake? Please let the developers know, and use the -r command line argument as a temporary fix.')
         call pause_and_stop()
@@ -1038,8 +1084,8 @@ subroutine open_input_file(path, reckless, unit)
 !    print *, "successfully opened file ", trim(path), ", whose format seems correct."
     ! Prepare file for reading data (cursor at line 3)
     rewind(unit)
-    read(unit,'(A)',iostat=ios) line(1)
-    read(unit,'(A)',iostat=ios) line(2)
+    call read_full_line(unit, line1, ios)
+    if (ios == 0) call read_full_line(unit, line2, ios)
 
 end subroutine open_input_file
 

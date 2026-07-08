@@ -5,7 +5,8 @@ use mod_databases, only: soil_db, land_db, irr_db
 use mod_logger, only: loge, logw, logi
 use mod_settings, only: opts, pars, paths, arg
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
-use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens, path_to_sibiling_file
+use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens, path_to_sibiling_file, &
+                    & read_full_line
 use mod_weather, only: weather_time_series
 use mod_water_network, only: node_info, irrigation_unit_info
 implicit none
@@ -138,7 +139,7 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
     type(cell_information), intent(inout) :: cells(:)
     character(len=*), intent(in) :: filepath, schedule_kind
 
-    character(len=512) :: line
+    character(len=:), allocatable :: line
     character(len=32), allocatable :: tokens(:)
     integer :: unit, ios, year, nfields, cell_id, id
     logical :: exists
@@ -151,7 +152,7 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
     allocate(tokens(max(2 * size(cells) + 1, 32)))
 
     do
-        read(unit, '(A)', iostat=ios) line
+        call read_full_line(unit, line, ios)
         if (ios /= 0) exit
 
         call split_into_tokens(line, tokens, nfields)
