@@ -7,9 +7,9 @@ use mod_spacetime, only: date_type, build_date_strings, add_days, same_month_day
 use mod_technical, only: delimiter
 implicit none
 private
-public :: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns, build_network_adjacency, &
-        & build_irrigation_units, find_parallelization_order, get_iu_supply, compute_network_link_flows,          &
-        & get_turn_status
+public :: node_info, link_info, irrigation_unit_info, parallelization_rules, import_water_network, import_iu_turns, &
+        & build_network_adjacency, build_irrigation_units, find_parallelization_order, get_iu_supply,              &
+        & compute_network_flows, get_turn_status
 
 integer, parameter :: measured_source = 1
 integer, parameter :: private_well    = 2
@@ -43,6 +43,12 @@ type irrigation_unit_info
     integer, allocatable :: incoming_links(:) ! links pointing to the IU node.
     integer :: outgoing_link = 0              ! link coming out of the IU node (0 if absent).
 end type irrigation_unit_info
+
+type parallelization_rules
+    integer, allocatable :: iu_ordered_list(:) ! IU indices ordered by dependency, e.g. = [3, 7, 1, 5, 2, 4]
+    integer, allocatable :: iu_level_start(:)  ! First ordered-list position of each independent IU level.
+    integer, allocatable :: iu_level_end(:)    ! Last ordered-list position of each independent IU level.
+end type parallelization_rules
 
 contains
 
@@ -296,22 +302,21 @@ subroutine build_irrigation_units(cells, nodes, links, irr_units)
     end if
 end subroutine build_irrigation_units
 
-subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_start, level_end)
+subroutine find_parallelization_order(nodes, links, irr_units, parallelization)
     type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
     type(irrigation_unit_info), intent(in) :: irr_units(:)
-    integer, allocatable, intent(out) :: iu_order(:)
-    integer, allocatable, intent(out) :: level_start(:), level_end(:)
+    type(parallelization_rules), intent(out) :: parallelization
 
     logical, allocatable :: edge(:,:), processed(:)
     integer, allocatable :: indegree(:), frontier(:), start_tmp(:), end_tmp(:)
     integer :: n, i, j, k, iu_idx, frontier_n, order_n, level_n, remaining
 
     n = size(irr_units)
-    allocate(iu_order(n))
+    allocate(parallelization%iu_ordered_list(n))
     allocate(start_tmp(max(n, 1)), end_tmp(max(n, 1)))
     if (n == 0) then
-        allocate(level_start(0), level_end(0))
+        allocate(parallelization%iu_level_start(0), parallelization%iu_level_end(0))
         return
     end if
 
@@ -349,7 +354,7 @@ subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_s
             iu_idx = frontier(k)
             processed(iu_idx) = .true.
             order_n = order_n + 1
-            iu_order(order_n) = iu_idx
+            parallelization%iu_ordered_list(order_n) = iu_idx
         end do
         end_tmp(level_n) = order_n
 
@@ -362,9 +367,9 @@ subroutine find_parallelization_order(nodes, links, irr_units, iu_order, level_s
         remaining = remaining - frontier_n
     end do
 
-    allocate(level_start(level_n), level_end(level_n))
-    level_start = start_tmp(1:level_n)
-    level_end = end_tmp(1:level_n)
+    allocate(parallelization%iu_level_start(level_n), parallelization%iu_level_end(level_n))
+    parallelization%iu_level_start = start_tmp(1:level_n)
+    parallelization%iu_level_end = end_tmp(1:level_n)
 end subroutine find_parallelization_order
 
 ! Computes the water available to one IU by walking upstream through the network.
@@ -399,7 +404,7 @@ function get_iu_supply(nodes, links, irr_units, iu_idx, day, iu_supply_m3) resul
 end function get_iu_supply
 
 ! Reconstructs daily link flows for output from source flows and final IU leftovers.
-subroutine compute_network_link_flows(nodes, links, irr_units, day, iu_supply_m3, q_link_flow)
+subroutine compute_network_flows(nodes, links, irr_units, day, iu_supply_m3, q_link_flow)
     type(node_info), allocatable, intent(in) :: nodes(:)
     type(link_info), allocatable, intent(in) :: links(:)
     type(irrigation_unit_info), intent(in) :: irr_units(:)
@@ -429,7 +434,7 @@ subroutine compute_network_link_flows(nodes, links, irr_units, day, iu_supply_m3
         q_link_flow(link_idx) = node_available_m3(nodes, links, irr_units, from_idx, day, iu_supply_m3, visited_nodes) * &
                               & links(link_idx)%share * links(link_idx)%efficiency / seconds_per_day
     end do
-end subroutine compute_network_link_flows
+end subroutine compute_network_flows
 
 recursive function node_available_m3(nodes, links, irr_units, node_idx, day, iu_supply_m3, visited_nodes) result(available_m3)
     type(node_info), intent(in) :: nodes(:)

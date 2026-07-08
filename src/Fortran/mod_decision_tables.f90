@@ -607,7 +607,7 @@ subroutine keywords_to_real_values(keywords, values, s_id, c_id, irr_method, et_
                 values(i) = crop_db(c_id)%temp_base
             case('irr_method')
                 values(i) = real(irr_method, rk)
-            case('fixed_amt_method')
+            case('fixed_amt_method', 'h_method')
                 values(i) = real(irr_db(irr_method)%h_fixed, rk)
             case('irrstart', 'irr_start')
                 values(i) = real(get_irr_start_doy(current_date), rk)

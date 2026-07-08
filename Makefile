@@ -17,7 +17,6 @@ RELDIR = .
 FC = gfortran
 RM := rm -f
 RMDIR := rm -rf
-OPENMP_FLAGS = -fopenmp
 
 # =========================
 # Build metadata (single source of truth)
@@ -41,12 +40,11 @@ ifdef debug
            -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
 else
   # Release build
-  FFLAGS = -O3 -Wall
+  FFLAGS = -O3 -Wall -fopenmp
 endif
 
 # Enable preprocessing everywhere (needed for version/date macros)
 FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
-FFLAGS += $(OPENMP_FLAGS)
 
 # Objects (edit lists as needed)
 FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \

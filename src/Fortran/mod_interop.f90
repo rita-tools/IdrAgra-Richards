@@ -13,7 +13,7 @@ use mod_cell, only: cell_information
 use mod_logger, only: logi
 use iso_c_binding
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
-use mod_loop, only: run_one_cell, pass_outputs
+use mod_loop, only: run_day_parallel, pass_outputs
 use mod_initialization, only: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
 use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, &
@@ -199,7 +199,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     integer(c_int), value :: tot_cells ! Passed because wtable_modflow must have an explicit size (standard c interop)
     real(rk), intent(in) :: wtable_modflow(tot_cells)
 
-    integer :: warmup_year = 0, d = 1, c
+    integer :: warmup_year = 0, d = 1
     character(len=10) :: current_date
 
     if (opts%needs_modflow_sim) then
@@ -236,11 +236,7 @@ subroutine run_one_day(doy, year, tot_cells, wtable_modflow) bind(c, name = "run
     call switch_yearly_cell_info(cell, year)
     current_date = get_date_string(year, doy)
 
-    !$omp parallel do default(shared) private(c) schedule(static)
-    cell_by_cell: do c = 1, opts%tot_cells
-        call run_one_cell(c, d, doy, current_date, w_ts, c_ts, soil, cell, h_irr_day)
-    end do cell_by_cell
-    !$omp end parallel do
+    call run_day_parallel(d, doy, current_date, w_ts, c_ts, soil, cell, h_irr_day)
 
     if (.not. warming_up .or. opts%print_warmup) call pass_outputs(d, current_date, w_ts, c_ts, soil, cell, h_irr_day)
 

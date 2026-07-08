@@ -3,11 +3,12 @@ use mod_utility, only: rk, ftop, ftoa, no_value, itoa
 use mod_logger, only: loge, logw, logi
 use mod_databases, only: irr_db, soil_db, crop_db
 use mod_settings, only: opts, arg
+use mod_spacetime, only: date_type, doy_in_year, date_to_ordinal
 use mod_et, only: distribute_et, get_kc_max, adjust_p, get_exposed_fraction
 use mod_decision_tables, only: consult_decision_table
 implicit none
 private
-public :: calc_daily_irrigation
+public :: calc_daily_irrigation, is_in_irrigation_season
 
 contains
 
@@ -123,5 +124,29 @@ function reach_target_theta(t_target, h_lyr, k_expl, s_id, date, cell_id) result
         h_needed = 0._rk
     end if
 end function reach_target_theta
+
+function is_in_irrigation_season(year, doy) result(is_in_season)
+    integer, intent(in) :: year, doy
+    logical :: is_in_season
+    type(date_type) :: current_date
+    integer :: start_doy, end_doy, current_ordinal
+
+    if (opts%irr_season_is_recurring) then
+        start_doy = doy_in_year(opts%irr_s_start, year)
+        end_doy = doy_in_year(opts%irr_s_end, year)
+
+        if (start_doy <= end_doy) then
+            is_in_season = doy >= start_doy .and. doy <= end_doy
+        else
+            is_in_season = doy >= start_doy .or. doy <= end_doy
+        end if
+    else
+        current_date%year = year
+        current_date%doy = doy
+        current_ordinal = date_to_ordinal(current_date)
+        is_in_season = current_ordinal >= date_to_ordinal(opts%irr_s_start) .and. &
+                     & current_ordinal <= date_to_ordinal(opts%irr_s_end)
+    end if
+end function is_in_irrigation_season
 
 end module mod_irrigation

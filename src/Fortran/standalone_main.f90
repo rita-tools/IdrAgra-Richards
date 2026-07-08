@@ -7,18 +7,18 @@ use mod_databases, only: import_databases
 use mod_crop, only: crop_time_series, initialize_crop_ts, set_starting_crops
 use mod_weather, only: weather_time_series, read_weather_ts, calc_et0
 use mod_settings, only: opts, paths, read_user_options, arg, look_for_command_arguments, print_arguments_help
+use mod_irrigation, only: is_in_irrigation_season
 use mod_decision_tables, only: import_decision_tables
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_logger, only: loge, logi
-use mod_output, only: prepare_output_files, print_final_condition, close_output_files, write_network_link_flows
+use mod_output, only: prepare_output_files, print_final_condition, close_output_files
 use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, print_nonconvergence_diagnostics
-use mod_loop, only: run_one_cell, pass_outputs
+use mod_loop, only: run_day_sequential, run_day_parallel, pass_outputs
 use mod_initialization, only: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
 use mod_pond, only: initialize_pond_thresholds
-use mod_water_network, only: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns,             &
-                           & build_irrigation_units, find_parallelization_order, get_iu_supply, compute_network_link_flows, &
-                           & get_turn_status
+use mod_water_network, only: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns,                &
+                           & parallelization_rules, build_irrigation_units, find_parallelization_order, compute_network_flows
 implicit none
 
 #ifndef IDRAGRA_VERSION
@@ -39,6 +39,7 @@ type(cell_information), allocatable :: cell(:)
 type(node_info), allocatable :: water_nodes(:)
 type(link_info), allocatable :: network_links(:)
 type(irrigation_unit_info), allocatable :: irrigation_units(:)
+type(parallelization_rules) :: parallelization
 real(rk), allocatable :: wtab_ts(:,:)
 
 logical :: warming_up = .false.
@@ -49,11 +50,6 @@ real(rk), allocatable :: h_irr_day(:)
 real(rk), allocatable :: q_link_flow(:) ! irrigation flow through each network link for the day (m3/s)
 real(rk), allocatable :: iu_supply_m3(:) ! remaining irrigation supply for each IU for the day (m3)
 
-! Most efficient way to deal with parallelization of irrigation units:
-integer, allocatable :: iu_ordered_list(:) ! List of the IU, ordered by dependency,                            e.g. = [3, 7, 1, 5, 2, 4]
-integer, allocatable :: iu_level_start(:)  ! For each indipendent level, position in the list where it starts, e.g. = [1, 3, 6]
-integer, allocatable :: iu_level_end(:)    ! For each indipendent level, position in the list where it starts, e.g. = [2, 5, 6]
-                                           !                                                                   e.g. levels are 3,7 | 1,5,2 | 4
 integer(kind=8) :: clock_start
 character(len=8) :: exec_time_string
 real(rk) :: exec_time_ms_std
@@ -158,7 +154,7 @@ subroutine initialize_standalone()
     call import_water_network(water_nodes, network_links)
     call build_irrigation_units(cell, water_nodes, network_links, irrigation_units)
     call import_iu_turns(irrigation_units)
-    call find_parallelization_order(water_nodes, network_links, irrigation_units, iu_ordered_list, iu_level_start, iu_level_end)
+    call find_parallelization_order(water_nodes, network_links, irrigation_units, parallelization)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -246,10 +242,9 @@ end subroutine execute_standalone_loop
 
 subroutine run_one_day(doy, year)
     integer, intent(inout) :: doy, year
-    integer :: c, d, level, pos, iu_idx, cell_idx, iu_levels_n
+    integer :: d
     integer(kind=8) :: cell_clock_start, pass_clock_start
     character(len=10) :: date
-    logical :: is_in_turn
 
     if (current_day > size(w_ts%temp_max, dim=2)) then
         call loge('Attempted to run beyond the available simulation data at day index '//itoa(current_day)//'.')
@@ -288,46 +283,30 @@ subroutine run_one_day(doy, year)
 
     call switch_yearly_cell_info(cell, year)
     date = get_date_string(year, doy)
-    iu_levels_n = size(iu_level_start)
     iu_supply_m3 = 0._rk
 
     call system_clock(cell_clock_start)
 
-    ! IU levels are simulated sequentially (IUs in level x+1's can receive irrigation supply from IUs in level x)
-    level_by_level: do level = 1, iu_levels_n
-
-        ! Irrigation units in the same level are simulated in parallel
-        !$omp parallel do default(shared) private(pos, iu_idx, cell_idx, c, is_in_turn) schedule(dynamic, 1)
-        iu_by_iu: do pos = iu_level_start(level), iu_level_end(level)
-            iu_idx = iu_ordered_list(pos)
-
-            ! Calculates constraints to irrigation for the IU today
-            is_in_turn = get_turn_status(irrigation_units(iu_idx), d)
-            if (opts%use_water_availability .and. (is_in_turn .or. .not. opts%iu_flow_only_in_turn)) then
-                iu_supply_m3(iu_idx) = get_iu_supply(water_nodes, network_links, irrigation_units, iu_idx, d, iu_supply_m3)
-            else
-                iu_supply_m3(iu_idx) = 0._rk
-            end if
-
-            ! Cells in the same IU are simulated sequentially (IU supply is shared among them)
-            cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
-                c = irrigation_units(iu_idx)%cell_ids(cell_idx)
-                call run_one_cell(c, d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, iu_supply_m3(iu_idx), is_in_turn)
-            end do cell_by_cell
-
-        end do iu_by_iu
-        !$omp end parallel do
-
-    end do level_by_level
+    ! Decides whether order of cell resolution matters and calls the appropriate subroutine for today
+    if (opts%sim_mode == 0 .or. .not. is_in_irrigation_season(year, doy) .or. .not. opts%use_water_availability) then
+        call run_day_parallel(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+    else
+        call run_day_sequential(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, water_nodes, &
+                              & network_links, irrigation_units, parallelization, iu_supply_m3)
+    end if
 
     cell_by_cell_time_s = cell_by_cell_time_s + time_since_start(cell_clock_start)
 
     if (.not. warming_up .or. opts%print_warmup) then
-        call system_clock(pass_clock_start)
-        call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
         if (opts%use_water_availability) then
-            call compute_network_link_flows(water_nodes, network_links, irrigation_units, d, iu_supply_m3, q_link_flow)
-            call write_network_link_flows(d, date, network_links, q_link_flow)
+            call compute_network_flows(water_nodes, network_links, irrigation_units, d, iu_supply_m3, q_link_flow)
+        end if
+
+        call system_clock(pass_clock_start)
+        if (opts%use_water_availability) then
+            call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day, network_links, q_link_flow)
+        else
+            call pass_outputs(d, date, w_ts, c_ts, soil, cell, h_irr_day)
         end if
         pass_outputs_time_s = pass_outputs_time_s + time_since_start(pass_clock_start)
     end if

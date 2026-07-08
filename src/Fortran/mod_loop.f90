@@ -10,12 +10,80 @@ use mod_utility, only: rk, no_value, pause_and_stop
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_rootzone
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
-use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture
+use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture, write_network_link_flows
+use mod_water_network, only: node_info, link_info, irrigation_unit_info, parallelization_rules, get_iu_supply, get_turn_status
 implicit none
 private
-public :: run_one_cell, pass_outputs
+public :: run_one_cell, run_day_sequential, run_day_parallel, pass_outputs
 
 contains
+
+subroutine run_day_sequential(d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, water_nodes, &
+                            & network_links, irrigation_units, parallelization, iu_supply_m3           )
+    integer, intent(in) :: d, doy
+    character(len=10), intent(in) :: date
+    type(weather_time_series), intent(in) :: weather_ts
+    type(crop_time_series), intent(inout) :: crop_ts
+    type(soil_status), intent(inout) :: soil_stat(:)
+    type(cell_information), intent(in) :: cells(:)
+    real(rk), intent(inout) :: h_irr(:)
+    type(node_info), allocatable, intent(in) :: water_nodes(:)
+    type(link_info), allocatable, intent(in) :: network_links(:)
+    type(irrigation_unit_info), intent(in) :: irrigation_units(:)
+    type(parallelization_rules), intent(in) :: parallelization
+    real(rk), intent(inout) :: iu_supply_m3(:)
+
+    integer :: level, pos, iu_idx, iu_levels_n, cell_idx, c
+    logical :: is_in_turn
+
+    iu_levels_n = size(parallelization%iu_level_start)
+
+    ! IU levels are simulated sequentially (IUs in level x+1's can receive irrigation supply from IUs in level x)
+    level_by_level: do level = 1, iu_levels_n
+
+        ! Irrigation units in the same level are simulated in parallel
+        !$omp parallel do default(shared) private(pos, iu_idx, is_in_turn) schedule(dynamic, 1)
+        iu_by_iu: do pos = parallelization%iu_level_start(level), parallelization%iu_level_end(level)
+
+            iu_idx = parallelization%iu_ordered_list(pos)
+            is_in_turn = get_turn_status(irrigation_units(iu_idx), d)
+            if (opts%use_water_availability .and. (is_in_turn .or. .not. opts%iu_flow_only_in_turn)) then
+                iu_supply_m3(iu_idx) = get_iu_supply(water_nodes, network_links, irrigation_units, iu_idx, d, iu_supply_m3)
+            end if
+
+            cell_by_cell: do cell_idx = 1, size(irrigation_units(iu_idx)%cell_ids)
+
+                c = irrigation_units(iu_idx)%cell_ids(cell_idx)
+                call run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, &
+                                & cells, h_irr, iu_supply_m3(iu_idx), is_in_turn   )
+
+            end do cell_by_cell
+
+        end do iu_by_iu
+        !$omp end parallel do
+
+    end do level_by_level
+
+end subroutine run_day_sequential
+
+! Faster, fully parallelized loop. Does not allow a IU 
+subroutine run_day_parallel(d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
+    integer, intent(in) :: d, doy
+    character(len=10), intent(in) :: date
+    type(weather_time_series), intent(in) :: weather_ts
+    type(crop_time_series), intent(inout) :: crop_ts
+    type(soil_status), intent(inout) :: soil_stat(:)
+    type(cell_information), intent(in) :: cells(:)
+    real(rk), intent(inout) :: h_irr(:)
+
+    integer :: c
+
+    !$omp parallel do default(shared) private(c) schedule(static)
+    cell_by_cell: do c = 1, size(cells)
+        call run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
+    end do cell_by_cell
+    !$omp end parallel do
+end subroutine run_day_parallel
 
 subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, iu_supply_m3, is_in_turn)
     integer, intent(in) :: c, d, doy
@@ -25,7 +93,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     type(soil_status), intent(inout) :: soil_stat(:)
     type(cell_information), intent(in) :: cells(:)
     real(rk), intent(inout) :: h_irr(:)
-    real(rk), intent(inout), optional :: iu_supply_m3 ! todo: make mandatory when both standalone and coupled versions are updated
+    real(rk), intent(inout), optional :: iu_supply_m3
     logical, intent(in), optional :: is_in_turn
 
     real(rk) :: dtbl_args(dtbl_col_n)
@@ -70,7 +138,7 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
 end subroutine run_one_cell
 
 ! Acts as a link between the simulation loop and the output module.
-subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
+subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr, network_links, q_link_flow)
     integer, intent(in) :: d
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather_ts
@@ -78,6 +146,8 @@ subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
     type(soil_status), intent(in) :: soil_stat(:)
     type(cell_information), intent(in) :: cells(:)
     real(rk), intent(in) :: h_irr(:)
+    type(link_info), intent(in), optional :: network_links(:)
+    real(rk), intent(in), optional :: q_link_flow(:)
 
     ! todo: implement time-steps. Possibly a system with "save" variables to store cumulative daily values to print monthly or yearly
     if (trim(opts%time_step) /= "daily") then
@@ -88,6 +158,9 @@ subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
     call write_balance(d, date, soil_stat, weather_ts, h_irr, cells(:)%soil_id)
     call write_control_cell_pheno(d, date, crop_ts, weather_ts%et0(:, d))
     call write_control_cell_moisture(d, date, soil_stat)
+    if (opts%use_water_availability .and. present(network_links) .and. present(q_link_flow)) then
+        call write_network_link_flows(d, date, network_links, q_link_flow)
+    end if
 end subroutine pass_outputs
 
 end module mod_loop
