@@ -71,7 +71,8 @@ type simulation_options
     type(date_type) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
     character(len=1) :: separator           ! separator to use in .csv files - e.g. , ;
-    character(len=16) :: time_step          ! time step for printing outputs - daily, weekly, monthly, yearly.
+    character(len=16) :: time_step = 'daily'! time step for printing summary outputs - daily, weekly, monthly, yearly, custom.
+    integer :: output_every_days = 1        ! used when time_step = custom.
     logical :: needs_warmup                 ! if .true., the first year of the simulation will be run warmup_years extra times without generating outputs.
     integer :: warmup_years = 0             ! number of warmup years to run before starting the actual simulation.
     logical :: print_warmup = .false.       ! if .true., prints outputs relative to the warmup period.
@@ -81,8 +82,7 @@ type simulation_options
     logical :: use_water_availability = .false. ! if .true., irrigation is constrained by IU water availability (distribution network).
     logical :: use_irrigation_turns = .false.   ! if .true., irrigation is constrained by IU turn calendars.
     logical :: iu_flow_only_in_turn = .true.    ! if .true., network flow cannot pass through out-of-turn IUs (flow is redistributed to sibling nodes).
-    character(len=16) :: print_cell_balance_files = 'none' ! 'all', 'control', 'none' - which cell balance files to print
-    logical :: print_full_balance_file = .false. ! if .true., prints a global balance file at the end of the simulation
+    character(len=16) :: print_cell_balance_files = 'none' ! 'control' or 'none' - whether control-cell balance files are printed
 
     ! filled at runtime
     integer :: sim_length
@@ -272,24 +272,30 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             case('csvseparator')
                 opt%separator = val(1:1) ! <-- safer option for a single character
             case('timestep')
-                read(val, *, iostat=ios) opt%time_step
-                if (opt%time_step /= 'daily' .and. opt%time_step /= 'weekly' .and. &
-                  & opt%time_step /= 'monthly' .and. opt%time_step /= 'yearly') then
-                    call loge("Unrecognized timestep setting. Doublecheck idragra_parameters.txt. &
-                            & Valid values are 'daily', 'weekly', 'monthly', and 'yearly'")
+                call parse_output_timestep_setting(val, opt, filename, line_n)
+            case('output_every_days', 'outputeverydays', 'output_interval_days', 'outputintervaldays')
+                call assign_value(val, opt%output_every_days)
+                if (opt%output_every_days < 1) then
+                    call loge('output_every_days must be >= 1.')
                     call pause_and_stop
                 end if
+                opt%time_step = 'custom'
             case('print_cell_balance_files')
                 read(val, *, iostat=ios) opts%print_cell_balance_files
                 if (opts%print_cell_balance_files /= 'all' .and. &
                   & opts%print_cell_balance_files /= 'control' .and. &
                   & opts%print_cell_balance_files /= 'none') then
                     call loge("Unrecognized print_cell_balance_files setting. Doublecheck idragra_parameters.txt. &
-                            & Valid values are 'all', 'control', and 'none'")
+                            & Valid values are 'control' and 'none'")
                     call pause_and_stop
                 end if
+                if (opts%print_cell_balance_files == 'all') then
+                    call logw('print_cell_balance_files = all is obsolete; only control-cell balance files will be generated.')
+                    opts%print_cell_balance_files = 'control'
+                end if
             case('print_full_balance_file')
-                call assign_value(val, opts%print_full_balance_file)
+                call logw('Ignoring obsolete setting "print_full_balance_file" at line '//trim(itoa(line_n))// &
+                        & ' in '//trim(filename)//'. full_balance.csv is no longer generated.')
             case('needswarmup')
                 call assign_value(val, opt%needs_warmup)
             case('warmupyears')
@@ -415,6 +421,74 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
         call pause_and_stop
     end if
 end subroutine read_settings_file
+
+subroutine parse_output_timestep_setting(val, opt, filename, line_n)
+    character(len=*), intent(in) :: val, filename
+    type(simulation_options), intent(inout) :: opt
+    integer, intent(in) :: line_n
+
+    character(len=32) :: step_text
+    integer :: ios, n_days
+
+    step_text = ''
+    read(val, *, iostat=ios) step_text
+    if (ios /= 0) step_text = trim(adjustl(val))
+    step_text = lower_case(trim(adjustl(step_text)))
+
+    select case (trim(step_text))
+        case('daily')
+            opt%time_step = 'daily'
+            opt%output_every_days = 1
+        case('weekly')
+            opt%time_step = 'weekly'
+            opt%output_every_days = 7
+        case('monthly')
+            opt%time_step = 'monthly'
+            opt%output_every_days = 0
+        case('yearly')
+            opt%time_step = 'yearly'
+            opt%output_every_days = 0
+        case default
+            n_days = parse_day_interval(step_text)
+            if (n_days > 0) then
+                opt%time_step = 'custom'
+                opt%output_every_days = n_days
+            else
+                call loge('Unrecognized TimeStep setting "'//trim(step_text)//'" at line '//trim(itoa(line_n))// &
+                        & ' in '//trim(filename)//'. Valid values are daily, weekly, monthly, yearly, or a day interval like 10d.')
+                call pause_and_stop
+            end if
+    end select
+end subroutine parse_output_timestep_setting
+
+pure function parse_day_interval(step_text) result(n_days)
+    character(len=*), intent(in) :: step_text
+    integer :: n_days
+
+    integer :: i, first_suffix
+    character(len=16) :: suffix
+
+    n_days = 0
+    first_suffix = 0
+    do i = 1, len_trim(step_text)
+        if (step_text(i:i) >= '0' .and. step_text(i:i) <= '9') then
+            if (first_suffix > 0) then
+                n_days = 0
+                return
+            end if
+            n_days = n_days * 10 + iachar(step_text(i:i)) - iachar('0')
+        else
+            first_suffix = i
+            exit
+        end if
+    end do
+
+    if (n_days < 1) return
+    if (first_suffix == 0) return
+
+    suffix = trim(adjustl(step_text(first_suffix:)))
+    if (suffix /= 'd' .and. suffix /= 'day' .and. suffix /= 'days') n_days = 0
+end function parse_day_interval
 
 subroutine set_irrigation_season_options(opt, irr_start_string, irr_end_string)
     type(simulation_options), intent(inout) :: opt

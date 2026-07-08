@@ -212,14 +212,21 @@ subroutine read_full_line(unit, line, ios)
     character(len=:), allocatable, intent(out) :: line
     integer, intent(out) :: ios
 
-    integer, parameter :: chunk_len = 8192
+    integer, parameter :: chunk_len = 65536
     character(len=chunk_len) :: chunk
-    integer :: chunk_size, read_ios
+    character(len=:), allocatable :: buffer
+    integer :: chunk_size, read_ios, used, needed
 
-    line = ''
+    allocate(character(len=chunk_len) :: buffer)
+    used = 0
     do
         read(unit, '(A)', advance='NO', size=chunk_size, iostat=read_ios) chunk
-        if (chunk_size > 0) line = line // chunk(:chunk_size)
+        if (chunk_size > 0) then
+            needed = used + chunk_size
+            if (needed > len(buffer)) call grow_line_buffer(buffer, max(needed, 2 * len(buffer)))
+            buffer(used + 1:needed) = chunk(:chunk_size)
+            used = needed
+        end if
 
         if (read_ios == iostat_eor) then ! End of record reached
             ios = 0
@@ -231,6 +238,25 @@ subroutine read_full_line(unit, line, ios)
             exit
         end if
     end do
+
+    if (used > 0) then
+        line = buffer(:used)
+    else
+        line = ''
+    end if
+
+contains
+
+    subroutine grow_line_buffer(buffer, new_len)
+        character(len=:), allocatable, intent(inout) :: buffer
+        integer, intent(in) :: new_len
+
+        character(len=:), allocatable :: bigger
+
+        allocate(character(len=new_len) :: bigger)
+        bigger(:len(buffer)) = buffer
+        call move_alloc(bigger, buffer)
+    end subroutine grow_line_buffer
 end subroutine read_full_line
 
 ! Reads a dated daily time-series file with two header lines and one ISO date column followed by n_series values.
@@ -249,7 +275,7 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
     character(len=32) :: row_date
     character(len=128), allocatable :: tokens(:)
     real(rk), allocatable :: row_values(:)
-    logical :: repeat_last, warned_missing_cols, warned_extra_cols
+    logical :: repeat_last, warned_missing_cols, warned_extra_cols, parsed_fast
 
     full_path = trim(path)//trim(file_name)
     repeat_last = .false.
@@ -285,12 +311,8 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
         end if
         data_row = data_row + 1
 
-        tokens = ''
-        call split_into_tokens(line, tokens, n_tokens)
-        if (n_tokens == 0) cycle
-        row_date = ''
-        row_date = tokens(1)(1:min(len(row_date), len_trim(tokens(1))))
-        row_date = adjustl(row_date)
+        row_date = first_token(line, len(row_date))
+        if (row_date == '') cycle
         if (.not. is_date_token(row_date)) then
             call loge('Time-series file '//trim(full_path)//' must have an ISO date (yyyy-mm-dd) in the first column. '&
                      &'Found "'//trim(row_date)//'" at data row '//itoa(data_row)//'.')
@@ -306,7 +328,24 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
             end if
         end if
 
-        n_values = n_tokens - 1
+        parsed_fast = .not. repeat_last .and. parse_time_series_row_fast(line, row_date, row_values)
+        if (parsed_fast) then
+            n_values = n_series
+            n_tokens = n_series + 1
+            if (.not. warned_extra_cols .and. has_more_than_n_tokens(line, n_series + 1)) then
+                call logw('Time-series file '//trim(full_path)//' has more value columns than expected. Extra columns &
+                         &will be ignored. Note that cells are matched to columns based on their order, NOT on header name!')
+                warned_extra_cols = .true.
+            end if
+        else
+            tokens = ''
+            call split_into_tokens(line, tokens, n_tokens)
+            if (n_tokens == 0) cycle
+            row_date = tokens(1)(1:min(len(row_date), len_trim(tokens(1))))
+            row_date = adjustl(row_date)
+            n_values = n_tokens - 1
+        end if
+
         if (n_values < n_series) then
             if (repeat_last .and. n_values > 0) then
                 if (.not. warned_missing_cols) then
@@ -334,15 +373,85 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
             call pause_and_stop
         end if
 
-        do i = 1, min(n_values, n_series)
-            call assign_value(tokens(i + 1), row_values(i))
-        end do
+        if (.not. parsed_fast) then
+            do i = 1, min(n_values, n_series)
+                call assign_value(tokens(i + 1), row_values(i))
+            end do
+        end if
         if (n_values < n_series) row_values(n_values + 1:n_series) = row_values(n_values)
         ts(:, d) = row_values
     end do
 
     close(unit)
 end function import_time_series
+
+function first_token(line, max_len) result(token)
+    character(len=*), intent(in) :: line
+    integer, intent(in) :: max_len
+    character(len=max_len) :: token
+
+    integer :: first, last, llen
+
+    token = ''
+    llen = len_trim(line)
+    first = 1
+    do while (first <= llen .and. is_token_separator(line(first:first)))
+        first = first + 1
+    end do
+    if (first > llen) return
+
+    last = first
+    do while (last <= llen .and. .not. is_token_separator(line(last:last)))
+        last = last + 1
+    end do
+
+    token = line(first:min(last - 1, first + max_len - 1))
+end function first_token
+
+function parse_time_series_row_fast(line, row_date, row_values) result(parsed)
+    character(len=*), intent(in) :: line
+    character(len=*), intent(out) :: row_date
+    real(rk), intent(out) :: row_values(:)
+    logical :: parsed
+
+    integer :: ios
+
+    row_date = ''
+    parsed = .false.
+    if (index(line, '*') > 0) return
+
+    read(line, *, iostat=ios) row_date, row_values
+    parsed = ios == 0
+end function parse_time_series_row_fast
+
+function has_more_than_n_tokens(line, token_limit) result(has_more)
+    character(len=*), intent(in) :: line
+    integer, intent(in) :: token_limit
+    logical :: has_more
+
+    integer :: p, ntok, llen
+
+    has_more = .false.
+    llen = len_trim(line)
+    p = 1
+    ntok = 0
+    do
+        do while (p <= llen .and. is_token_separator(line(p:p)))
+            p = p + 1
+        end do
+        if (p > llen) exit
+
+        ntok = ntok + 1
+        if (ntok > token_limit) then
+            has_more = .true.
+            return
+        end if
+
+        do while (p <= llen .and. .not. is_token_separator(line(p:p)))
+            p = p + 1
+        end do
+    end do
+end function has_more_than_n_tokens
 
 pure function is_date_token(token) result(is_date)
     character(len=*), intent(in) :: token
@@ -615,18 +724,16 @@ subroutine split_into_tokens(line, tokens, nfields)
         p1 = p2
     end do
     nfields = ntok
-
-contains
-
-    pure function is_token_separator(ch) result(is_separator)
-        character(len=1), intent(in) :: ch
-        logical :: is_separator
-        integer :: c
-
-        c = iachar(ch)
-        is_separator = (ch == ' ') .or. (c < 32) .or. (c > 126)
-    end function is_token_separator
 end subroutine split_into_tokens
+
+pure function is_token_separator(ch) result(is_separator)
+    character(len=1), intent(in) :: ch
+    logical :: is_separator
+    integer :: c
+
+    c = iachar(ch)
+    is_separator = (ch == ' ') .or. (c < 32) .or. (c > 126)
+end function is_token_separator
 
 subroutine assign_value_real(token, destination)
     character(*), intent(in) :: token

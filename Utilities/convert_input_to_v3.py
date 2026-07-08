@@ -250,6 +250,10 @@ class AscGrid:
     def is_nodata(self, value: float) -> bool:
         return math.isnan(value) or abs(value - self.nodata) < 1e-9
 
+    def row_col(self, flat_index: int) -> Tuple[int, int]:
+        """Return zero-based ASC row and column for a flattened raster index."""
+        return flat_index // self.ncols, flat_index % self.ncols
+
     def center_xy(self, flat_index: int) -> Tuple[float, float]:
         row = flat_index // self.ncols
         col = flat_index % self.ncols
@@ -317,16 +321,24 @@ def parse_v2_table(path: Path, start_token: str = "table", end_token: str = "end
     return rows
 
 
-def parse_control_cells(path: Path) -> List[str]:
+def parse_control_cell_rows(path: Path) -> Tuple[Optional[List[str]], List[List[str]]]:
+    """Read v2 cells.txt table rows, preserving a possible header row."""
     if not path.exists():
-        return []
+        return None, []
     rows = parse_v2_table(path)
-    out: List[str] = []
-    for row in rows:
-        if not row or row[0].lower() == "id":
-            continue
-        out.append(row[0])
-    return out
+    if not rows:
+        return None, []
+    first = [token.lower() for token in rows[0]]
+    header_tokens = {"id", "cell", "cell_id", "cellid", "x", "y", "row", "col", "column"}
+    if any(token in header_tokens for token in first):
+        return rows[0], rows[1:]
+    return None, rows
+
+
+def parse_control_cells(path: Path) -> List[str]:
+    """Return the first field of each cells.txt row. Kept for compatibility."""
+    _, rows = parse_control_cell_rows(path)
+    return [row[0] for row in rows if row]
 
 
 def parse_date_dmy(text: str) -> dt.date:
@@ -504,6 +516,22 @@ def parse_irrmethods_list(path: Path) -> List[str]:
     return [row[0] for row in rows if row]
 
 
+def remove_v2_only_irrigation_method_params(text: str) -> str:
+    """Remove v2-only irrigation-method parameters that are no longer used by v3."""
+    deprecated = {"min_a", "max_a", "min_b", "max_b"}
+    kept: List[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            kept.append(line)
+            continue
+        match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if match and match.group(1).lower() in deprecated:
+            continue
+        kept.append(line)
+    return "\n".join(kept) + ("\n" if text.endswith("\n") or kept else "")
+
+
 def add_eff_to_irrigation_method(text: str, fallback_eff: Optional[float]) -> str:
     if re.search(r"^\s*eff\s*=", text, flags=re.I | re.M):
         return text
@@ -563,6 +591,7 @@ def copy_irrigation_methods(v2_root: Path, out_input: Path, geodata: Path, activ
             warnings.append(f"Irrigation method listed but not found: {src_file}")
             continue
         text = read_text(src_file)
+        text = remove_v2_only_irrigation_method_params(text)
         method_id = None
         m_id = re.search(r"^\s*Id\s*=\s*(\d+)", text, flags=re.I | re.M)
         if m_id:
@@ -647,6 +676,306 @@ def domain_cell_ids(active_indices: List[int]) -> List[str]:
     """
     return [str(i + 1) for i in range(len(active_indices))]
 
+
+def _norm_column_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
+def _header_index(header: Optional[List[str]], names: Sequence[str]) -> Optional[int]:
+    if not header:
+        return None
+    wanted = {_norm_column_name(name) for name in names}
+    for i, token in enumerate(header):
+        if _norm_column_name(token) in wanted:
+            return i
+    return None
+
+
+def _value_at(row: List[str], index: Optional[int]) -> Optional[str]:
+    if index is None or index < 0 or index >= len(row):
+        return None
+    return row[index]
+
+
+def _parse_float_token(value: Optional[str]) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace(",", "."))
+    except Exception:
+        return None
+
+
+def _parse_int_token(value: Optional[str]) -> Optional[int]:
+    parsed = _parse_float_token(value)
+    if parsed is None or not math.isfinite(parsed):
+        return None
+    rounded = int(round(parsed))
+    if abs(parsed - rounded) > 1e-6:
+        return None
+    return rounded
+
+
+def _domain_bounds(grid: AscGrid) -> Tuple[float, float, float, float]:
+    xll = grid.header.get("xllcorner", grid.header.get("xllcenter", 0.0))
+    yll = grid.header.get("yllcorner", grid.header.get("yllcenter", 0.0))
+    cellsize = grid.header.get("cellsize", 1.0)
+    return xll, xll + grid.ncols * cellsize, yll, yll + grid.nrows * cellsize
+
+
+def _coords_in_domain(grid: AscGrid, x: float, y: float) -> bool:
+    xmin, xmax, ymin, ymax = _domain_bounds(grid)
+    cellsize = grid.header.get("cellsize", 1.0)
+    tol = max(abs(cellsize), 1.0) * 1e-6
+    return (xmin - tol) <= x <= (xmax + tol) and (ymin - tol) <= y <= (ymax + tol)
+
+
+def _flat_index_from_xy(grid: AscGrid, x: float, y: float) -> Optional[int]:
+    if not _coords_in_domain(grid, x, y):
+        return None
+    xll = grid.header.get("xllcorner", grid.header.get("xllcenter", 0.0))
+    yll = grid.header.get("yllcorner", grid.header.get("yllcenter", 0.0))
+    cellsize = grid.header.get("cellsize", 1.0)
+    col = int(math.floor((x - xll) / cellsize))
+    row_from_bottom = int(math.floor((y - yll) / cellsize))
+    # If a coordinate lies exactly on the upper/right border, clamp it inside.
+    col = max(0, min(grid.ncols - 1, col))
+    row_from_bottom = max(0, min(grid.nrows - 1, row_from_bottom))
+    row = grid.nrows - 1 - row_from_bottom
+    return row * grid.ncols + col
+
+
+def _flat_index_from_row_col(grid: AscGrid, row_value: int, col_value: int) -> Optional[int]:
+    # Accept both 1-based and 0-based row/column coordinates. Reported rows/cols
+    # in the conversion report are always 1-based ASC row/column positions.
+    if 1 <= row_value <= grid.nrows and 1 <= col_value <= grid.ncols:
+        row = row_value - 1
+        col = col_value - 1
+    elif 0 <= row_value < grid.nrows and 0 <= col_value < grid.ncols:
+        row = row_value
+        col = col_value
+    else:
+        return None
+    return row * grid.ncols + col
+
+
+XY_MODE_PRIORITIES_INTEGER = ["grid_x_col_y_row", "grid_x_row_y_col", "map_coordinates"]
+XY_MODE_PRIORITIES_NONINTEGER = ["map_coordinates", "grid_x_col_y_row", "grid_x_row_y_col"]
+
+
+def _xy_mode_label(mode: str) -> str:
+    labels = {
+        "map_coordinates": "x/y map coordinates",
+        "grid_x_col_y_row": "x/y grid indices (X=column, Y=row)",
+        "grid_x_row_y_col": "x/y grid indices (X=row, Y=column)",
+    }
+    return labels.get(mode, mode)
+
+
+def _flat_index_from_xy_mode(grid: AscGrid, x: float, y: float, mode: str) -> Optional[int]:
+    """Return the ASC flat index for one interpretation of a cells.txt X/Y pair.
+
+    v2 cells.txt files encountered in practice may use X/Y either as map
+    coordinates or as ASC-grid indices. When they are grid indices, different
+    workflows may write X as the column index or as the row index. This helper
+    supports both conventions without assuming that a one-row/one-column domain
+    is a special case.
+    """
+    if mode == "map_coordinates":
+        return _flat_index_from_xy(grid, x, y)
+
+    xi = _parse_int_token(str(x))
+    yi = _parse_int_token(str(y))
+    if xi is None or yi is None:
+        return None
+
+    if mode == "grid_x_col_y_row":
+        return _flat_index_from_row_col(grid, row_value=yi, col_value=xi)
+    if mode == "grid_x_row_y_col":
+        return _flat_index_from_row_col(grid, row_value=xi, col_value=yi)
+    return None
+
+
+def _xy_mode_candidates(grid: AscGrid, x: float, y: float) -> Dict[str, Optional[int]]:
+    return {
+        "map_coordinates": _flat_index_from_xy_mode(grid, x, y, "map_coordinates"),
+        "grid_x_col_y_row": _flat_index_from_xy_mode(grid, x, y, "grid_x_col_y_row"),
+        "grid_x_row_y_col": _flat_index_from_xy_mode(grid, x, y, "grid_x_row_y_col"),
+    }
+
+
+def _choose_xy_mapping_mode(
+    rows: List[List[str]],
+    x_idx: Optional[int],
+    y_idx: Optional[int],
+    domain_grid: AscGrid,
+    active_lookup: Dict[int, Tuple[int, str]],
+) -> Optional[str]:
+    """Choose a single, generic interpretation for cells.txt X/Y columns.
+
+    The choice is made by scoring all control-cell rows, rather than by special
+    casing domains that happen to have one row or one column. For each possible
+    interpretation, the score counts how many rows map into active domain cells
+    and, secondarily, how many rows map inside the ASC grid at all.
+    """
+    if x_idx is None or y_idx is None:
+        return None
+
+    scores = {mode: {"active": 0, "valid": 0} for mode in XY_MODE_PRIORITIES_INTEGER}
+    any_noninteger = False
+    considered = 0
+
+    for row in rows:
+        x_value = _parse_float_token(_value_at(row, x_idx))
+        y_value = _parse_float_token(_value_at(row, y_idx))
+        if x_value is None or y_value is None:
+            continue
+        considered += 1
+        if _parse_int_token(str(x_value)) is None or _parse_int_token(str(y_value)) is None:
+            any_noninteger = True
+        for mode, flat_index in _xy_mode_candidates(domain_grid, x_value, y_value).items():
+            if flat_index is not None:
+                scores[mode]["valid"] += 1
+                if flat_index in active_lookup:
+                    scores[mode]["active"] += 1
+
+    if considered == 0:
+        return None
+
+    priority = XY_MODE_PRIORITIES_NONINTEGER if any_noninteger else XY_MODE_PRIORITIES_INTEGER
+    best_mode = None
+    best_tuple = (-1, -1, -1)
+    # Later negative priority rank means earlier modes win ties.
+    for priority_rank, mode in enumerate(priority):
+        score = scores[mode]
+        candidate_tuple = (score["active"], score["valid"], -priority_rank)
+        if candidate_tuple > best_tuple:
+            best_tuple = candidate_tuple
+            best_mode = mode
+
+    if best_tuple[0] <= 0 and best_tuple[1] <= 0:
+        return None
+    return best_mode
+
+
+def build_control_cell_mapping(
+    cells_path: Path,
+    domain_grid: AscGrid,
+    active_indices: List[int],
+    cell_ids: List[str],
+    warnings: List[str],
+) -> Tuple[List[str], List[List[object]]]:
+    """Map v2 cells.txt control entries onto generated v3 sequential cell IDs.
+
+    v3 cell IDs are generated from active cells in domain.asc. This function
+    maps v2 control-cell entries to that new ID system. If cells.txt contains
+    X/Y columns, their meaning is inferred generically by testing three possible
+    interpretations across all rows: map coordinates, grid indices with
+    X=column/Y=row, and grid indices with X=row/Y=column. The interpretation
+    that maps the most rows into active domain cells is used and reported.
+    """
+    active_lookup = {idx: (pos, cell_ids[pos]) for pos, idx in enumerate(active_indices)}
+    header, rows = parse_control_cell_rows(cells_path)
+    mapping_rows: List[List[object]] = [[
+        "v2_entry", "v2_id", "v2_x", "v2_y", "v3_cell", "asc_row", "asc_col",
+        "center_x", "center_y", "method", "status",
+    ]]
+    mapped_ids: List[str] = []
+    seen_ids = set()
+    if not rows:
+        return [], mapping_rows
+
+    id_idx = _header_index(header, ["id", "cell", "cell_id", "cellid"])
+    x_idx = _header_index(header, ["x", "xcoord", "coordx", "xcenter", "centerx", "easting"])
+    y_idx = _header_index(header, ["y", "ycoord", "coordy", "ycenter", "centery", "northing"])
+    row_idx = _header_index(header, ["row", "r", "i"])
+    col_idx = _header_index(header, ["col", "column", "c", "j"])
+
+    # Headerless legacy files are often ID X Y. Treat columns 2 and 3 as a
+    # possible X/Y pair, but only if they can be mapped by the generic scorer.
+    inferred_xy_from_headerless = False
+    if header is None and x_idx is None and y_idx is None and rows and all(len(row) >= 3 for row in rows):
+        x_idx, y_idx = 1, 2
+        inferred_xy_from_headerless = True
+
+    xy_mode = _choose_xy_mapping_mode(rows, x_idx, y_idx, domain_grid, active_lookup)
+    if inferred_xy_from_headerless and xy_mode is None:
+        x_idx, y_idx = None, None
+
+    for n, row in enumerate(rows, start=1):
+        if not row:
+            continue
+        v2_entry = " ".join(row)
+        v2_id = _value_at(row, id_idx) if id_idx is not None else row[0]
+        x_value = _parse_float_token(_value_at(row, x_idx))
+        y_value = _parse_float_token(_value_at(row, y_idx))
+        method = ""
+        status = "unmapped"
+        flat_index: Optional[int] = None
+
+        # Header-guided or inferred x/y mapping, using the globally selected
+        # interpretation. If a row fails under that interpretation, try the
+        # other x/y interpretations for that row before falling back to ID.
+        if x_value is not None and y_value is not None:
+            if xy_mode is not None:
+                flat_index = _flat_index_from_xy_mode(domain_grid, x_value, y_value, xy_mode)
+                method = _xy_mode_label(xy_mode)
+            if flat_index is None:
+                for fallback_mode in XY_MODE_PRIORITIES_INTEGER:
+                    if fallback_mode == xy_mode:
+                        continue
+                    candidate = _flat_index_from_xy_mode(domain_grid, x_value, y_value, fallback_mode)
+                    if candidate is not None:
+                        flat_index = candidate
+                        method = _xy_mode_label(fallback_mode) + " (row fallback)"
+                        break
+
+        # Header-guided row/column mapping.
+        if flat_index is None and row_idx is not None and col_idx is not None:
+            rv = _parse_int_token(_value_at(row, row_idx))
+            cv = _parse_int_token(_value_at(row, col_idx))
+            if rv is not None and cv is not None:
+                flat_index = _flat_index_from_row_col(domain_grid, rv, cv)
+                method = "row/column"
+
+        # Fallback: assume the v2 ID is the same active-domain sequential order.
+        if flat_index is None:
+            id_int = _parse_int_token(v2_id)
+            if id_int is not None and 1 <= id_int <= len(active_indices):
+                flat_index = active_indices[id_int - 1]
+                method = "sequential active-domain ID"
+
+        v3_cell = "*"
+        asc_row = "*"
+        asc_col = "*"
+        center_x = "*"
+        center_y = "*"
+        if flat_index is not None and flat_index in active_lookup:
+            pos, v3_cell = active_lookup[flat_index]
+            row0, col0 = domain_grid.row_col(flat_index)
+            asc_row = row0 + 1
+            asc_col = col0 + 1
+            center_x, center_y = domain_grid.center_xy(flat_index)
+            status = "mapped"
+            if v3_cell not in seen_ids:
+                mapped_ids.append(v3_cell)
+                seen_ids.add(v3_cell)
+            else:
+                status = "mapped duplicate"
+        elif flat_index is not None:
+            status = "outside active domain"
+
+        mapping_rows.append([
+            v2_entry, v2_id or "*", x_value if x_value is not None else "*", y_value if y_value is not None else "*",
+            v3_cell, asc_row, asc_col, center_x, center_y, method or "*", status,
+        ])
+
+    failed = sum(1 for row in mapping_rows[1:] if str(row[-1]).startswith("unmapped") or row[-1] == "outside active domain")
+    if failed:
+        warnings.append(f"{failed} v2 control-cell entry/entries could not be mapped to active domain.asc cells")
+    if rows and not mapped_ids:
+        warnings.append("v2 cells.txt contains control-cell entries, but none were mapped; v3 ControlCells will be empty")
+    return mapped_ids, mapping_rows
 
 def grid_values(path: Optional[Path], active_indices: List[int], default, cast=None) -> List:
     if path is None or not path.exists():
@@ -1090,13 +1419,15 @@ def yearly_grid_values(
 def write_yearly_override_table(path: Path, cell_ids: List[str], rows: List[Tuple[int, List[object]]]) -> None:
     """Write a v3 year-by-year cell override table.
 
-    Columns after year are the active v3 cell IDs in the same order used by cell_info.txt.
+    The first line is intentionally informational and is skipped by v3.
+    Columns after year are labelled c<cell_id>, using the active v3 cell IDs in the same order used by cell_info.txt.
     Each row contains the land-use ID or irrigation-method ID assigned to that cell for that year.
     """
-    table_rows: List[List[object]] = [["year"] + list(cell_ids)]
+    table_rows: List[List[object]] = [["year"] + [f"c{cell_id}" for cell_id in cell_ids]]
     for year, values in rows:
         table_rows.append([year] + list(values))
-    write_text(path, format_table(table_rows) + "\n")
+    intro = f"# generated by convert_input_to_v3.py; values are ordered as active cells in cell_info.txt"
+    write_text(path, intro + "\n" + format_table(table_rows) + "\n")
 
 
 def write_yearly_cell_overrides(
@@ -1280,7 +1611,6 @@ TimeStep = daily
 OutputPath = Output\\
 csvSeparator = ;
 print_cell_balance_files = control
-print_full_balance_file = F
 print_warmup = F
 """
     write_text(out_input / params_filename, text)
@@ -1392,8 +1722,10 @@ def convert(args: argparse.Namespace) -> int:
     write_cell_info(out_input, geodata, active_indices, cell_ids, soil_ids, stations, weather_weights, warnings)
     progress("Writing yearly land-use and irrigation-method overrides if present")
     yearly_overrides = write_yearly_cell_overrides(out_input, geodata, active_indices, cell_ids, warnings)
+    progress("Mapping v2 control cells to v3 cell IDs")
+    control_cells, control_mapping_rows = build_control_cell_mapping(cells_path, domain_grid, active_indices, cell_ids, warnings)
+    progress(f"Mapped {len(control_cells)} control cell(s)")
     progress("Writing decision table")
-    control_cells = parse_control_cells(cells_path)
     write_decision_table(out_input, parse_int(params.get("Mode", "0"), 0) or 0)
     progress("Writing v3 main parameter file")
     write_main_parameters(out_input, params, start, end, control_cells, co2_written, init_written, geodata, active_indices, params_filename)
@@ -1406,6 +1738,8 @@ def convert(args: argparse.Namespace) -> int:
     (out_input / "Irrigation" / "Distribution network").mkdir(parents=True, exist_ok=True)
     (out_input / "Irrigation" / "Turn").mkdir(parents=True, exist_ok=True)
 
+    control_mapping_text = format_table(control_mapping_rows)
+
     log_lines = [
         "IdrAgra v2 -> v3 conversion report",
         f"v2 root: {v2_root}",
@@ -1416,6 +1750,7 @@ def convert(args: argparse.Namespace) -> int:
         f"v3 launcher BAT: {launcher_bat.name}",
         "cell IDs: generated sequentially from active domain.asc cells in ASC row order",
         f"active cells: {len(active_indices)}",
+        f"control cells mapped from v2 cells.txt: {len(control_cells)}",
         f"generated soil classes: {len(set(soil_ids))}",
         f"soil ids: {' '.join(map(str, sorted(set(soil_ids))))}",
         f"soil layer thicknesses [mm]: {' '.join(fmt_num(x) for x in layer_thicknesses)}",
@@ -1423,6 +1758,9 @@ def convert(args: argparse.Namespace) -> int:
         f"weather interpolation stations: {parse_int(params.get('MeteoStatWeightNum', '5'), 5) or 5}",
         f"yearly landuse override years: {' '.join(map(str, yearly_overrides.get('landuse', []))) or 'none'}",
         f"yearly irrigation-method override years: {' '.join(map(str, yearly_overrides.get('irr_method', []))) or 'none'}",
+        "",
+        "Control cell mapping (v2 cells.txt -> v3 ControlCells):",
+        control_mapping_text,
         "",
     ]
     if warnings:
@@ -1478,6 +1816,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# FORMAT_VERSION = domain_cell_ids_generated_soils_progress_2026_07_03
+# FORMAT_VERSION = tab_stop_domain_soil_progress_irrdates_clean_irr_params_control_mapping_2026_07_08
 
-# FORMAT_VERSION = domain_soil_progress_irrdates_2026_07_03
+# CONTROL_CELL_MAPPING_VERSION = generic_xy_grid_or_coordinate_mapping_2026_07_08
+
+# FORMAT_VERSION = verbose_generic_controlmap_2026_07_08

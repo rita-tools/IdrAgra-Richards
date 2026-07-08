@@ -10,7 +10,7 @@ use mod_utility, only: rk, no_value, pause_and_stop
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_rootzone
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
-use mod_output, only: write_balance, write_control_cell_pheno, write_control_cell_moisture, write_network_link_flows
+use mod_output, only: write_control_cells_outputs, write_irrigation_summary, write_network_link_flows
 use mod_water_network, only: node_info, link_info, irrigation_unit_info, parallelization_rules, get_iu_supply, get_turn_status
 implicit none
 private
@@ -149,15 +149,8 @@ subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr, n
     type(link_info), intent(in), optional :: network_links(:)
     real(rk), intent(in), optional :: q_link_flow(:)
 
-    ! todo: implement time-steps. Possibly a system with "save" variables to store cumulative daily values to print monthly or yearly
-    if (trim(opts%time_step) /= "daily") then
-        print *, "Currently, v3 only supports daily time steps for output. Please change the time step in idragra_parameters.txt"
-        call pause_and_stop
-    end if
-
-    call write_balance(d, date, soil_stat, weather_ts, h_irr, cells(:)%soil_id)
-    call write_control_cell_pheno(d, date, crop_ts, weather_ts%et0(:, d))
-    call write_control_cell_moisture(d, date, soil_stat)
+    call write_control_cells_outputs(d, date, soil_stat, weather_ts, h_irr, cells(:)%soil_id, crop_ts)
+    call write_irrigation_summary(d, date, soil_stat, weather_ts, h_irr, crop_ts, cells)
     if (opts%use_water_availability .and. present(network_links) .and. present(q_link_flow)) then
         call write_network_link_flows(d, date, network_links, q_link_flow)
     end if

@@ -1,6 +1,5 @@
 ! This module contains procedures that deal with daytime calculations, leap years, ...
 ! i.e. things that are either space- (geographic location) or time- related
-! todo: consider splitting into mod_datetime and mod_geography
 module mod_spacetime
 use mod_utility, only: rk, pi, pause_and_stop
 use mod_logger, only: loge, logw, logi

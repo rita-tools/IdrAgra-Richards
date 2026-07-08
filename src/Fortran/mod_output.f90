@@ -10,12 +10,13 @@ use mod_utility, only: rk, itop, ftop, check_optional_flag, itoa, ftoa, btoa, no
                      & lower_case, pause_and_stop
 use mod_crop, only: crop_time_series
 use mod_water_network, only: link_info
+use mod_spacetime, only: date_type, parse_date, add_days
 use mod_logger, only: loge, logw, logi
 implicit none
 private
 public :: print_final_condition, print_solver_trace, print_substep_bottom_diagnostics, &
-        & print_hourly_storage_diagnostics, prepare_output_files, write_balance,       &
-        & write_control_cell_pheno, write_control_cell_moisture,                       &
+        & print_hourly_storage_diagnostics, prepare_output_files,                      &
+        & write_control_cells_outputs, write_irrigation_summary,                       &
         & write_network_link_flows, write_nonconvergence_diagnostics, close_output_files
 
 #ifndef IDRAGRA_VERSION
@@ -40,9 +41,13 @@ type output_file
 end type output_file
 type(output_file), allocatable :: files(:) ! accessible throughout the module
 
-integer :: full_balance_unit = 0
-integer, allocatable :: balance_unit_by_cell(:), pheno_unit_by_cell(:), moisture_unit_by_cell(:)
+integer, allocatable :: balance_unit_by_cell(:), pheno_unit_by_cell(:)
 integer, allocatable :: network_flow_unit_by_link(:)
+
+real(rk), allocatable :: summary_irr(:), summary_t_act(:), summary_t_pot(:), summary_evap(:), summary_et0(:)
+integer, allocatable :: summary_crop_id(:)
+integer :: summary_start_dos = 0
+character(len=10) :: summary_start_date = ''
 
 interface set_row_field
     module procedure set_row_field_int, set_row_field_real, set_row_field_string, set_row_field_logical
@@ -256,14 +261,10 @@ subroutine cache_output_units()
     integer :: c, link_idx
     character(len=32) :: file_name
 
-    full_balance_unit = get_enabled_unit_or_zero('full_balance.csv')
-
     allocate(balance_unit_by_cell(opts%tot_cells))
     allocate(pheno_unit_by_cell(opts%tot_cells))
-    allocate(moisture_unit_by_cell(opts%tot_cells))
     balance_unit_by_cell(:) = 0
     pheno_unit_by_cell(:) = 0
-    moisture_unit_by_cell(:) = 0
 
     do c = 1, opts%tot_cells
         write(file_name, '("balance_",I0,".csv")') c
@@ -271,9 +272,6 @@ subroutine cache_output_units()
 
         write(file_name, '("pheno_",I0,".csv")') c
         pheno_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
-
-        write(file_name, '("moisture_",I0,".csv")') c
-        moisture_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
     end do
 
     if (allocated(network_flow_unit_by_link)) deallocate(network_flow_unit_by_link)
@@ -300,20 +298,6 @@ subroutine gather_output_info(cell_i, files_list, network_links)
 
     allocate(files_list(0))
 
-    ! generic files
-    name = 'full_balance.csv'
-    cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
-           &                     'rain (mm)', 'intercept. (mm)', 'runoff (mm)',            &
-           &                     'Infiltr. (mm)', 'Evap. (mm)']
-        do j = 1, maxval(soil_db(:)%num_layers)
-            cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
-            cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
-            cols = [character(len=32) :: cols, 'Phead'//itoa(j)//'(mm)']
-            cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
-            cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
-        end do
-    if (opts%print_full_balance_file) call append_output_file_info(files_list, name, cols)
-
     ! control-cells files
     do c = 1, opts%tot_cells
 
@@ -322,13 +306,6 @@ subroutine gather_output_info(cell_i, files_list, network_links)
             name = ('pheno_' // itoa(c) // '.csv')
             cols = [character(len=32) :: 'DoS', 'date', 'ET0 (mm)', 'is_growing', 'crop id', 'GDD', 'height (m)', &
                 &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                                       ]
-            call append_output_file_info(files_list, name, cols)
-
-            name = ('moisture_' // itoa(c) // '.csv')
-            cols = [character(len=32) :: 'DoS', 'Date']
-            do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
-                cols = [character(len=32) :: cols, 'h_lyr'//itoa(j)//'(mm)']
-            end do
             call append_output_file_info(files_list, name, cols)
 
         end if
@@ -346,8 +323,6 @@ subroutine gather_output_info(cell_i, files_list, network_links)
         end do
         if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
             call append_output_file_info(files_list, name, cols, is_essential=.true.)
-        else if (trim(opts%print_cell_balance_files) == 'all') then
-            call append_output_file_info(files_list, name, cols)
         end if
 
     end do
@@ -498,7 +473,19 @@ subroutine print_final_condition(soil_stat)
     end do
 end subroutine print_final_condition
 
-subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
+subroutine write_control_cells_outputs(dos, date, soil, weather, h_irr_day, s_id, crop_ts)
+    integer, intent(in) :: dos, s_id(:)
+    character(len=10), intent(in) :: date
+    type(weather_time_series), intent(in) :: weather
+    type(soil_status), intent(in) :: soil(:)
+    real(rk), intent(in) :: h_irr_day(:)
+    type(crop_time_series), intent(in) :: crop_ts
+
+    call write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
+    call write_control_cell_pheno(dos, date, crop_ts, weather%et0(:, dos))
+end subroutine write_control_cells_outputs
+
+subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer, intent(in) :: dos, s_id(:)
     character(len=10), intent(in) :: date
     type(weather_time_series), intent(in) :: weather
@@ -516,7 +503,7 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
         cell_balance_unit = 0
         if (allocated(balance_unit_by_cell)) cell_balance_unit = balance_unit_by_cell(cell)
 
-        if (full_balance_unit == 0 .and. cell_balance_unit == 0) cycle
+        if (cell_balance_unit == 0) cycle
 
         field_n = 0
         call set_row_field(val, field_n, dos)                             ! day of simulation
@@ -537,10 +524,9 @@ subroutine write_balance(dos, date, soil, weather, h_irr_day, s_id)
             call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_t_24))   ! transpiration from layer
             call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_perc_24))! percolation from layer
         end do
-        if (full_balance_unit /= 0) call write_row_to_unit(full_balance_unit, val(1:field_n), 'full_balance.csv')
         if (cell_balance_unit /= 0) call write_row_to_unit(cell_balance_unit, val(1:field_n))
     end do
-end subroutine write_balance
+end subroutine write_control_cell_balance
 
 subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
     integer, intent(in) :: dos
@@ -572,32 +558,161 @@ subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
     end do
 end subroutine write_control_cell_pheno
 
-subroutine write_control_cell_moisture(dos, date, soil)
+subroutine write_irrigation_summary(dos, date, soil, weather, h_irr_day, crop_ts, cell_i)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(soil_status), intent(in) :: soil(:)
-    integer :: cell, lyr_n, i, unit, field_n
-    character(len=32), allocatable :: val(:)
+    type(weather_time_series), intent(in) :: weather
+    real(rk), intent(in) :: h_irr_day(:)
+    type(crop_time_series), intent(in) :: crop_ts
+    type(cell_information), intent(in) :: cell_i(:)
 
-    allocate(val(2 + maxval(soil_db(:)%num_layers)))
+    integer :: cell
 
-    do i = 1, size(opts%control_cells)
-        cell = opts%control_cells(i)
-        unit = 0
-        if (allocated(moisture_unit_by_cell)) unit = moisture_unit_by_cell(cell)
-        if (unit == 0) cycle
+    call ensure_irrigation_summary_buffers(date, dos)
 
-        field_n = 0
-        call set_row_field(val, field_n, dos)                 ! day of simulation
-        call set_row_field(val, field_n, date)                ! date
-
-        do lyr_n = 1, size(soil(cell)%lyr)
-            call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%h) ! water content in layer
-        end do
-
-        call write_row_to_unit(unit, val(1:field_n))
+    do cell = 1, opts%tot_cells
+        summary_irr(cell) = summary_irr(cell) + h_irr_day(cell)
+        summary_t_act(cell) = summary_t_act(cell) + get_actual_transpiration(soil(cell))
+        summary_t_pot(cell) = summary_t_pot(cell) + crop_ts%kc_b(cell, dos) * weather%et0(cell, dos)
+        summary_evap(cell) = summary_evap(cell) + sum(soil(cell)%h_e_24)
+        summary_et0(cell) = summary_et0(cell) + weather%et0(cell, dos)
+        summary_crop_id(cell) = crop_ts%id(cell, dos)
     end do
-end subroutine write_control_cell_moisture
+
+    if (should_flush_irrigation_summary(dos, date)) call flush_irrigation_summary(date, cell_i)
+end subroutine write_irrigation_summary
+
+subroutine ensure_irrigation_summary_buffers(date, dos)
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: dos
+
+    if (.not. allocated(summary_irr)) then
+        allocate(summary_irr(opts%tot_cells), summary_t_act(opts%tot_cells), summary_t_pot(opts%tot_cells), &
+               & summary_evap(opts%tot_cells), summary_et0(opts%tot_cells), summary_crop_id(opts%tot_cells))
+        call clear_irrigation_summary_buffers()
+    end if
+    if (summary_start_dos == 0) then
+        summary_start_date = date
+        summary_start_dos = dos
+    end if
+end subroutine ensure_irrigation_summary_buffers
+
+subroutine clear_irrigation_summary_buffers()
+    summary_irr = 0._rk
+    summary_t_act = 0._rk
+    summary_t_pot = 0._rk
+    summary_evap = 0._rk
+    summary_et0 = 0._rk
+    summary_crop_id = 0
+    summary_start_date = ''
+    summary_start_dos = 0
+end subroutine clear_irrigation_summary_buffers
+
+function get_actual_transpiration(soil) result(h_t)
+    type(soil_status), intent(in) :: soil
+    real(rk) :: h_t
+    integer :: lyr_n
+
+    h_t = 0._rk
+    do lyr_n = 1, size(soil%lyr)
+        h_t = h_t + sum(soil%lyr(lyr_n)%h_t_24)
+    end do
+end function get_actual_transpiration
+
+logical function should_flush_irrigation_summary(dos, date) result(should_flush)
+    integer, intent(in) :: dos
+    character(len=10), intent(in) :: date
+
+    type(date_type) :: current_date, next_date
+
+    current_date = parse_date(date)
+    should_flush = current_date%year == opts%end_date%year .and. &
+                 & current_date%month == opts%end_date%month .and. &
+                 & current_date%day == opts%end_date%day
+    if (should_flush) return
+
+    select case (trim(opts%time_step))
+        case('daily')
+            should_flush = .true.
+        case('weekly')
+            should_flush = mod(dos - summary_start_dos + 1, 7) == 0
+        case('monthly')
+            next_date = add_days(current_date, 1)
+            should_flush = next_date%month /= current_date%month
+        case('yearly')
+            next_date = add_days(current_date, 1)
+            should_flush = next_date%year /= current_date%year
+        case('custom')
+            should_flush = mod(dos - summary_start_dos + 1, opts%output_every_days) == 0
+        case default
+            should_flush = .true.
+    end select
+end function should_flush_irrigation_summary
+
+subroutine flush_irrigation_summary(date, cell_i)
+    character(len=10), intent(in) :: date
+    type(cell_information), intent(in) :: cell_i(:)
+
+    integer :: cell, field_n, unit
+    character(len=32) :: val(8)
+    character(len=64) :: file_name
+
+    call open_irrigation_period_file(summary_start_date, date, unit, file_name)
+
+    do cell = 1, opts%tot_cells
+        field_n = 0
+        call set_row_field(val, field_n, cell)
+        call set_row_field(val, field_n, cell_i(cell)%iu_id)
+        call set_row_field(val, field_n, summary_crop_id(cell))
+        call set_row_field(val, field_n, summary_et0(cell))
+        call set_row_field(val, field_n, summary_irr(cell))
+        call set_row_field(val, field_n, summary_t_act(cell))
+        call set_row_field(val, field_n, summary_t_pot(cell))
+        call set_row_field(val, field_n, summary_evap(cell))
+
+        call write_row_to_unit(unit, val(1:field_n), file_name)
+    end do
+
+    close(unit)
+    call clear_irrigation_summary_buffers()
+end subroutine flush_irrigation_summary
+
+subroutine open_irrigation_period_file(start_date, end_date, unit, file_name)
+    character(len=10), intent(in) :: start_date, end_date
+    integer, intent(out) :: unit
+    character(len=*), intent(out) :: file_name
+
+    integer :: ios
+    character(len=8) :: date_ug
+    character(len=10) :: time_ug, date_pr
+    character(len=5) :: time_pr
+    character(len=256) :: path, header
+    character(len=1024) :: iomsg
+
+    file_name = 'cell_irrigation_'//trim(start_date)//'_'//trim(end_date)//'.csv'
+    path = trim(paths%out_fold)//trim(file_name)
+    call ensure_output_subfolder(path)
+
+    do
+        open(newunit=unit, file=trim(path), status='replace', action='write', iostat=ios, iomsg=iomsg)
+        if (ios == 0) exit
+        if (ask_retry_open_output(path, iomsg)) cycle
+        call pause_and_stop()
+    end do
+    if (ios /= 0) call pause_and_stop()
+
+    call date_and_time(date_ug, time_ug)
+    date_pr = date_ug(1:4)//'-'//date_ug(5:6)//'-'//date_ug(7:8)
+    time_pr = time_ug(1:2)//':'//time_ug(3:4)
+    header = "Generated on "//date_pr//" at "//time_pr//', within project "' // &
+           & trim(opts%proj_name)//'", by IdrAgra '//VERSION
+    write(unit, '(A)') trim(header)
+    write(unit, '(A)') 'cell_id'//opts%separator//'iu_id'//opts%separator//'crop_id'//opts%separator// &
+                     & 'ET0 (mm)'//opts%separator//'irrigation (mm)'//opts%separator// &
+                     & 'transp_actual (mm)'//opts%separator//'transp_potential (mm)'//opts%separator// &
+                     & 'evaporation (mm)'
+end subroutine open_irrigation_period_file
 
 subroutine write_network_link_flows(dos, date, links, q_link_flow)
     integer, intent(in) :: dos
@@ -725,11 +840,13 @@ subroutine close_output_files()
     do i = 1, size(files)
         if (files(i)%is_enabled .and. files(i)%unit /= 0) close(files(i)%unit)
     end do
-    full_balance_unit = 0
     if (allocated(balance_unit_by_cell)) deallocate(balance_unit_by_cell)
     if (allocated(pheno_unit_by_cell)) deallocate(pheno_unit_by_cell)
-    if (allocated(moisture_unit_by_cell)) deallocate(moisture_unit_by_cell)
     if (allocated(network_flow_unit_by_link)) deallocate(network_flow_unit_by_link)
+    if (allocated(summary_irr)) deallocate(summary_irr, summary_t_act, summary_t_pot, summary_evap, summary_et0, &
+                                         & summary_crop_id)
+    summary_start_dos = 0
+    summary_start_date = ''
 end subroutine close_output_files
 
 end module mod_output

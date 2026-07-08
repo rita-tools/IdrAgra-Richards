@@ -70,7 +70,7 @@ STANDALONE_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(STANDALONE_FILES))
 APP_EXE = $(RELDIR)/$(APPNAME).exe
 DLL     = $(RELDIR)/idragra.dll
 IMPLIB  = $(OBJDIR)/libidragra.dll.a
-STANDALONE_EXE = $(RELDIR)/idragra_standalone.exe
+STANDALONE_EXE = $(RELDIR)/idragra_v3.exe
 STANDALONE_SRC = $(SRCDIR)/standalone_main.f90
 STANDALONE_OBJ = $(OBJDIR)/standalone_main.o
 
@@ -147,7 +147,7 @@ cleanmain:
 cleanlib: cleandll  ## kept for compatibility
 
 cleanall: cleanobj cleandll cleanmain cleanbundle
-	$(RM) ./idragra.dll ./$(APPNAME).exe ./idragra_standalone.exe ./IdrAgraRunner.exe
+	$(RM) ./idragra.dll ./$(APPNAME).exe ./idragra_v3.exe ./IdrAgraRunner.exe
 	$(RM) $(PY_BUILDINFO)
 
 # =========================

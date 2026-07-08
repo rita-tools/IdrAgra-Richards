@@ -104,7 +104,6 @@ end if
 initialization_time_s = time_since_start(clock_start)
 call execute_standalone_loop()
 call finalize_standalone()
-call wait_for_input()
 
 contains
 
