@@ -28,11 +28,12 @@ public :: print_final_condition, print_solver_trace, print_substep_bottom_diagno
 #endif
 
 character(len=*), parameter :: VERSION = IDRAGRA_VERSION
+character(len=*), parameter :: control_output_folder = 'control_cells'
 
 type output_file
     integer :: unit = 0
     character(len=150) :: path
-    character(len=32) :: name
+    character(len=64) :: name
     logical :: is_debug = .false.                  ! if .true., the file is only generated in verbose mode
     logical :: is_essential = .false.              ! if .true., the file is generated even in succint mode
     logical :: is_enabled                          ! Whether or not the file will be generated.
@@ -259,7 +260,7 @@ end subroutine prepare_output_files
 
 subroutine cache_output_units()
     integer :: c, link_idx
-    character(len=32) :: file_name
+    character(len=64) :: file_name
 
     allocate(balance_unit_by_cell(opts%tot_cells))
     allocate(pheno_unit_by_cell(opts%tot_cells))
@@ -267,10 +268,10 @@ subroutine cache_output_units()
     pheno_unit_by_cell(:) = 0
 
     do c = 1, opts%tot_cells
-        write(file_name, '("balance_",I0,".csv")') c
+        write(file_name, '(A,A,"balance_",I0,".csv")') control_output_folder, trim(delimiter), c
         balance_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
 
-        write(file_name, '("pheno_",I0,".csv")') c
+        write(file_name, '(A,A,"pheno_",I0,".csv")') control_output_folder, trim(delimiter), c
         pheno_unit_by_cell(c) = get_enabled_unit_or_zero(trim(file_name))
     end do
 
@@ -303,14 +304,14 @@ subroutine gather_output_info(cell_i, files_list, network_links)
 
         if (is_control_cell(c)) then
 
-            name = ('pheno_' // itoa(c) // '.csv')
+            name = control_output_folder // trim(delimiter) // 'pheno_' // itoa(c) // '.csv'
             cols = [character(len=32) :: 'DoS', 'date', 'ET0 (mm)', 'is_growing', 'crop id', 'GDD', 'height (m)', &
                 &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                                       ]
             call append_output_file_info(files_list, name, cols)
 
         end if
 
-        name = ('balance_' // itoa(c) // '.csv')
+        name = control_output_folder // trim(delimiter) // 'balance_' // itoa(c) // '.csv'
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
             &                     'rain (mm)', 'intercept. (mm)', 'runoff (mm)',              &
             &                     'Infiltr. (mm)', 'Evap. (mm)']

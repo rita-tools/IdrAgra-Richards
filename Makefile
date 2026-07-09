@@ -17,6 +17,8 @@ RELDIR = .
 FC = gfortran
 RM := rm -f
 RMDIR := rm -rf
+NETCDF_FFLAGS ?= $(shell nf-config --fflags 2>/dev/null)
+NETCDF_LIBS ?= $(shell nf-config --flibs 2>/dev/null || echo -lnetcdff -lnetcdf)
 
 # =========================
 # Build metadata (single source of truth)
@@ -45,6 +47,7 @@ endif
 
 # Enable preprocessing everywhere (needed for version/date macros)
 FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
+FFLAGS += $(NETCDF_FFLAGS)
 
 # Objects (edit lists as needed)
 FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
@@ -119,17 +122,17 @@ $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 $(APP_EXE): $(APP_OBJS) | $(OBJDIR)
 	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/main.f90
 	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
+	      -static-libgfortran -static-libquadmath -static-libgcc $(NETCDF_LIBS)
 
 $(STANDALONE_EXE): $(STANDALONE_OBJS) $(STANDALONE_SRC) | $(OBJDIR)
 	$(FC) -c -o $(STANDALONE_OBJ) -J$(OBJDIR) $(FFLAGS) $(STANDALONE_SRC)
 	$(FC) -o $@ $(STANDALONE_OBJS) $(STANDALONE_OBJ) $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
+	      -static-libgfortran -static-libquadmath -static-libgcc $(NETCDF_LIBS)
 
 # DLL (lands in RELDIR)
 $(DLL): $(LIB_OBJS) | $(OBJDIR)
 	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
+	      -static-libgfortran -static-libquadmath -static-libgcc $(NETCDF_LIBS)
 
 # =========================
 # Cleaning

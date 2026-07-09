@@ -6,7 +6,7 @@ use, intrinsic :: iso_fortran_env, only: output_unit
 implicit none
 private
 public :: get_cwd, set_halting_policy, os, delimiter, get_os_information, VERSION, c_to_f_string, wait_for_input, &
-        & get_work_folder_name
+        & get_work_folder_name, suspend_ieee_halting, restore_ieee_halting
 
 interface
     function c_getcwd(buf, size) bind(C, name="getcwd")
@@ -83,6 +83,39 @@ subroutine set_halting_policy()
     ok = ieee_support_halting(ieee_divide_by_zero); if (ok) call ieee_set_halting_mode(ieee_divide_by_zero, .true.)
     ok = ieee_support_halting(ieee_overflow);       if (ok) call ieee_set_halting_mode(ieee_overflow, .true.)
 end subroutine
+
+subroutine suspend_ieee_halting(halt_invalid, halt_divzero, halt_overflow)
+    logical, intent(out) :: halt_invalid, halt_divzero, halt_overflow
+
+    halt_invalid = .false.
+    halt_divzero = .false.
+    halt_overflow = .false.
+
+    if (ieee_support_halting(ieee_invalid)) then
+        call ieee_get_halting_mode(ieee_invalid, halt_invalid)
+        call ieee_set_halting_mode(ieee_invalid, .false.)
+    end if
+    if (ieee_support_halting(ieee_divide_by_zero)) then
+        call ieee_get_halting_mode(ieee_divide_by_zero, halt_divzero)
+        call ieee_set_halting_mode(ieee_divide_by_zero, .false.)
+    end if
+    if (ieee_support_halting(ieee_overflow)) then
+        call ieee_get_halting_mode(ieee_overflow, halt_overflow)
+        call ieee_set_halting_mode(ieee_overflow, .false.)
+    end if
+end subroutine suspend_ieee_halting
+
+subroutine restore_ieee_halting(halt_invalid, halt_divzero, halt_overflow)
+    logical, intent(in) :: halt_invalid, halt_divzero, halt_overflow
+
+    if (ieee_support_flag(ieee_invalid)) call ieee_set_flag(ieee_invalid, .false.)
+    if (ieee_support_flag(ieee_divide_by_zero)) call ieee_set_flag(ieee_divide_by_zero, .false.)
+    if (ieee_support_flag(ieee_overflow)) call ieee_set_flag(ieee_overflow, .false.)
+
+    if (ieee_support_halting(ieee_invalid)) call ieee_set_halting_mode(ieee_invalid, halt_invalid)
+    if (ieee_support_halting(ieee_divide_by_zero)) call ieee_set_halting_mode(ieee_divide_by_zero, halt_divzero)
+    if (ieee_support_halting(ieee_overflow)) call ieee_set_halting_mode(ieee_overflow, halt_overflow)
+end subroutine restore_ieee_halting
 
 pure function c_to_f_string(carr) result(s)
   use iso_c_binding

@@ -84,6 +84,7 @@ pond_drain_slope_factor = 10.0	# [-] Increases pond drainage with sqrt(cell slop
 
 # Input folders' paths
 WeatherPath    = Input\\Weather\\
+WeatherFile    = weather.nc
 SoilPath       = Input\\Soil\\
 LandusePath    = Input\\Landuse\\
 IrrigationMethodsPath      = Input\\Irrigation\\Methods\\
@@ -98,7 +99,7 @@ SoilDB         = soil_db.txt		# Located within SoilPath
 LandDB         = landuse_db.txt		# Located within LandusePath
 CellInfo       = Input\\cell_info.txt
 
-# Weather variables file names
+# Legacy weather text file names (ignored by the NetCDF weather reader)
 max_hum        = hum_max.txt		# Located within WeatherPath
 min_hum        = hum_min.txt		# Located within WeatherPath
 max_temp       = temp_max.txt		# Located within WeatherPath
@@ -119,7 +120,7 @@ NoCrop = 0_empty_crop.tab
 ########## Output files ##########
 
 # TimeStep: period covered by each all-cell irrigation summary file. [daily, weekly, monthly, yearly, or an interval like 10d]
-# 		Control-cell balance and pheno files are always daily.
+# 		Control-cell balance and pheno files are always daily and are written in Output\\control_cells\\.
 TimeStep = daily
 
 # OutputPath: Output folder's path

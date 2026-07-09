@@ -39,6 +39,7 @@ type file_paths
     character(len=128) :: irr_turns_fold   ! Path to irrigation turn files (from wd)
     character(len=128) :: land_fold  ! Path to the land use input folder   (from wd)
     character(len=128) :: weath_fold ! Path to the weather input folder    (from wd)
+    character(len=64) :: weather_nc = 'weather.nc' ! NetCDF weather file name (located in weath_fold)
 
     character(len=64) :: hum_max  ! max humidity filename (located in weath_fold)
     character(len=64) :: hum_min  ! min humidity filename (located in weath_fold)
@@ -365,6 +366,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
             case('weatherpath')
                 read(val, *, iostat=ios) pth%weath_fold
                 pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
+            case('weatherfile', 'weather_nc', 'weather_netcdf', 'weathernetcdf')
+                read(val, *, iostat=ios) pth%weather_nc
             case('soildb')
                 read(val, *, iostat=ios) pth%soil_db
             case('landdb')
@@ -461,6 +464,7 @@ subroutine parse_output_timestep_setting(val, opt, filename, line_n)
     end select
 end subroutine parse_output_timestep_setting
 
+! Parse a day interval string (e.g. "10d", "days5", "day3")
 pure function parse_day_interval(step_text) result(n_days)
     character(len=*), intent(in) :: step_text
     integer :: n_days
