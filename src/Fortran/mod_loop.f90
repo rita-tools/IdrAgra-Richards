@@ -10,7 +10,7 @@ use mod_utility, only: rk, no_value, pause_and_stop
 use mod_decision_tables, only: fetch_dtbls_arguments, update_dtbls_argument, dtbl_col_n, dtbl_crop_id, dtbl_t_rootzone
 use mod_irrigation, only: calc_daily_irrigation
 use mod_et, only: distribute_et
-use mod_output, only: write_control_cells_outputs, write_irrigation_summary, write_network_link_flows
+use mod_output, only: write_control_cells_outputs, write_spatial_outputs, write_network_link_flows
 use mod_water_network, only: node_info, link_info, irrigation_unit_info, parallelization_rules, get_iu_supply, get_turn_status
 implicit none
 private
@@ -150,7 +150,9 @@ subroutine pass_outputs(d, date, weather_ts, crop_ts, soil_stat, cells, h_irr, n
     real(rk), intent(in), optional :: q_link_flow(:)
 
     call write_control_cells_outputs(d, date, soil_stat, weather_ts, h_irr, cells(:)%soil_id, crop_ts)
-    call write_irrigation_summary(d, date, soil_stat, weather_ts, h_irr, crop_ts, cells)
+
+    call write_spatial_outputs(d, date, soil_stat, weather_ts, h_irr, crop_ts)
+
     if (opts%use_water_availability .and. present(network_links) .and. present(q_link_flow)) then
         call write_network_link_flows(d, date, network_links, q_link_flow)
     end if

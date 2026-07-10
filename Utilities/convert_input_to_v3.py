@@ -1611,6 +1611,11 @@ TimeStep = daily
 OutputPath = Output\\
 csvSeparator = ;
 print_cell_balance_files = control
+print_spatial_et0 = T
+print_spatial_irrigation = T
+print_spatial_transpiration_actual = T
+print_spatial_transpiration_potential = T
+print_spatial_evaporation = T
 print_warmup = F
 """
     write_text(out_input / params_filename, text)

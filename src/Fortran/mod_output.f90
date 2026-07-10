@@ -16,7 +16,7 @@ implicit none
 private
 public :: print_final_condition, print_solver_trace, print_substep_bottom_diagnostics, &
         & print_hourly_storage_diagnostics, prepare_output_files,                      &
-        & write_control_cells_outputs, write_irrigation_summary,                       &
+        & write_control_cells_outputs, write_spatial_outputs,                          &
         & write_network_link_flows, write_nonconvergence_diagnostics, close_output_files
 
 #ifndef IDRAGRA_VERSION
@@ -32,7 +32,7 @@ character(len=*), parameter :: VERSION = IDRAGRA_VERSION
 type output_file
     integer :: unit = 0
     character(len=150) :: path
-    character(len=32) :: name
+    character(len=64) :: name
     logical :: is_debug = .false.                  ! if .true., the file is only generated in verbose mode
     logical :: is_essential = .false.              ! if .true., the file is generated even in succint mode
     logical :: is_enabled                          ! Whether or not the file will be generated.
@@ -44,10 +44,13 @@ type(output_file), allocatable :: files(:) ! accessible throughout the module
 integer, allocatable :: balance_unit_by_cell(:), pheno_unit_by_cell(:)
 integer, allocatable :: network_flow_unit_by_link(:)
 
-real(rk), allocatable :: summary_irr(:), summary_t_act(:), summary_t_pot(:), summary_evap(:), summary_et0(:)
-integer, allocatable :: summary_crop_id(:)
-integer :: summary_start_dos = 0
-character(len=10) :: summary_start_date = ''
+character(len=*), parameter :: control_output_folder = 'control_cells'
+
+real(rk), allocatable :: spatial_irr(:), spatial_t_act(:), spatial_t_pot(:), spatial_evap(:), spatial_et0(:)
+integer :: spatial_et0_unit = 0, spatial_irr_unit = 0, spatial_t_act_unit = 0, spatial_t_pot_unit = 0
+integer :: spatial_evap_unit = 0
+integer :: spatial_start_dos = 0
+character(len=10) :: spatial_start_date = ''
 
 interface set_row_field
     module procedure set_row_field_int, set_row_field_real, set_row_field_string, set_row_field_logical
@@ -261,6 +264,12 @@ subroutine cache_output_units()
     integer :: c, link_idx
     character(len=32) :: file_name
 
+    spatial_et0_unit = get_enabled_unit_or_zero('et0.csv')
+    spatial_irr_unit = get_enabled_unit_or_zero('irrigation.csv')
+    spatial_t_act_unit = get_enabled_unit_or_zero('transpiration_actual.csv')
+    spatial_t_pot_unit = get_enabled_unit_or_zero('transpiration_potential.csv')
+    spatial_evap_unit = get_enabled_unit_or_zero('evaporation.csv')
+
     allocate(balance_unit_by_cell(opts%tot_cells))
     allocate(pheno_unit_by_cell(opts%tot_cells))
     balance_unit_by_cell(:) = 0
@@ -298,6 +307,14 @@ subroutine gather_output_info(cell_i, files_list, network_links)
 
     allocate(files_list(0))
 
+    if (opts%print_spatial_et0) call append_spatial_output_info(files_list, 'et0.csv')
+    if (opts%print_spatial_irrigation) call append_spatial_output_info(files_list, 'irrigation.csv')
+    if (opts%print_spatial_transpiration_actual) &
+        & call append_spatial_output_info(files_list, 'transpiration_actual.csv')
+    if (opts%print_spatial_transpiration_potential) &
+        & call append_spatial_output_info(files_list, 'transpiration_potential.csv')
+    if (opts%print_spatial_evaporation) call append_spatial_output_info(files_list, 'evaporation.csv')
+
     ! control-cells files
     do c = 1, opts%tot_cells
 
@@ -306,7 +323,7 @@ subroutine gather_output_info(cell_i, files_list, network_links)
             name = ('pheno_' // itoa(c) // '.csv')
             cols = [character(len=32) :: 'DoS', 'date', 'ET0 (mm)', 'is_growing', 'crop id', 'GDD', 'height (m)', &
                 &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                                       ]
-            call append_output_file_info(files_list, name, cols)
+            call append_output_file_info(files_list, name, cols, is_essential=.true., subfolder=control_output_folder)
 
         end if
 
@@ -322,7 +339,7 @@ subroutine gather_output_info(cell_i, files_list, network_links)
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
         if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
-            call append_output_file_info(files_list, name, cols, is_essential=.true.)
+            call append_output_file_info(files_list, name, cols, is_essential=.true., subfolder=control_output_folder)
         end if
 
     end do
@@ -336,11 +353,29 @@ subroutine gather_output_info(cell_i, files_list, network_links)
     end if
 end subroutine gather_output_info
 
-subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug)
+subroutine append_spatial_output_info(files_list, name)
+    type(output_file), allocatable, intent(inout) :: files_list(:)
+    character(len=*), intent(in) :: name
+
+    character(len=32), allocatable :: cols(:)
+    integer :: cell
+
+    allocate(cols(2 + opts%tot_cells))
+    cols(1) = 'date_start'
+    cols(2) = 'date_end'
+    do cell = 1, opts%tot_cells
+        cols(cell + 2) = 'cell'//itoa(cell)
+    end do
+
+    call append_output_file_info(files_list, name, cols, is_essential=.true.)
+end subroutine append_spatial_output_info
+
+subroutine append_output_file_info(files_list, name, columns, is_essential, is_debug, subfolder)
     type(output_file), allocatable, intent(inout) :: files_list(:)
     character(len=*), intent(in) :: name
     character(len=*), intent(in) :: columns(:)
     logical, intent(in), optional :: is_essential, is_debug
+    character(len=*), intent(in), optional :: subfolder
 
     type(output_file), allocatable :: tmp(:) ! todo: will this not work without using tmp?
     integer :: n
@@ -354,7 +389,15 @@ subroutine append_output_file_info(files_list, name, columns, is_essential, is_d
     tmp(n+1)%is_essential = check_optional_flag(is_essential)
     tmp(n+1)%is_debug     = check_optional_flag(is_debug)
 
-    tmp(n+1)%path         = trim(paths%out_fold)//trim(name)
+    if (present(subfolder)) then
+        if (len_trim(subfolder) > 0) then
+            tmp(n+1)%path = trim(paths%out_fold)//trim(subfolder)//trim(delimiter)//trim(name)
+        else
+            tmp(n+1)%path = trim(paths%out_fold)//trim(name)
+        end if
+    else
+        tmp(n+1)%path = trim(paths%out_fold)//trim(name)
+    end if
 
     call move_alloc(tmp, files_list)
 end subroutine append_output_file_info
@@ -380,7 +423,8 @@ subroutine open_output_file(i)
     character(len=10)  :: time_ug
     character(len=10)  :: date_pr ! pretty
     character(len=5)   :: time_pr
-    character(len=1024):: columns_string, iomsg
+    character(len=1024):: iomsg
+    character(len=:), allocatable :: columns_string
 
     do
         open(newunit=unit, file=files(i)%path, status='replace', action='write', iostat=ios, iomsg=iomsg)
@@ -400,9 +444,8 @@ subroutine open_output_file(i)
     write(unit, '(A)') trim(header)
 
     ! Writes column headers
-    columns_string = trim(files(i)%col_names(1))
-    do j = 2, size(files(i)%col_names)
-        columns_string = trim(columns_string)//opts%separator//files(i)%col_names(j)
+    do j = 1, size(files(i)%col_names)
+        call append_output_field(columns_string, files(i)%col_names(j))
     end do
     write(unit, '(A)') trim(columns_string)
 end subroutine open_output_file
@@ -558,56 +601,61 @@ subroutine write_control_cell_pheno(dos, date, crop_ts, et0_day)
     end do
 end subroutine write_control_cell_pheno
 
-subroutine write_irrigation_summary(dos, date, soil, weather, h_irr_day, crop_ts, cell_i)
+subroutine write_spatial_outputs(dos, date, soil, weather, h_irr_day, crop_ts)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
     type(soil_status), intent(in) :: soil(:)
     type(weather_time_series), intent(in) :: weather
     real(rk), intent(in) :: h_irr_day(:)
     type(crop_time_series), intent(in) :: crop_ts
-    type(cell_information), intent(in) :: cell_i(:)
 
     integer :: cell
 
-    call ensure_irrigation_summary_buffers(date, dos)
+    if (.not. any_spatial_output_enabled()) return
+
+    call ensure_spatial_output_buffers(date, dos)
 
     do cell = 1, opts%tot_cells
-        summary_irr(cell) = summary_irr(cell) + h_irr_day(cell)
-        summary_t_act(cell) = summary_t_act(cell) + get_actual_transpiration(soil(cell))
-        summary_t_pot(cell) = summary_t_pot(cell) + crop_ts%kc_b(cell, dos) * weather%et0(cell, dos)
-        summary_evap(cell) = summary_evap(cell) + sum(soil(cell)%h_e_24)
-        summary_et0(cell) = summary_et0(cell) + weather%et0(cell, dos)
-        summary_crop_id(cell) = crop_ts%id(cell, dos)
+        if (spatial_et0_unit /= 0) spatial_et0(cell) = spatial_et0(cell) + weather%et0(cell, dos)
+        if (spatial_irr_unit /= 0) spatial_irr(cell) = spatial_irr(cell) + h_irr_day(cell)
+        if (spatial_t_act_unit /= 0) spatial_t_act(cell) = spatial_t_act(cell) + get_actual_transpiration(soil(cell))
+        if (spatial_t_pot_unit /= 0) &
+            & spatial_t_pot(cell) = spatial_t_pot(cell) + crop_ts%kc_b(cell, dos) * weather%et0(cell, dos)
+        if (spatial_evap_unit /= 0) spatial_evap(cell) = spatial_evap(cell) + sum(soil(cell)%h_e_24)
     end do
 
-    if (should_flush_irrigation_summary(dos, date)) call flush_irrigation_summary(date, cell_i)
-end subroutine write_irrigation_summary
+    if (should_flush_spatial_outputs(dos, date)) call flush_spatial_outputs(date)
+end subroutine write_spatial_outputs
 
-subroutine ensure_irrigation_summary_buffers(date, dos)
+logical function any_spatial_output_enabled() result(enabled)
+    enabled = spatial_et0_unit /= 0 .or. spatial_irr_unit /= 0 .or. spatial_t_act_unit /= 0 .or. &
+            & spatial_t_pot_unit /= 0 .or. spatial_evap_unit /= 0
+end function any_spatial_output_enabled
+
+subroutine ensure_spatial_output_buffers(date, dos)
     character(len=10), intent(in) :: date
     integer, intent(in) :: dos
 
-    if (.not. allocated(summary_irr)) then
-        allocate(summary_irr(opts%tot_cells), summary_t_act(opts%tot_cells), summary_t_pot(opts%tot_cells), &
-               & summary_evap(opts%tot_cells), summary_et0(opts%tot_cells), summary_crop_id(opts%tot_cells))
-        call clear_irrigation_summary_buffers()
+    if (.not. allocated(spatial_irr)) then
+        allocate(spatial_irr(opts%tot_cells), spatial_t_act(opts%tot_cells), spatial_t_pot(opts%tot_cells), &
+               & spatial_evap(opts%tot_cells), spatial_et0(opts%tot_cells))
+        call clear_spatial_output_buffers()
     end if
-    if (summary_start_dos == 0) then
-        summary_start_date = date
-        summary_start_dos = dos
+    if (spatial_start_dos == 0) then
+        spatial_start_date = date
+        spatial_start_dos = dos
     end if
-end subroutine ensure_irrigation_summary_buffers
+end subroutine ensure_spatial_output_buffers
 
-subroutine clear_irrigation_summary_buffers()
-    summary_irr = 0._rk
-    summary_t_act = 0._rk
-    summary_t_pot = 0._rk
-    summary_evap = 0._rk
-    summary_et0 = 0._rk
-    summary_crop_id = 0
-    summary_start_date = ''
-    summary_start_dos = 0
-end subroutine clear_irrigation_summary_buffers
+subroutine clear_spatial_output_buffers()
+    if (allocated(spatial_irr)) spatial_irr = 0._rk
+    if (allocated(spatial_t_act)) spatial_t_act = 0._rk
+    if (allocated(spatial_t_pot)) spatial_t_pot = 0._rk
+    if (allocated(spatial_evap)) spatial_evap = 0._rk
+    if (allocated(spatial_et0)) spatial_et0 = 0._rk
+    spatial_start_date = ''
+    spatial_start_dos = 0
+end subroutine clear_spatial_output_buffers
 
 function get_actual_transpiration(soil) result(h_t)
     type(soil_status), intent(in) :: soil
@@ -620,7 +668,7 @@ function get_actual_transpiration(soil) result(h_t)
     end do
 end function get_actual_transpiration
 
-logical function should_flush_irrigation_summary(dos, date) result(should_flush)
+logical function should_flush_spatial_outputs(dos, date) result(should_flush)
     integer, intent(in) :: dos
     character(len=10), intent(in) :: date
 
@@ -636,7 +684,7 @@ logical function should_flush_irrigation_summary(dos, date) result(should_flush)
         case('daily')
             should_flush = .true.
         case('weekly')
-            should_flush = mod(dos - summary_start_dos + 1, 7) == 0
+            should_flush = mod(dos - spatial_start_dos + 1, 7) == 0
         case('monthly')
             next_date = add_days(current_date, 1)
             should_flush = next_date%month /= current_date%month
@@ -644,75 +692,44 @@ logical function should_flush_irrigation_summary(dos, date) result(should_flush)
             next_date = add_days(current_date, 1)
             should_flush = next_date%year /= current_date%year
         case('custom')
-            should_flush = mod(dos - summary_start_dos + 1, opts%output_every_days) == 0
+            should_flush = mod(dos - spatial_start_dos + 1, opts%output_every_days) == 0
         case default
             should_flush = .true.
     end select
-end function should_flush_irrigation_summary
+end function should_flush_spatial_outputs
 
-subroutine flush_irrigation_summary(date, cell_i)
+subroutine flush_spatial_outputs(date)
     character(len=10), intent(in) :: date
-    type(cell_information), intent(in) :: cell_i(:)
 
-    integer :: cell, field_n, unit
-    character(len=32) :: val(8)
-    character(len=64) :: file_name
+    if (spatial_et0_unit /= 0) call write_spatial_output_row(spatial_et0_unit, 'et0.csv', spatial_et0, date)
+    if (spatial_irr_unit /= 0) call write_spatial_output_row(spatial_irr_unit, 'irrigation.csv', spatial_irr, date)
+    if (spatial_t_act_unit /= 0) &
+        & call write_spatial_output_row(spatial_t_act_unit, 'transpiration_actual.csv', spatial_t_act, date)
+    if (spatial_t_pot_unit /= 0) &
+        & call write_spatial_output_row(spatial_t_pot_unit, 'transpiration_potential.csv', spatial_t_pot, date)
+    if (spatial_evap_unit /= 0) call write_spatial_output_row(spatial_evap_unit, 'evaporation.csv', spatial_evap, date)
 
-    call open_irrigation_period_file(summary_start_date, date, unit, file_name)
+    call clear_spatial_output_buffers()
+end subroutine flush_spatial_outputs
 
+subroutine write_spatial_output_row(unit, file_name, values, end_date)
+    integer, intent(in) :: unit
+    character(len=*), intent(in) :: file_name, end_date
+    real(rk), intent(in) :: values(:)
+
+    integer :: cell, field_n
+    character(len=32), allocatable :: val(:)
+
+    allocate(val(2 + opts%tot_cells))
+    field_n = 0
+    call set_row_field(val, field_n, spatial_start_date)
+    call set_row_field(val, field_n, end_date)
     do cell = 1, opts%tot_cells
-        field_n = 0
-        call set_row_field(val, field_n, cell)
-        call set_row_field(val, field_n, cell_i(cell)%iu_id)
-        call set_row_field(val, field_n, summary_crop_id(cell))
-        call set_row_field(val, field_n, summary_et0(cell))
-        call set_row_field(val, field_n, summary_irr(cell))
-        call set_row_field(val, field_n, summary_t_act(cell))
-        call set_row_field(val, field_n, summary_t_pot(cell))
-        call set_row_field(val, field_n, summary_evap(cell))
-
-        call write_row_to_unit(unit, val(1:field_n), file_name)
+        call set_row_field(val, field_n, values(cell))
     end do
 
-    close(unit)
-    call clear_irrigation_summary_buffers()
-end subroutine flush_irrigation_summary
-
-subroutine open_irrigation_period_file(start_date, end_date, unit, file_name)
-    character(len=10), intent(in) :: start_date, end_date
-    integer, intent(out) :: unit
-    character(len=*), intent(out) :: file_name
-
-    integer :: ios
-    character(len=8) :: date_ug
-    character(len=10) :: time_ug, date_pr
-    character(len=5) :: time_pr
-    character(len=256) :: path, header
-    character(len=1024) :: iomsg
-
-    file_name = 'cell_irrigation_'//trim(start_date)//'_'//trim(end_date)//'.csv'
-    path = trim(paths%out_fold)//trim(file_name)
-    call ensure_output_subfolder(path)
-
-    do
-        open(newunit=unit, file=trim(path), status='replace', action='write', iostat=ios, iomsg=iomsg)
-        if (ios == 0) exit
-        if (ask_retry_open_output(path, iomsg)) cycle
-        call pause_and_stop()
-    end do
-    if (ios /= 0) call pause_and_stop()
-
-    call date_and_time(date_ug, time_ug)
-    date_pr = date_ug(1:4)//'-'//date_ug(5:6)//'-'//date_ug(7:8)
-    time_pr = time_ug(1:2)//':'//time_ug(3:4)
-    header = "Generated on "//date_pr//" at "//time_pr//', within project "' // &
-           & trim(opts%proj_name)//'", by IdrAgra '//VERSION
-    write(unit, '(A)') trim(header)
-    write(unit, '(A)') 'cell_id'//opts%separator//'iu_id'//opts%separator//'crop_id'//opts%separator// &
-                     & 'ET0 (mm)'//opts%separator//'irrigation (mm)'//opts%separator// &
-                     & 'transp_actual (mm)'//opts%separator//'transp_potential (mm)'//opts%separator// &
-                     & 'evaporation (mm)'
-end subroutine open_irrigation_period_file
+    call write_row_to_unit(unit, val(1:field_n), file_name)
+end subroutine write_spatial_output_row
 
 subroutine write_network_link_flows(dos, date, links, q_link_flow)
     integer, intent(in) :: dos
@@ -843,10 +860,14 @@ subroutine close_output_files()
     if (allocated(balance_unit_by_cell)) deallocate(balance_unit_by_cell)
     if (allocated(pheno_unit_by_cell)) deallocate(pheno_unit_by_cell)
     if (allocated(network_flow_unit_by_link)) deallocate(network_flow_unit_by_link)
-    if (allocated(summary_irr)) deallocate(summary_irr, summary_t_act, summary_t_pot, summary_evap, summary_et0, &
-                                         & summary_crop_id)
-    summary_start_dos = 0
-    summary_start_date = ''
+    if (allocated(spatial_irr)) deallocate(spatial_irr, spatial_t_act, spatial_t_pot, spatial_evap, spatial_et0)
+    spatial_et0_unit = 0
+    spatial_irr_unit = 0
+    spatial_t_act_unit = 0
+    spatial_t_pot_unit = 0
+    spatial_evap_unit = 0
+    spatial_start_dos = 0
+    spatial_start_date = ''
 end subroutine close_output_files
 
 end module mod_output

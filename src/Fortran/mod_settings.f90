@@ -83,6 +83,11 @@ type simulation_options
     logical :: use_irrigation_turns = .false.   ! if .true., irrigation is constrained by IU turn calendars.
     logical :: iu_flow_only_in_turn = .true.    ! if .true., network flow cannot pass through out-of-turn IUs (flow is redistributed to sibling nodes).
     character(len=16) :: print_cell_balance_files = 'none' ! 'control' or 'none' - whether control-cell balance files are printed
+    logical :: print_spatial_et0 = .true.       ! if .true., prints et0.csv with one row per output period and one column per cell.
+    logical :: print_spatial_irrigation = .true.
+    logical :: print_spatial_transpiration_actual = .true.
+    logical :: print_spatial_transpiration_potential = .true.
+    logical :: print_spatial_evaporation = .true.
 
     ! filled at runtime
     integer :: sim_length
@@ -280,6 +285,16 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                     call pause_and_stop
                 end if
                 opt%time_step = 'custom'
+            case('print_spatial_et0', 'print_et0')
+                call assign_value(val, opt%print_spatial_et0)
+            case('print_spatial_irrigation', 'print_irrigation')
+                call assign_value(val, opt%print_spatial_irrigation)
+            case('print_spatial_transpiration_actual', 'print_transp_act', 'print_actual_transpiration')
+                call assign_value(val, opt%print_spatial_transpiration_actual)
+            case('print_spatial_transpiration_potential', 'print_transp_pot', 'print_potential_transpiration')
+                call assign_value(val, opt%print_spatial_transpiration_potential)
+            case('print_spatial_evaporation', 'print_evap')
+                call assign_value(val, opt%print_spatial_evaporation)
             case('print_cell_balance_files')
                 read(val, *, iostat=ios) opts%print_cell_balance_files
                 if (opts%print_cell_balance_files /= 'all' .and. &

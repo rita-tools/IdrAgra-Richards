@@ -118,8 +118,8 @@ NoCrop = 0_empty_crop.tab
 
 ########## Output files ##########
 
-# TimeStep: period covered by each all-cell irrigation summary file. [daily, weekly, monthly, yearly, or an interval like 10d]
-# 		Control-cell balance and pheno files are always daily.
+# TimeStep: period covered by each row in spatial output files. [daily, weekly, monthly, yearly, or an interval like 10d]
+# 		Control-cell balance and pheno files are always daily and are written in Output\\control_cells\\.
 TimeStep = daily
 
 # OutputPath: Output folder's path
@@ -130,5 +130,12 @@ csvSeparator = ;
 
 # print_cell_balance_files: whether control cells receive a dedicated daily balance output file [control/none]
 print_cell_balance_files = control
+
+# Which spatial outputs to write (F = file is not written)
+print_et0 = 		T
+print_irrigation = 	T
+print_transp_act = 	T
+print_transp_pot = 	T
+print_evap = 		T
 
 print_warmup = F	# wheter to produce output files during the warmup period [T/F]

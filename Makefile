@@ -7,7 +7,7 @@
         bundle bundle-dir cleanbundle \
         everything rebuild buildinfo
 
-APPNAME = idragra_v3
+APPNAME = idragra_v3_py
 
 # Layout
 SRCDIR = src/Fortran
