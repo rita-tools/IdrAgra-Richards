@@ -120,13 +120,13 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     call update_dtbls_argument(dtbl_args, dtbl_t_rootzone, soil_stat(c)%t_rootzone) ! Now we know t_rootzone
 
     ! Calculates daily irrigation demand. While at it, obtains some variables that are needed in solve_cell_balance() (p_raw, kc_max, fe)
-    call calc_daily_irrigation(weather_ts%wind(c,d), weather_ts%hum_min(c,d), weather_ts%et0(c,d),          &!<-- weather
-                             & crop_ts%id(c,d), crop_ts%height(c,d), crop_ts%kc_b(c,d),                     &!<-- crop
-                             & cells(c)%soil_id, soil_stat(c)%lyr(:)%et_frac, soil_stat(c)%lyr(:)%h,        &!<-- soil
-                             & soil_stat(c)%lyr(:)%k_expl, soil_stat(c)%fw,                                 &!<-- soil
-                             & opts%sim_mode, cells(c)%irr_method, date, c, dtbl_args, soil_stat(c)%h_pond, &!<-- misc.
-                             & cells(c)%area_m2, iu_supply_m3, is_in_turn,                                  &!<-- distribution
-                             & h_irr(c), kc_max, p_raw, soil_stat(c)%fe                                     )!<-- outputs
+    call calc_daily_irrigation(weather_ts%wind(c,d), weather_ts%hum_min(c,d), temp_avg, weather_ts%et0(c,d),    &!<-- weather
+                             & crop_ts%id(c,d), crop_ts%height(c,d), crop_ts%kc_b(c,d),                         &!<-- crop
+                             & cells(c)%soil_id, soil_stat(c)%lyr(:)%et_frac, soil_stat(c)%lyr(:)%h,            &!<-- soil
+                             & soil_stat(c)%lyr(:)%k_expl, soil_stat(c)%fw,                                     &!<-- soil
+                             & cells(c)%irr_method, date, c, dtbl_args, soil_stat(c)%h_pond, cells(c)%appl_eff, &!<-- misc.
+                             & cells(c)%area_m2, iu_supply_m3, is_in_turn,                                      &!<-- distribution
+                             & h_irr(c), kc_max, p_raw, soil_stat(c)%fe                                         )!<-- outputs
 
     ! Solves the water balance, updating soil status and fluxes
     call solve_cell_balance(weather_ts%h_rain(c,d), weather_ts%et0(c,d), dlh,                                            &!<-- weather

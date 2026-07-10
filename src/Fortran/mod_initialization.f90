@@ -7,6 +7,7 @@ use mod_settings, only: opts, pars, paths, arg
 use mod_soil, only: soil_status, initialize_layer_state_from_theta
 use mod_utility, only: rk, itoa, itop, pad_2d, pause_and_stop, open_input_file, split_into_tokens, path_to_sibiling_file, &
                     & read_full_line
+use mod_technical, only: delimiter
 use mod_weather, only: weather_time_series
 use mod_water_network, only: node_info, irrigation_unit_info
 implicit none
@@ -49,6 +50,7 @@ subroutine import_cell_info(cells, default_wtable_z)
     cells(:)%altitude = 0.0
     cells(:)%area_m2 = 0.0
     cells(:)%wtable_z = default_wtable_z
+    cells(:)%appl_eff = 1.0_rk
 
     rewind(unit)
     read(unit, '(A)', iostat=iostat) line
@@ -92,6 +94,7 @@ subroutine import_cell_info(cells, default_wtable_z)
     call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_landuse_by_year.txt'), 'landuse')
     if (opts%sim_mode /= 0) then
         call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_irr_method_by_year.txt'), 'irrigation')
+        call import_yearly_appl_eff(cells, irrigation_folder_file('appl_eff_by_year.txt'))
     end if
     call switch_yearly_cell_info(cells, opts%start_date%year)
 
@@ -111,12 +114,15 @@ subroutine initialize_yearly_cell_info(cells)
     do c = 1, size(cells)
         if (allocated(cells(c)%landuse_by_year)) deallocate(cells(c)%landuse_by_year)
         if (allocated(cells(c)%irr_method_by_year)) deallocate(cells(c)%irr_method_by_year)
+        if (allocated(cells(c)%appl_eff_by_year)) deallocate(cells(c)%appl_eff_by_year)
 
         allocate(cells(c)%landuse_by_year(y0:y1))
         allocate(cells(c)%irr_method_by_year(y0:y1))
+        allocate(cells(c)%appl_eff_by_year(y0:y1))
 
         cells(c)%landuse_by_year(:) = cells(c)%landuse_id
         cells(c)%irr_method_by_year(:) = cells(c)%irr_method
+        cells(c)%appl_eff_by_year(:) = cells(c)%appl_eff
     end do
 end subroutine initialize_yearly_cell_info
 
@@ -132,6 +138,7 @@ subroutine switch_yearly_cell_info(cells, year)
     do c = 1, size(cells)
         cells(c)%landuse_id = cells(c)%landuse_by_year(year)
         cells(c)%irr_method = cells(c)%irr_method_by_year(year)
+        cells(c)%appl_eff = cells(c)%appl_eff_by_year(year)
     end do
 end subroutine switch_yearly_cell_info
 
@@ -185,6 +192,43 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
     close(unit)
 end subroutine import_yearly_cell_info
 
+subroutine import_yearly_appl_eff(cells, filepath)
+    type(cell_information), intent(inout) :: cells(:)
+    character(len=*), intent(in) :: filepath
+
+    integer :: unit, ios, year, cell_id
+    real(rk), allocatable :: values(:)
+    logical :: exists
+
+    inquire(file=filepath, exist=exists)
+    if (.not. exists) return
+
+    call logi('Importing yearly cell application-efficiency overrides from '//trim(filepath))
+    call open_input_file(filepath, arg%reckless, unit)
+    call validate_yearly_cell_info_columns(unit, filepath, size(cells))
+    allocate(values(size(cells)))
+
+    do
+        read(unit, *, iostat=ios) year, values
+        if (ios < 0) exit
+        if (ios > 0) then
+            call loge('Invalid row format in '//trim(filepath)//'. Expected one year followed by one value for each simulation cell.')
+            call pause_and_stop
+        end if
+        if (year < opts%start_date%year .or. year > opts%end_date%year) cycle
+
+        do cell_id = 1, size(cells)
+            if (values(cell_id) <= 0._rk .or. values(cell_id) > 1._rk) then
+                call loge('Yearly application efficiency must be > 0 and <= 1 in '//trim(filepath)//'.', cell=cell_id)
+                call pause_and_stop
+            end if
+            cells(cell_id)%appl_eff_by_year(year) = values(cell_id)
+        end do
+    end do
+
+    close(unit)
+end subroutine import_yearly_appl_eff
+
 subroutine validate_yearly_cell_info_columns(unit, filepath, n_cells)
     integer, intent(in) :: unit, n_cells
     character(len=*), intent(in) :: filepath
@@ -209,6 +253,27 @@ subroutine validate_yearly_cell_info_columns(unit, filepath, n_cells)
 
     backspace(unit)
 end subroutine validate_yearly_cell_info_columns
+
+function irrigation_folder_file(filename) result(filepath)
+    character(len=*), intent(in) :: filename
+    character(len=512) :: filepath
+
+    character(len=512) :: folder
+    integer :: last_char, split
+
+    folder = trim(paths%irr_methods_fold)
+    last_char = len_trim(folder)
+    do while (last_char > 0 .and. index(trim(delimiter), folder(last_char:last_char)) > 0)
+        last_char = last_char - 1
+    end do
+
+    split = scan(folder(:last_char), delimiter, back=.true.)
+    if (split > 0) then
+        filepath = folder(:split)//trim(filename)
+    else
+        filepath = trim(paths%irr_methods_fold)//trim(filename)
+    end if
+end function irrigation_folder_file
 
 ! Initializes the soil_stat variable for each cell, according to user options
 subroutine set_initial_moisture_condition(soil_stat, cells)

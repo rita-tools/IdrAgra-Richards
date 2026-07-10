@@ -392,6 +392,8 @@ subroutine damp_richards_solution(dt_hr, s_id, h_0, h_old, psi_old, thickness, z
         call evaluate_current_state(dt_hr, h_0, h_new, thickness, z_mid, head_new, k_new, k_sat, h_pond0,      &
                                   & h_pond_mean, h_inf_pot, h_e_pond, q_top_supply, has_wt_data, z_wt, h_sink, &
                                   & q_face_new, global_residual_new, resid_tol_new, balance_residual_lyr       )
+
+        ! Updates pond by adding any uninfiltrated water (h_inf_pot - q_face_new(1)) and removing any evaporated water (h_e_pond)
         h_pond_new = max(0._rk, h_pond0 + h_inf_pot - h_e_pond - q_face_new(1))
 
         is_best_candidate = (global_residual_new < global_residual_best)

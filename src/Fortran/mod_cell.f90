@@ -13,10 +13,12 @@ type cell_information
     integer :: irr_method ! Id of the irrigation method used in the cell. Used to look up irr_db
     integer, allocatable :: landuse_by_year(:)   ! Active landuse_id for each simulation year.
     integer, allocatable :: irr_method_by_year(:)! Active irr_method for each simulation year.
+    real(rk), allocatable :: appl_eff_by_year(:) ! Active irrigation application efficiency for each simulation year.
     real(rk) :: slope     ! [m/m]
     real(rk) :: latitude  ! [?]
     real(rk) :: altitude  ! [m]
     real(rk) :: wtable_z  ! [m] current water table depth (positive downwards)
+    real(rk) :: appl_eff  ! [-] irrigation application efficiency (0-1)
 end type
 
 end module mod_cell

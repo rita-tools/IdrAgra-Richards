@@ -52,10 +52,11 @@ type irrigation_methods_database
     real(rk) :: fw = 1._rk                      ! fraction of soil surface that is wet during irrigation
     real(rk), dimension(24) :: irr_hours = 0._rk! fraction of daily irrigation that is delivered each hour of the day
     real(rk) :: trigger = 0.5_rk                ! fraction of RAW that needs to be depleted for irrigation to begin
-    real(rk) :: eff = 1._rk                     ! estimated ratio between evapotranspirable water and irrigation amount. The lower it is, the more water the model will apply.
-                                                !   e.g. to increase soil mositure by 50 mm, if eff=0.8, the model will apply 62.5 mm; actual losses are not affected by this value.
     real(rk) :: h_fixed = 0._rk                 ! amount of water to apply with each event when simulating fixed volume irrigation
     real(rk) :: h_pond_max = no_value           ! pond drainage threshold. Overrides pars%h_pond_max if /= no_value.
+    real(rk) :: loss_a = 0._rk                  ! irrigation losses model: loss_pct = a + b * wind + c * temp_avg
+    real(rk) :: loss_b = 0._rk
+    real(rk) :: loss_c = 0._rk
 
 end type
 type(irrigation_methods_database), allocatable :: irr_db(:) ! GLOBAL VARIABLE! Example call: eff = irr_db(irr_method)%eff
@@ -534,12 +535,15 @@ subroutine read_irr_method_file(filename, irr)
     character(len=32) :: label
     integer :: unit, ios, is_hour, hour, line_n
 
+    line_n = 0
     irr%irr_hours = 0.0
     irr%above_canopy = .false.
     irr%fw = 1.0
     irr%trigger = 0.5
-    irr%eff = 1.0
     irr%h_fixed = 0.0
+    irr%loss_a = 0.0
+    irr%loss_b = 0.0
+    irr%loss_c = 0.0
 
     open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
     if (ios /= 0) then
@@ -570,10 +574,14 @@ subroutine read_irr_method_file(filename, irr)
                 call assign_value(val, irr%fw)
             case('k_stress')
                 call assign_value(val, irr%trigger)
-            case('eff')
-                call assign_value(val, irr%eff)
             case('qadaq')
                 call assign_value(val, irr%h_fixed)
+            case('a')
+                call assign_value(val, irr%loss_a)
+            case('b')
+                call assign_value(val, irr%loss_b)
+            case('c')
+                call assign_value(val, irr%loss_c)
             case('interceptionflag')
                 if (index(val, 'T') > 0 .or. index(val, 't') > 0) then
                     irr%above_canopy = .true.

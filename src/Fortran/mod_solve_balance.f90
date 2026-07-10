@@ -12,8 +12,7 @@ use mod_pond, only: update_pond_evap, get_active_pond_threshold, drain_pond_pres
 use mod_spacetime, only: to_hourly_et0, to_hourly_rain
 implicit none
 private
-public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, &
-        & print_nonconvergence_diagnostics
+public :: solve_cell_balance, reset_timestep_usage_counters, print_timestep_usage_summary, print_nonconvergence_diagnostics
 
 integer(kind=8), allocatable :: accepted_hour_counts(:), unstable_hour_counts(:)
 integer(kind=8), allocatable :: cell_hour_counts(:), nonconvergence_counts(:)
@@ -415,7 +414,7 @@ subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable
         call correct_dh_dpsi(s_id, psi_old, thickness, q_face_old, h_sink, dh_dpsi_old)
 
         ! Solves the Richards system, proposing a new state (psi_richards)
-        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, dh_dpsi_old, &
+        call solve_richards(dt_hr, h_0, h_old, psi_old, thickness, z_mid, k_old, k_sat, dh_dpsi_old,       &
                           & h_pond_mean, h_pond_after_evap / dt_hr, has_wt_data, z_wt, h_sink, psi_richards)
 
         ! Decides whether to fully accept the new state or to damp it (i.e. progressively blend it with psi_old)
@@ -446,7 +445,7 @@ subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable
         psi_old(:)    = psi_new(:)
         head_old(:)   = head_new(:)
         k_old(:)      = k_new(:)
-        dh_dpsi_old(:) = dh_dpsi_new(:)
+        dh_dpsi_old(:)= dh_dpsi_new(:)
         q_face_old(:) = q_face_new(:)
         h_pond_mean   = 0.5_rk * (h_pond_0 + h_pond_new)
         h_mean(:)     = 0.5_rk * (h_0(:)   + h_new(:)  )
