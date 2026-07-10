@@ -139,9 +139,8 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
     type(cell_information), intent(inout) :: cells(:)
     character(len=*), intent(in) :: filepath, schedule_kind
 
-    character(len=:), allocatable :: line
-    character(len=32), allocatable :: tokens(:)
-    integer :: unit, ios, year, nfields, cell_id, id
+    integer :: unit, ios, year, cell_id, id
+    integer, allocatable :: ids(:)
     logical :: exists
 
     inquire(file=filepath, exist=exists)
@@ -149,37 +148,20 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
 
     call logi('Importing yearly cell '//trim(schedule_kind)//' overrides from '//trim(filepath))
     call open_input_file(filepath, arg%reckless, unit)
-    allocate(tokens(max(2 * size(cells) + 1, 32)))
+    call validate_yearly_cell_info_columns(unit, filepath, size(cells))
+    allocate(ids(size(cells)))
 
     do
-        call read_full_line(unit, line, ios)
-        if (ios /= 0) exit
-
-        call split_into_tokens(line, tokens, nfields)
-        if (nfields == 0) cycle
-
-        read(tokens(1), *, iostat=ios) year
-        if (ios /= 0) then
-            call loge('Could not read year in '//trim(filepath)//': '//trim(tokens(1)))
+        read(unit, *, iostat=ios) year, ids
+        if (ios < 0) exit
+        if (ios > 0) then
+            call loge('Invalid row format in '//trim(filepath)//'. Expected one year followed by one value for each simulation cell.')
             call pause_and_stop
         end if
         if (year < opts%start_date%year .or. year > opts%end_date%year) cycle
 
-        if (nfields /= size(cells) + 1) then
-            call loge('Invalid row format in '//trim(filepath)//' for year '//itop(year)//&
-                    &'. Expected one value for each simulation cell.')
-            call pause_and_stop
-        end if
-
         do cell_id = 1, size(cells)
-            if (trim(tokens(cell_id + 1)) == '*') return
-
-            read(tokens(cell_id + 1), *, iostat=ios) id
-            if (ios /= 0) then
-                call loge('Invalid '//trim(schedule_kind)//' ID in '//trim(filepath)//' for cell '//itop(cell_id)//&
-                        &' year '//itop(year)//': '//trim(trim(tokens(cell_id + 1))))
-                call pause_and_stop
-            end if
+            id = ids(cell_id)
 
             select case (schedule_kind)
                 case('landuse')
@@ -202,6 +184,31 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
 
     close(unit)
 end subroutine import_yearly_cell_info
+
+subroutine validate_yearly_cell_info_columns(unit, filepath, n_cells)
+    integer, intent(in) :: unit, n_cells
+    character(len=*), intent(in) :: filepath
+
+    character(len=:), allocatable :: line
+    character(len=32), allocatable :: tokens(:)
+    integer :: ios, nfields
+
+    call read_full_line(unit, line, ios)
+    if (ios /= 0) then
+        call loge('Could not read the first data row in '//trim(filepath)//'.')
+        call pause_and_stop
+    end if
+
+    allocate(tokens(max(n_cells + 2, 32)))
+    tokens = ''
+    call split_into_tokens(line, tokens, nfields)
+    if (nfields /= n_cells + 1) then
+        call loge('Invalid row format in '//trim(filepath)//'. Expected one year followed by one value for each simulation cell.')
+        call pause_and_stop
+    end if
+
+    backspace(unit)
+end subroutine validate_yearly_cell_info_columns
 
 ! Initializes the soil_stat variable for each cell, according to user options
 subroutine set_initial_moisture_condition(soil_stat, cells)

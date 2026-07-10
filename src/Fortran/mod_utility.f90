@@ -214,7 +214,7 @@ subroutine read_full_line(unit, line, ios)
 
     integer, parameter :: chunk_len = 65536
     character(len=chunk_len) :: chunk
-    character(len=:), allocatable :: buffer
+    character(len=:), allocatable :: buffer, bigger
     integer :: chunk_size, read_ios, used, needed
 
     allocate(character(len=chunk_len) :: buffer)
@@ -223,7 +223,11 @@ subroutine read_full_line(unit, line, ios)
         read(unit, '(A)', advance='NO', size=chunk_size, iostat=read_ios) chunk
         if (chunk_size > 0) then
             needed = used + chunk_size
-            if (needed > len(buffer)) call grow_line_buffer(buffer, max(needed, 2 * len(buffer)))
+            if (needed > len(buffer)) then
+                allocate(character(len=max(needed, 2 * len(buffer))) :: bigger)
+                bigger(:len(buffer)) = buffer
+                call move_alloc(bigger, buffer)
+            end if
             buffer(used + 1:needed) = chunk(:chunk_size)
             used = needed
         end if
@@ -244,44 +248,22 @@ subroutine read_full_line(unit, line, ios)
     else
         line = ''
     end if
-
-contains
-
-    subroutine grow_line_buffer(buffer, new_len)
-        character(len=:), allocatable, intent(inout) :: buffer
-        integer, intent(in) :: new_len
-
-        character(len=:), allocatable :: bigger
-
-        allocate(character(len=new_len) :: bigger)
-        bigger(:len(buffer)) = buffer
-        call move_alloc(bigger, buffer)
-    end subroutine grow_line_buffer
 end subroutine read_full_line
 
 ! Reads a dated daily time-series file with two header lines and one ISO date column followed by n_series values.
 ! todo: eventually turn this into a subroutine that fills an existing (passed) array instead of returning a new one. Good for performance + safety.
-function import_time_series(sim_length, n_series, path, file_name, is_reckless, expected_dates, fill_missing_cells) result(ts)
+function import_time_series(sim_length, n_series, path, file_name, is_reckless, expected_dates) result(ts)
     integer, intent(in) :: sim_length, n_series
     character(len=*), intent(in) :: path, file_name
     logical, intent(in) :: is_reckless
     character(len=*), intent(in) :: expected_dates(:)
-    logical, intent(in), optional :: fill_missing_cells
     real(rk), allocatable :: ts(:,:)
 
-    integer :: unit, ios, d, data_row, i, n_tokens, n_values
+    integer :: unit, ios, d, data_row
     character(len=512) :: full_path
-    character(len=:), allocatable :: line
     character(len=32) :: row_date
-    character(len=128), allocatable :: tokens(:)
-    real(rk), allocatable :: row_values(:)
-    logical :: repeat_last, warned_missing_cols, warned_extra_cols, parsed_fast
 
     full_path = trim(path)//trim(file_name)
-    repeat_last = .false.
-    if (present(fill_missing_cells)) repeat_last = fill_missing_cells
-    warned_missing_cols = .false.
-    warned_extra_cols = .false.
 
     if (size(expected_dates) < sim_length) then
         call loge('Internal error: fewer expected dates than daily rows requested while reading '//trim(full_path)//'.')
@@ -290,29 +272,26 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
 
     call open_input_file(full_path, is_reckless, unit)
     allocate(ts(n_series, sim_length))
-    allocate(row_values(n_series))
-    allocate(tokens(n_series + 2))
     ts = no_value
+    call validate_time_series_columns(unit, full_path, n_series)
 
     d = 0
     data_row = 0
     do while (d < sim_length)
-        call read_full_line(unit, line, ios)
+        read(unit, *, iostat=ios) row_date, ts(:, d + 1) ! Reads one row of the file and fills a slice of the ts array directly
         if (ios /= 0) then
             if (d == 0) then
-                call loge('Time-series file '//trim(full_path)//' does not contain the simulation start date '//&
-                        & trim(expected_dates(1))//'.')
+                call loge('Time-series file '//trim(full_path)//' does not contain a readable row for the simulation start date '//&
+                        & trim(expected_dates(1))//'. Expected one date followed by '//itoa(n_series)//' values.')
             else
-                call loge('Unexpectedly reached the end of file "'//trim(full_path)//'" after reading '//itoa(d)//&
-                        & ' simulation rows. Check that it covers the entire simulation period (expected entries: '//&
-                        & itoa(sim_length)//').')
+                call loge('Could not read one date followed by '//itoa(n_series)//' values from time-series file "'//&
+                        & trim(full_path)//'" at data row '//itoa(data_row + 1)//'.')
             end if
             call pause_and_stop
         end if
         data_row = data_row + 1
 
-        row_date = first_token(line, len(row_date))
-        if (row_date == '') cycle
+        row_date = adjustl(row_date)
         if (.not. is_date_token(row_date)) then
             call loge('Time-series file '//trim(full_path)//' must have an ISO date (yyyy-mm-dd) in the first column. '&
                      &'Found "'//trim(row_date)//'" at data row '//itoa(data_row)//'.')
@@ -328,130 +307,42 @@ function import_time_series(sim_length, n_series, path, file_name, is_reckless, 
             end if
         end if
 
-        parsed_fast = .not. repeat_last .and. parse_time_series_row_fast(line, row_date, row_values)
-        if (parsed_fast) then
-            n_values = n_series
-            n_tokens = n_series + 1
-            if (.not. warned_extra_cols .and. has_more_than_n_tokens(line, n_series + 1)) then
-                call logw('Time-series file '//trim(full_path)//' has more value columns than expected. Extra columns &
-                         &will be ignored. Note that cells are matched to columns based on their order, NOT on header name!')
-                warned_extra_cols = .true.
-            end if
-        else
-            tokens = ''
-            call split_into_tokens(line, tokens, n_tokens)
-            if (n_tokens == 0) cycle
-            row_date = tokens(1)(1:min(len(row_date), len_trim(tokens(1))))
-            row_date = adjustl(row_date)
-            n_values = n_tokens - 1
-        end if
-
-        if (n_values < n_series) then
-            if (repeat_last .and. n_values > 0) then
-                if (.not. warned_missing_cols) then
-                    call logw('Time-series file '//trim(full_path)//' has fewer value columns than simulation cells. &
-                            &Missing cells will reuse the last available column.')
-                    warned_missing_cols = .true.
-                end if
-            else
-                call loge('Time-series file '//trim(full_path)//' has '//itoa(n_values)//' value columns at data row '//&
-                        & itoa(data_row)//', but expected '//itoa(n_series)//'.')
-                call pause_and_stop
-            end if
-        else if (n_values > n_series .or. n_tokens == size(tokens)) then
-            if (.not. warned_extra_cols) then
-                call logw('Time-series file '//trim(full_path)//' has more value columns than expected. Extra columns &
-                         &will be ignored. Note that cells are matched to columns based on their order, NOT on header name!')
-                warned_extra_cols = .true.
-            end if
-        end if
-
         d = d + 1
         if (trim(row_date) /= trim(expected_dates(d))) then
             call loge('Time-series file '//trim(full_path)//' has date '//trim(row_date)//' at data row '//itoa(data_row)//&
                     ', but expected '//trim(expected_dates(d))//'.')
             call pause_and_stop
         end if
-
-        if (.not. parsed_fast) then
-            do i = 1, min(n_values, n_series)
-                call assign_value(tokens(i + 1), row_values(i))
-            end do
-        end if
-        if (n_values < n_series) row_values(n_values + 1:n_series) = row_values(n_values)
-        ts(:, d) = row_values
     end do
 
     close(unit)
 end function import_time_series
 
-function first_token(line, max_len) result(token)
-    character(len=*), intent(in) :: line
-    integer, intent(in) :: max_len
-    character(len=max_len) :: token
+subroutine validate_time_series_columns(unit, full_path, n_series)
+    integer, intent(in) :: unit, n_series
+    character(len=*), intent(in) :: full_path
 
-    integer :: first, last, llen
+    character(len=:), allocatable :: line
+    character(len=128), allocatable :: tokens(:)
+    integer :: ios, n_tokens
 
-    token = ''
-    llen = len_trim(line)
-    first = 1
-    do while (first <= llen .and. is_token_separator(line(first:first)))
-        first = first + 1
-    end do
-    if (first > llen) return
+    call read_full_line(unit, line, ios)
+    if (ios /= 0) then
+        call loge('Time-series file '//trim(full_path)//' does not contain a readable first data row.')
+        call pause_and_stop
+    end if
 
-    last = first
-    do while (last <= llen .and. .not. is_token_separator(line(last:last)))
-        last = last + 1
-    end do
+    allocate(tokens(n_series + 2))
+    tokens = ''
+    call split_into_tokens(line, tokens, n_tokens)
+    if (n_tokens /= n_series + 1) then
+        call loge('Time-series file '//trim(full_path)//' has '//itoa(max(0, n_tokens - 1))//&
+                &' value columns in the first data row, but expected '//itoa(n_series)//'.')
+        call pause_and_stop
+    end if
 
-    token = line(first:min(last - 1, first + max_len - 1))
-end function first_token
-
-function parse_time_series_row_fast(line, row_date, row_values) result(parsed)
-    character(len=*), intent(in) :: line
-    character(len=*), intent(out) :: row_date
-    real(rk), intent(out) :: row_values(:)
-    logical :: parsed
-
-    integer :: ios
-
-    row_date = ''
-    parsed = .false.
-    if (index(line, '*') > 0) return
-
-    read(line, *, iostat=ios) row_date, row_values
-    parsed = ios == 0
-end function parse_time_series_row_fast
-
-function has_more_than_n_tokens(line, token_limit) result(has_more)
-    character(len=*), intent(in) :: line
-    integer, intent(in) :: token_limit
-    logical :: has_more
-
-    integer :: p, ntok, llen
-
-    has_more = .false.
-    llen = len_trim(line)
-    p = 1
-    ntok = 0
-    do
-        do while (p <= llen .and. is_token_separator(line(p:p)))
-            p = p + 1
-        end do
-        if (p > llen) exit
-
-        ntok = ntok + 1
-        if (ntok > token_limit) then
-            has_more = .true.
-            return
-        end if
-
-        do while (p <= llen .and. .not. is_token_separator(line(p:p)))
-            p = p + 1
-        end do
-    end do
-end function has_more_than_n_tokens
+    backspace(unit)
+end subroutine validate_time_series_columns
 
 pure function is_date_token(token) result(is_date)
     character(len=*), intent(in) :: token
@@ -1158,9 +1049,9 @@ subroutine open_input_file(path, reckless, unit)
     call clean_whitespace(line1)
     call clean_whitespace(line2)
     call clean_whitespace(line3)
-    call classify_input_line(line1, line_type(1))
-    call classify_input_line(line2, line_type(2))
-    call classify_input_line(line3, line_type(3))
+    line_type(1) = classify_input_line(line1)
+    line_type(2) = classify_input_line(line2)
+    line_type(3) = classify_input_line(line3)
 
     if (line_type(1) == 'data') then
         call loge('First line in input file '//trim(path)//' appears to contain numerical data: '//trim(line1)//'. &
@@ -1198,9 +1089,9 @@ end subroutine open_input_file
 
 ! classify a line into "string", "data", or "empty"
 ! Used when opening input files to check the correctness of their structure.
-subroutine classify_input_line(line, line_type)
+function classify_input_line(line) result(line_type)
     character(len=*), intent(in) :: line
-    character(len=10), intent(out) :: line_type
+    character(len=10) :: line_type
     character(len=100) :: line_temp
     character(len=100), allocatable :: tokens(:)
     integer :: i, ios, nfields, numeric_tokens
@@ -1236,7 +1127,7 @@ subroutine classify_input_line(line, line_type)
     else
         line_type = 'string'
     end if
-end subroutine classify_input_line
+end function classify_input_line
 
 subroutine get_sim_duration(tot_cells, sim_days, clock_start, time_string, time_milliseconds_standard)
     integer(kind=8), intent(in) :: clock_start

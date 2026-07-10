@@ -31,19 +31,19 @@ subroutine read_weather_ts(weather_ts)
     expected_dates = build_date_strings(opts%start_date, sim_length)
 
     weather_ts%temp_max = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                           & paths%temp_max, arg%reckless, expected_dates, .true.)
+                                           & paths%temp_max, arg%reckless, expected_dates)
     weather_ts%temp_min = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                           & paths%temp_min, arg%reckless, expected_dates, .true.)
+                                           & paths%temp_min, arg%reckless, expected_dates)
     weather_ts%hum_max = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                          & paths%hum_max, arg%reckless, expected_dates, .true.)
+                                          & paths%hum_max, arg%reckless, expected_dates)
     weather_ts%hum_min = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                          & paths%hum_min, arg%reckless, expected_dates, .true.)
+                                          & paths%hum_min, arg%reckless, expected_dates)
     weather_ts%rad = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                      & paths%rad, arg%reckless, expected_dates, .true.)
+                                      & paths%rad, arg%reckless, expected_dates)
     weather_ts%wind = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                       & paths%wind, arg%reckless, expected_dates, .true.)
+                                       & paths%wind, arg%reckless, expected_dates)
     weather_ts%h_rain = import_time_series(sim_length, tot_cells, paths%weath_fold, &
-                                         & paths%rain, arg%reckless, expected_dates, .true.)
+                                         & paths%rain, arg%reckless, expected_dates)
 end subroutine read_weather_ts
 
 subroutine calc_et0(latitude, altitude, weather)
