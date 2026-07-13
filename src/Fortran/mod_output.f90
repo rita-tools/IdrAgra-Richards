@@ -4,7 +4,7 @@ use mod_soil, only: soil_status
 use mod_cell, only: cell_information
 use mod_settings, only: opts, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
-use mod_databases, only: soil_db, land_db
+use mod_databases, only: soil_db, land_db, irr_db, crop_db
 use mod_technical, only: os, get_os_information, delimiter
 use mod_utility, only: rk, itop, ftop, check_optional_flag, itoa, ftoa, btoa, no_value_i, &
                      & lower_case, pause_and_stop
@@ -256,6 +256,7 @@ subroutine prepare_output_files(cell_i, network_links)
         call open_output_file(i)
     end do
     call cache_output_units()
+    call write_control_cell_parameter_files(cell_i)
 
     call logi('Output files are ready!')
 end subroutine prepare_output_files
@@ -320,6 +321,10 @@ subroutine gather_output_info(cell_i, files_list, network_links)
 
         if (is_control_cell(c)) then
 
+            name = ('parameters_' // itoa(c) // '.csv')
+            cols = [character(len=32) :: 'section', 'parameter', 'index', 'value', 'unit']
+            call append_output_file_info(files_list, name, cols, is_essential=.true., subfolder=control_output_folder)
+
             name = ('pheno_' // itoa(c) // '.csv')
             cols = [character(len=32) :: 'DoS', 'date', 'ET0 (mm)', 'is_growing', 'crop id', 'GDD', 'height (m)', &
                 &                     'LAI', 'kcb', 'root_z', 'cn_pheno'                                       ]
@@ -352,6 +357,177 @@ subroutine gather_output_info(cell_i, files_list, network_links)
         end do
     end if
 end subroutine gather_output_info
+
+subroutine write_control_cell_parameter_files(cell_i)
+    type(cell_information), intent(in) :: cell_i(:)
+
+    integer :: c, hour, layer, crop_n, year, unit
+    character(len=64) :: name
+
+    do c = 1, size(cell_i)
+        if (.not. is_control_cell(c)) cycle
+
+        name = 'parameters_'//itoa(c)//'.csv'
+        unit = get_enabled_unit_or_zero(trim(name))
+        if (unit == 0) cycle
+
+        call write_parameter_row(unit, 'cell_info', 'cell_id', '', itoa(c), '-')
+        call write_parameter_row(unit, 'cell_info', 'soil_id', '', itoa(cell_i(c)%soil_id), '-')
+        call write_parameter_row(unit, 'cell_info', 'landuse_id', '', itoa(cell_i(c)%landuse_id), '-')
+        call write_parameter_row(unit, 'cell_info', 'iu_id', '', itoa(cell_i(c)%iu_id), '-')
+        call write_parameter_row(unit, 'cell_info', 'irr_method', '', itoa(cell_i(c)%irr_method), '-')
+        call write_parameter_row(unit, 'cell_info', 'slope', '', ftoa(cell_i(c)%slope), 'm/m')
+        call write_parameter_row(unit, 'cell_info', 'latitude', '', ftoa(cell_i(c)%latitude), 'degrees')
+        call write_parameter_row(unit, 'cell_info', 'altitude', '', ftoa(cell_i(c)%altitude), 'm')
+        call write_parameter_row(unit, 'cell_info', 'area_m2', '', ftoa(cell_i(c)%area_m2), 'm2')
+        call write_parameter_row(unit, 'cell_info', 'wtable_z', '', ftoa(cell_i(c)%wtable_z), 'm')
+        call write_parameter_row(unit, 'cell_info', 'appl_eff', '', ftoa(cell_i(c)%appl_eff), '-')
+
+        if (allocated(cell_i(c)%landuse_by_year)) then
+            do year = lbound(cell_i(c)%landuse_by_year, 1), ubound(cell_i(c)%landuse_by_year, 1)
+                call write_parameter_row(unit, 'cell_schedule', 'landuse_id', itoa(year), &
+                                       & itoa(cell_i(c)%landuse_by_year(year)), '-')
+                call write_parameter_row(unit, 'cell_schedule', 'irr_method', itoa(year), &
+                                       & itoa(cell_i(c)%irr_method_by_year(year)), '-')
+                call write_parameter_row(unit, 'cell_schedule', 'appl_eff', itoa(year), &
+                                       & ftoa(cell_i(c)%appl_eff_by_year(year)), '-')
+            end do
+        end if
+
+        call write_parameter_row(unit, 'soil_db', 'id', '', itoa(soil_db(cell_i(c)%soil_id)%id), '-')
+        call write_parameter_row(unit, 'soil_db', 'num_layers', '', itoa(soil_db(cell_i(c)%soil_id)%num_layers), '-')
+        call write_parameter_row(unit, 'soil_db', 'cn_group', '', itoa(soil_db(cell_i(c)%soil_id)%cn_group), '-')
+        call write_parameter_row(unit, 'soil_db', 'tew', '', ftoa(soil_db(cell_i(c)%soil_id)%tew), 'mm')
+        call write_parameter_row(unit, 'soil_db', 'rew', '', ftoa(soil_db(cell_i(c)%soil_id)%rew), 'mm')
+        do layer = 1, soil_db(cell_i(c)%soil_id)%num_layers
+            call write_parameter_row(unit, 'soil_db', 'thickness', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%thickness(layer)), 'mm')
+            call write_parameter_row(unit, 'soil_db', 'k_sat', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%k_sat(layer)), 'mm/h')
+            call write_parameter_row(unit, 'soil_db', 't_sat', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%t_sat(layer)), 'm3/m3')
+            call write_parameter_row(unit, 'soil_db', 't_fc', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%t_fc(layer)), 'm3/m3')
+            call write_parameter_row(unit, 'soil_db', 't_wp', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%t_wp(layer)), 'm3/m3')
+            call write_parameter_row(unit, 'soil_db', 't_res', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%t_res(layer)), 'm3/m3')
+            call write_parameter_row(unit, 'soil_db', 'vg_n', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%vg(layer)%n), '-')
+            call write_parameter_row(unit, 'soil_db', 'vg_m', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%vg(layer)%m), '-')
+            call write_parameter_row(unit, 'soil_db', 'vg_alpha', itoa(layer), &
+                                   & ftoa(soil_db(cell_i(c)%soil_id)%vg(layer)%a), '1/mm')
+        end do
+
+        call write_parameter_row(unit, 'irr_db', 'id', '', itoa(irr_db(cell_i(c)%irr_method)%id), '-')
+        call write_parameter_row(unit, 'irr_db', 'above_canopy', '', &
+                               & btoa(irr_db(cell_i(c)%irr_method)%above_canopy), '-')
+        call write_parameter_row(unit, 'irr_db', 'fw', '', ftoa(irr_db(cell_i(c)%irr_method)%fw), '-')
+        call write_parameter_row(unit, 'irr_db', 'trigger', '', ftoa(irr_db(cell_i(c)%irr_method)%trigger), '-')
+        call write_parameter_row(unit, 'irr_db', 'h_fixed', '', ftoa(irr_db(cell_i(c)%irr_method)%h_fixed), 'mm')
+        call write_parameter_row(unit, 'irr_db', 'h_pond_max', '', ftoa(irr_db(cell_i(c)%irr_method)%h_pond_max), 'mm')
+        call write_parameter_row(unit, 'irr_db', 'loss_a', '', ftoa(irr_db(cell_i(c)%irr_method)%loss_a), '-')
+        call write_parameter_row(unit, 'irr_db', 'loss_b', '', ftoa(irr_db(cell_i(c)%irr_method)%loss_b), '-')
+        call write_parameter_row(unit, 'irr_db', 'loss_c', '', ftoa(irr_db(cell_i(c)%irr_method)%loss_c), '-')
+        do hour = 1, size(irr_db(cell_i(c)%irr_method)%irr_hours)
+            call write_parameter_row(unit, 'irr_db', 'irr_hours', itoa(hour), &
+                                   & ftoa(irr_db(cell_i(c)%irr_method)%irr_hours(hour)), '-')
+        end do
+
+        call write_parameter_row(unit, 'landuse_db', 'id', '', itoa(land_db(cell_i(c)%landuse_id)%id), '-')
+        call write_parameter_row(unit, 'landuse_db', 'is_urban', '', btoa(land_db(cell_i(c)%landuse_id)%is_urban), '-')
+        do crop_n = 1, size(land_db(cell_i(c)%landuse_id)%crop_ids)
+            call write_parameter_row(unit, 'landuse_db', 'crop_id', itoa(crop_n), &
+                                   & itoa(land_db(cell_i(c)%landuse_id)%crop_ids(crop_n)), '-')
+            call write_crop_parameter_rows(unit, land_db(cell_i(c)%landuse_id)%crop_ids(crop_n))
+        end do
+        flush(unit)
+    end do
+end subroutine write_control_cell_parameter_files
+
+subroutine write_crop_parameter_rows(unit, crop_id)
+    integer, intent(in) :: unit, crop_id
+
+    integer :: point
+    character(len=:), allocatable :: section
+
+    section = 'crop_db['//itoa(crop_id)//']'
+    call write_parameter_row(unit, section, 'id', '', itoa(crop_db(crop_id)%id), '-')
+    call write_parameter_row(unit, section, 'name', '', crop_db(crop_id)%name, '-')
+    call write_parameter_row(unit, section, 'file_name', '', crop_db(crop_id)%file_name, '-')
+    call write_parameter_row(unit, section, 'is_irrig', '', btoa(crop_db(crop_id)%is_irrig), '-')
+    call write_parameter_row(unit, section, 'kc_b_needs_adj', '', btoa(crop_db(crop_id)%kc_b_needs_adj), '-')
+    call write_parameter_row(unit, section, 'cn_class', '', itoa(crop_db(crop_id)%cn_class), '-')
+    call write_parameter_row(unit, section, 'p_raw', '', ftoa(crop_db(crop_id)%p_raw), '-')
+    call write_parameter_row(unit, section, 'root_distrib', '', ftoa(crop_db(crop_id)%root_distrib), '-')
+    call write_parameter_row(unit, section, 'a_intercept', '', ftoa(crop_db(crop_id)%a_intercept), '-')
+
+    call write_parameter_row(unit, section, 'sow_date_min', '', itoa(crop_db(crop_id)%sow_date_min), 'DoY')
+    call write_parameter_row(unit, section, 'sow_temp', '', ftoa(crop_db(crop_id)%sow_temp), 'degC')
+    call write_parameter_row(unit, section, 'sow_delay_max', '', itoa(crop_db(crop_id)%sow_delay_max), 'days')
+    call write_parameter_row(unit, section, 'harv_date_max', '', itoa(crop_db(crop_id)%harv_date_max), 'DoY')
+    call write_parameter_row(unit, section, 'harv_n_max', '', itoa(crop_db(crop_id)%harv_n_max), '-')
+    call write_parameter_row(unit, section, 'crops_overlap', '', itoa(crop_db(crop_id)%crops_overlap), 'days')
+    call write_parameter_row(unit, section, 'temp_base', '', ftoa(crop_db(crop_id)%temp_base), 'degC')
+    call write_parameter_row(unit, section, 'temp_cutoff', '', ftoa(crop_db(crop_id)%temp_cutoff), 'degC')
+
+    call write_parameter_row(unit, section, 'does_vern', '', btoa(crop_db(crop_id)%does_vern), '-')
+    call write_parameter_row(unit, section, 'vern_min_temp', '', ftoa(crop_db(crop_id)%vern_min_temp), 'degC')
+    call write_parameter_row(unit, section, 'vern_max_temp', '', ftoa(crop_db(crop_id)%vern_max_temp), 'degC')
+    call write_parameter_row(unit, section, 'vern_fact_start', '', ftoa(crop_db(crop_id)%vern_fact_start), '-')
+    call write_parameter_row(unit, section, 'vern_start_days', '', itoa(crop_db(crop_id)%vern_start_days), 'days')
+    call write_parameter_row(unit, section, 'vern_end_days', '', itoa(crop_db(crop_id)%vern_end_days), 'days')
+    call write_parameter_row(unit, section, 'vern_slope', '', ftoa(crop_db(crop_id)%vern_slope), '-')
+
+    call write_parameter_row(unit, section, 'photo_class', '', itoa(crop_db(crop_id)%photo_class), '-')
+    call write_parameter_row(unit, section, 'photo_min_hrs', '', ftoa(crop_db(crop_id)%photo_min_hrs), 'hours')
+    call write_parameter_row(unit, section, 'photo_max_hrs', '', ftoa(crop_db(crop_id)%photo_max_hrs), 'hours')
+    call write_parameter_row(unit, section, 'wat_prod', '', ftoa(crop_db(crop_id)%wat_prod), 'kg/m3')
+    call write_parameter_row(unit, section, 'k_sink', '', ftoa(crop_db(crop_id)%k_sink), '-')
+    call write_parameter_row(unit, section, 'temp_crit', '', ftoa(crop_db(crop_id)%temp_crit), 'degC')
+    call write_parameter_row(unit, section, 'temp_lim', '', ftoa(crop_db(crop_id)%temp_lim), 'degC')
+    call write_parameter_row(unit, section, 'hi', '', ftoa(crop_db(crop_id)%hi), '-')
+    call write_parameter_row(unit, section, 'kyt', '', ftoa(crop_db(crop_id)%kyt), '-')
+    call write_parameter_row(unit, section, 'ky1', '', ftoa(crop_db(crop_id)%ky1), '-')
+    call write_parameter_row(unit, section, 'ky2', '', ftoa(crop_db(crop_id)%ky2), '-')
+    call write_parameter_row(unit, section, 'ky3', '', ftoa(crop_db(crop_id)%ky3), '-')
+    call write_parameter_row(unit, section, 'ky4', '', ftoa(crop_db(crop_id)%ky4), '-')
+
+    do point = 1, size(crop_db(crop_id)%gdd_prog)
+        call write_parameter_row(unit, section, 'gdd_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%gdd_prog(point)), 'degC day')
+        call write_parameter_row(unit, section, 'lai_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%lai_prog(point)), 'm2/m2')
+        call write_parameter_row(unit, section, 'kc_b_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%kc_b_prog(point)), '-')
+        call write_parameter_row(unit, section, 'height_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%height_prog(point)), 'm')
+        call write_parameter_row(unit, section, 'root_z_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%root_z_prog(point)), 'm')
+        call write_parameter_row(unit, section, 'cn_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%cn_prog(point)), '-')
+        call write_parameter_row(unit, section, 'ky_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%ky_prog(point)), '-')
+        call write_parameter_row(unit, section, 'fc_prog', itoa(point), &
+                               & ftoa(crop_db(crop_id)%fc_prog(point)), '-')
+        call write_parameter_row(unit, section, 'r_stress', itoa(point), &
+                               & ftoa(crop_db(crop_id)%r_stress(point)), '-')
+    end do
+end subroutine write_crop_parameter_rows
+
+subroutine write_parameter_row(unit, section, parameter, index_value, value, unit_name)
+    integer, intent(in) :: unit
+    character(len=*), intent(in) :: section, parameter, index_value, value, unit_name
+    character(len=:), allocatable :: line
+
+    call append_output_field(line, section)
+    call append_output_field(line, parameter)
+    call append_output_field(line, index_value)
+    call append_output_field(line, value)
+    call append_output_field(line, unit_name)
+    write(unit, '(A)') trim(line)
+end subroutine write_parameter_row
 
 subroutine append_spatial_output_info(files_list, name)
     type(output_file), allocatable, intent(inout) :: files_list(:)

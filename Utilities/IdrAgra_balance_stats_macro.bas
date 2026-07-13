@@ -1,4 +1,4 @@
-Option Explicit
+﻿Option Explicit
 
 Private Const GRAPH_HELPER_BASE As String = "graph helper"
 Private Const GRAPH_SHEET_BASE As String = "lines graph"
@@ -485,6 +485,128 @@ Private Function SheetExists(ByVal wb As Workbook, ByVal sheetName As String) As
     On Error GoTo 0
 End Function
 
+
+' ----------------------------
+' Import matching parameters_ID.csv from the source workbook directory
+' Example: balance_255.csv -> parameters_255.csv
+' ----------------------------
+Private Sub ImportMatchingParametersFile(ByVal targetWb As Workbook, ByVal wsData As Worksheet)
+    Dim sourceFolder As String
+    sourceFolder = targetWb.Path
+
+    ' A matching adjacent file cannot be resolved until the balance workbook has a path.
+    If Len(sourceFolder) = 0 Then
+        MsgBox "The parameters file could not be imported because the balance workbook has not been saved yet.", _
+               vbInformation, "Parameters import"
+        Exit Sub
+    End If
+
+    Dim numericID As String
+    numericID = ExtractLastNumericID(targetWb.Name)
+
+    If Len(numericID) = 0 Then
+        MsgBox "No numerical ID was found in the balance filename '" & targetWb.Name & "'." & vbCrLf & _
+               "The parameters file was not imported.", vbInformation, "Parameters import"
+        Exit Sub
+    End If
+
+    Dim parametersFileName As String
+    Dim parametersPath As String
+    parametersFileName = "parameters_" & numericID & ".csv"
+    parametersPath = sourceFolder & Application.PathSeparator & parametersFileName
+
+    If Len(Dir$(parametersPath, vbNormal)) = 0 Then
+        MsgBox "The matching parameters file was not found:" & vbCrLf & parametersPath, _
+               vbInformation, "Parameters import"
+        Exit Sub
+    End If
+
+    Dim sourceWb As Workbook
+    Dim sourceWs As Worksheet
+    Dim targetWs As Worksheet
+    Dim targetSheetName As String
+    Dim previousAlerts As Boolean
+
+    On Error GoTo importFail
+
+    previousAlerts = Application.DisplayAlerts
+    Application.DisplayAlerts = False
+
+    ' Open explicitly as a semicolon-delimited file, independently of the user's
+    ' current Excel delimiter settings.
+    Workbooks.OpenText _
+        Filename:=parametersPath, _
+        Origin:=xlWindows, _
+        StartRow:=1, _
+        DataType:=xlDelimited, _
+        TextQualifier:=xlTextQualifierDoubleQuote, _
+        ConsecutiveDelimiter:=False, _
+        Tab:=False, _
+        Semicolon:=True, _
+        Comma:=False, _
+        Space:=False, _
+        Other:=False, _
+        Local:=True
+
+    Set sourceWb = ActiveWorkbook
+    Set sourceWs = sourceWb.Worksheets(1)
+
+    targetSheetName = Left$("parameters_" & numericID, 31)
+    Set targetWs = AddOrReuseWorksheet(targetWb, targetSheetName, True)
+
+    sourceWs.UsedRange.Copy Destination:=targetWs.Range("A1")
+    targetWs.UsedRange.Columns.AutoFit
+
+    sourceWb.Close SaveChanges:=False
+    Set sourceWb = Nothing
+
+    Application.DisplayAlerts = previousAlerts
+    wsData.Activate
+    Exit Sub
+
+importFail:
+    Dim importError As String
+    importError = Err.Description
+
+    On Error Resume Next
+    If Not sourceWb Is Nothing Then sourceWb.Close SaveChanges:=False
+    Application.DisplayAlerts = previousAlerts
+    wsData.Activate
+    On Error GoTo 0
+
+    MsgBox "The matching parameters file was found but could not be imported." & vbCrLf & _
+           parametersPath & vbCrLf & vbCrLf & importError, _
+           vbExclamation, "Parameters import"
+End Sub
+
+Private Function ExtractLastNumericID(ByVal fileName As String) As String
+    Dim baseName As String
+    Dim dotPos As Long
+    Dim i As Long, endPos As Long
+
+    baseName = fileName
+    dotPos = InStrRev(baseName, ".")
+    If dotPos > 1 Then baseName = Left$(baseName, dotPos - 1)
+
+    ' Find the final digit in the base filename.
+    For i = Len(baseName) To 1 Step -1
+        If Mid$(baseName, i, 1) Like "#" Then
+            endPos = i
+            Exit For
+        End If
+    Next i
+
+    If endPos = 0 Then Exit Function
+
+    ' Continue backwards to the start of that final contiguous digit group.
+    i = endPos
+    Do While i > 1 And Mid$(baseName, i - 1, 1) Like "#"
+        i = i - 1
+    Loop
+
+    ExtractLastNumericID = Mid$(baseName, i, endPos - i + 1)
+End Function
+
 ' ========= PUBLIC ENTRY =========
 Public Sub AddStatsSheetFromCSV_v2()
     Dim wb As Workbook
@@ -512,6 +634,9 @@ Public Sub AddStatsSheetFromCSV_v2()
     MakeLeadingDuplicateDatesUnique wsData
     lastRow = GetLastDataRow(wsData)
     dataName = wsData.Name
+
+    ' Import the adjacent parameters_ID.csv into this workbook for reference.
+    ImportMatchingParametersFile wb, wsData
 
     ' unique stats sheet name
     baseName = "See stats here"
