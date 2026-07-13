@@ -1,5 +1,5 @@
 module mod_richards
-use mod_settings, only: pars
+use mod_settings, only: pars, opts
 use mod_databases, only: soil_db
 use mod_utility, only: rk, positive
 use mod_logger, only: loge, logw, logi
@@ -661,20 +661,24 @@ end function bottom_wetting_k
 !   3. consider exposing the choice of mean as a parameter.
 pure real(rk) function interface_k(k1, k2, d1, d2)
     real(rk), intent(in) :: k1, k2, d1, d2
+    real(rk) :: w1, w2
 
-    !if (opts%use_unweighted_k) then
-    !    d1 = 1._rk
-    !    d2 = 1._rk
-    !end if
+    if (opts%use_weighted_k) then
+        w1 = d1
+        w2 = d2
+    else
+        w1 = 1._rk
+        w2 = 1._rk
+    end if
 
     ! Weighted arithmetic mean
-    interface_k = (d1 * k1 + d2 * k2) / (d1 + d2)
+    interface_k = (w1 * k1 + w2 * k2) / (w1 + w2)
 
     ! Weighted harmonic mean
-    !interface_k = (d1 + d2) / (d1/k1 + d2/k2)
+    !interface_k = (w1 + w2) / (w1/k1 + w2/k2)
 
     ! Weighted geometric mean
-    !interface_k = (k1**d1 * k2**d2)**(1._rk / (d1 + d2))
+    !interface_k = (k1**w1 * k2**w2)**(1._rk / (w1 + w2))
 end function interface_k
 
 end module mod_richards

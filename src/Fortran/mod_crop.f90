@@ -270,7 +270,8 @@ subroutine get_crop_growth_using_gdd(gdd, c_id, lai, kc_b, height, root_z, cn_ph
     ! todo: add special cases for other variables if their table is present in crop_db, e.g.:
     ! if (any(crop_db(id)%fc_prog /= no_value)) fc = interpolate_progression(gdd, crop_db(id)%gdd_prog(:), crop_db(id)%fc_prog(:))
 
-    ! Does not allow kcb to go below kcmin.
+    ! Does not allow kcb to go below kcmin when a crop is growing
+    ! Conversely, baresoil is allowed to have kcb = 0, coherently with FAO56's Chapter 11.
     if (kc_b /= 0 .and. kc_b < pars%kc_min) then
         kc_b = pars%kc_min
     end if

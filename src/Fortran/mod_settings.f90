@@ -88,6 +88,7 @@ type simulation_options
     logical :: print_spatial_transpiration_actual = .true.
     logical :: print_spatial_transpiration_potential = .true.
     logical :: print_spatial_evaporation = .true.
+    logical :: use_weighted_k = .false.      ! if .true., the average hydraulic conductivity between two layers depends on the relative thickness of the two layers (i.e. thick layers weight more).
 
     ! filled at runtime
     integer :: sim_length
@@ -320,6 +321,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%print_warmup)
             case('fixedcanopyres')
                 call assign_value(val, opt%is_canopy_res_fixed)
+            case('use_weighted_k')
+                call assign_value(val, opt%use_weighted_k)
 
             ! ########## Parameters ##########)
             case('maxiterations')
