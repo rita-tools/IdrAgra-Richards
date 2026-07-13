@@ -1636,7 +1636,7 @@ kc_min = 0.175
 significantRain = 3
 CanopyResistance = 70
 h_pond_max = 20
-pond_drain_rate = 1.0
+pond_excess_half_life_hr = 1.0
 pond_drain_slope_factor = 10.0
 
 ########## Input files ##########

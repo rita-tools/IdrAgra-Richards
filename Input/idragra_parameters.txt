@@ -75,8 +75,8 @@ significantRain   = 3		# [mm] amount of rainfall that is considered "significant
 CanopyResistance  = 70.039 	# [?] This value used if no CO2 concentration is specified.
 h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage.
 				# This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
-pond_drain_rate   = 1.0		# [1/h] Base rate for draining pond water above the outlet threshold.
-pond_drain_slope_factor = 10.0	# [-] Increases pond drainage with sqrt(cell slope).
+pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
+pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
 
 ########## Input files ##########
 

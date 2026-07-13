@@ -15,8 +15,8 @@ type parameters
     real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
     integer :: fc_days          ! number of days to use in precipitation forecast (excluding current day) ! todo: should this be a crop parameter?
 
-    real(rk) :: h_pond_max                       ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
-    real(rk) :: pond_drain_rate = 1._rk          ! [1/h] Base rate for draining pond water above the outlet threshold. Assuming slope is zero: 1->63.2 excess reduction/hr, 3->95%, 6.9->99.9%...
+    real(rk) :: h_pond_max = 0._rk               ! [mm] Surface outlet threshold for pond drainage. Can be overridden by irr_db values.
+    real(rk) :: pond_excess_half_life = 1._rk    ! [h] Half-life of pond water above the outlet threshold at zero slope.
     real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage.
 
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
@@ -31,26 +31,26 @@ type(parameters) :: pars        !GLOBAL VARIABLE!
 
 type file_paths
     character(len=1024) :: wd        ! Full path to the working directory
-    character(len=128) :: out_fold   ! Path to the output folder           (from wd - working directory)
-    character(len=128) :: soil_fold  ! Path to the soil input folder       (from wd)
-    character(len=128) :: crop_fold  ! Path to the crop input folder       (from wd)
-    character(len=128) :: irr_methods_fold ! Path to irrigation method files (from wd)
+    character(len=128) :: out_fold   ! Path to the output folder                (from wd - working directory)
+    character(len=128) :: soil_fold  ! Path to the soil input folder            (from wd)
+    character(len=128) :: crop_fold  ! Path to the crop input folder            (from wd)
+    character(len=128) :: irr_methods_fold ! Path to irrigation method files    (from wd)
     character(len=128) :: irr_network_fold ! Path to distribution network files (from wd)
-    character(len=128) :: irr_turns_fold   ! Path to irrigation turn files (from wd)
-    character(len=128) :: land_fold  ! Path to the land use input folder   (from wd)
-    character(len=128) :: weath_fold ! Path to the weather input folder    (from wd)
+    character(len=128) :: irr_turns_fold   ! Path to irrigation turn files      (from wd)
+    character(len=128) :: land_fold  ! Path to the land use input folder        (from wd)
+    character(len=128) :: weath_fold ! Path to the weather input folder         (from wd)
 
-    character(len=64) :: hum_max  ! max humidity filename (located in weath_fold)
-    character(len=64) :: hum_min  ! min humidity filename (located in weath_fold)
-    character(len=64) :: rad      ! radiation filename (located in weath_fold)
-    character(len=64) :: rain     ! precipitation filename (located in weath_fold)
+    character(len=64) :: hum_max  ! max humidity filename    (located in weath_fold)
+    character(len=64) :: hum_min  ! min humidity filename    (located in weath_fold)
+    character(len=64) :: rad      ! radiation filename       (located in weath_fold)
+    character(len=64) :: rain     ! precipitation filename   (located in weath_fold)
     character(len=64) :: temp_max ! max temperature filename (located in weath_fold)
     character(len=64) :: temp_min ! min temperature filename (located in weath_fold)
-    character(len=64) :: wind     ! wind speed filename (located in weath_fold)
+    character(len=64) :: wind     ! wind speed filename      (located in weath_fold)
 
     character(len=64) :: soil_db  ! Name of the soil profiles database file (located in soil_fold)
     character(len=64) :: land_db  ! Name of the landuse database file (located in land_fold)
-    character(len=64) :: cell_info! Name of the file in which information for each simulation cell is found (located in the wd)
+    character(len=64) :: cell_info! Name of the file in which information for each simulation cell is found (located in wd)
     character(len=64) :: dtbls    ! Name of the decision tables file (located in wd)
 
     character(len=64) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
@@ -345,8 +345,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%max_line_search_attempts)
             case('max_pond_height', 'h_pond_max', 'h_max_pond', 'h_pond_threshold', 'weir_height', 'h_weir', 'h_pond_weir')
                 call assign_value(val, par%h_pond_max)
-            case('pond_drain_rate', 'pond_drain_rate_hr', 'pond_outlet_rate', 'pond_drain_base_intensity')
-                call assign_value(val, par%pond_drain_rate)
+            case('pond_excess_half_life_hr', 'pond_excess_half_life', 'pond_half_life')
+                call assign_value(val, par%pond_excess_half_life)
             case('pond_drain_slope_factor', 'pond_slope_drain_factor', 'pond_outlet_slope_factor', 'pond_drain_slope')
                 call assign_value(val, par%pond_drain_slope_factor)
             case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
@@ -432,6 +432,14 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
 
     if (par%psi_sat_smoothing_mm < 0._rk) then
         call loge('psi_sat_smoothing_mm must be >= 0 because it is stored as a suction magnitude in mm.')
+        call pause_and_stop
+    end if
+    if (par%pond_excess_half_life <= 0._rk) then
+        call loge('pond_excess_half_life_hr must be > 0.')
+        call pause_and_stop
+    end if
+    if (par%pond_drain_slope_factor < 0._rk) then
+        call loge('pond_drain_slope_factor must be >= 0.')
         call pause_and_stop
     end if
     if (par%max_line_search_attempts < 1 .or. par%max_line_search_attempts > 8) then

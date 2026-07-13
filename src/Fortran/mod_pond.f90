@@ -79,8 +79,8 @@ function get_active_pond_threshold(cell, irr_method) result(h_pond_threshold)
     end if
 end function get_active_pond_threshold
 
-subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold,  dtbl_args, &
-                               & cell, date, c_id, s_id, irr_method, et_frac, p_raw    )
+subroutine drain_pond_prescribed(slope, h_pond, h_drain, h_pond_threshold, dtbl_args, &
+                               & cell, date, c_id, s_id, irr_method, et_frac, p_raw   )
     real(rk), intent(in) :: slope, p_raw, dtbl_args(:)
     integer, intent(in) :: cell, c_id, s_id, irr_method
     real(rk), dimension(:), intent(in) :: et_frac
@@ -133,19 +133,27 @@ end subroutine drain_pond_prescribed
 ! Drains excess pond water once per hour with a first-order reservoir curve.
 ! The threshold is a drainage trigger, not a hard cap: excess water decays toward it.
 ! Slope increases drainage through a Manning/Chezy-style sqrt(S) multiplier.
-subroutine drain_pond_excess(slope, h_pond_threshold, h_pond, h_drain, h_drain_cap)
+subroutine drain_pond_excess(slope, h_pond_threshold, h_pond, h_drain, h_drain_cap, is_surface_irrigating)
     real(rk), intent(in) :: slope, h_pond_threshold
     real(rk), intent(inout) :: h_pond
     real(rk), intent(out) :: h_drain
     real(rk), optional, intent(in) :: h_drain_cap
+    logical, optional, intent(in) :: is_surface_irrigating
 
     real(rk) :: h_excess, drain_intensity, drain_fraction, drain_cap
 
     h_drain = 0._rk
     h_excess = max(0._rk, h_pond - h_pond_threshold)
+
+    ! Tentative solution to reduce runoff during surface irrigation events. Todo: formalize better
+    if (present(is_surface_irrigating)) then
+        if (is_surface_irrigating) h_excess = max(0._rk, h_pond - max(h_pond_threshold, 150._rk)) ! During surface irrigation events, h_pond_threshold is increased so to virtually eliminate runoff
+    end if
+
     if (h_excess <= 0._rk) return
 
-    drain_intensity = pars%pond_drain_rate * (1._rk + pars%pond_drain_slope_factor * sqrt(slope))
+    drain_intensity = log(2._rk) / pars%pond_excess_half_life * &
+                    & (1._rk + pars%pond_drain_slope_factor * sqrt(slope)) ! Slope shortens the half-life of the excess pond water (half-life refers to 0 slope condition).
 
     drain_fraction = 1._rk - exp(-drain_intensity)
     h_drain = h_excess * drain_fraction
