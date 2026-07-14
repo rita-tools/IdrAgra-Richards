@@ -14,7 +14,7 @@ use mod_output, only: write_control_cells_outputs, write_spatial_outputs, write_
 use mod_water_network, only: node_info, link_info, irrigation_unit_info, parallelization_rules, get_iu_supply, get_turn_status
 implicit none
 private
-public :: run_one_cell, run_day_sequential, run_day_parallel, pass_outputs
+public :: run_one_cell, run_day_sequential, run_day_parallel, run_day_parallel_subset, pass_outputs
 
 contains
 
@@ -84,6 +84,25 @@ subroutine run_day_parallel(d, doy, date, weather_ts, crop_ts, soil_stat, cells,
     end do cell_by_cell
     !$omp end parallel do
 end subroutine run_day_parallel
+
+subroutine run_day_parallel_subset(d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, cell_ids)
+    integer, intent(in) :: d, doy, cell_ids(:)
+    character(len=10), intent(in) :: date
+    type(weather_time_series), intent(in) :: weather_ts
+    type(crop_time_series), intent(inout) :: crop_ts
+    type(soil_status), intent(inout) :: soil_stat(:)
+    type(cell_information), intent(in) :: cells(:)
+    real(rk), intent(inout) :: h_irr(:)
+
+    integer :: i, c
+
+    !$omp parallel do default(shared) private(i, c) schedule(static)
+    do i = 1, size(cell_ids)
+        c = cell_ids(i)
+        call run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr)
+    end do
+    !$omp end parallel do
+end subroutine run_day_parallel_subset
 
 subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, h_irr, iu_supply_m3, is_in_turn)
     integer, intent(in) :: c, d, doy

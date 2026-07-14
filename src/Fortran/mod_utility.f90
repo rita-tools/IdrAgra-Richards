@@ -599,13 +599,15 @@ subroutine split_into_tokens(line, tokens, nfields)
     p1 = 1
     do
         ! Skip leading whitespace and non-printable separators
-        do while (p1 <= llen .and. is_token_separator(line(p1:p1)))
+        do while (p1 <= llen)
+            if (.not. is_token_separator(line(p1:p1))) exit
             p1 = p1 + 1
         end do
         if (p1 > llen) exit
 
         p2 = p1
-        do while (p2 <= llen .and. .not. is_token_separator(line(p2:p2)))
+        do while (p2 <= llen)
+            if (is_token_separator(line(p2:p2))) exit
             p2 = p2 + 1
         end do
 

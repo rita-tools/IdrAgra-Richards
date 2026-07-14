@@ -78,6 +78,7 @@
       //  { "text": "break mod_settings.f90:209" },
         { "text": "break mod_logger::loge" },
         { "text": "break mod_solve_balance::iterate_profile_balance if date == '2020-01-01'" },
+        { "text": "break mod_solve_balance.f90:101 if is_surface_irrigating == .true." },
      //   { "text": "break mod_irrigation::calc_daily_irrigation" },
 
         { "text": "break abort" }
@@ -92,11 +93,11 @@
       "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
 
       // Build with: make standalone debug=1
-      "program": "${workspaceFolder}/idragra_standalone.exe",
-      "cwd": "C:/msys64/home/Soffi/IdrAgra_v3", // "C:/Users/Soffi/Desktop/risaia_v3" "C:/msys64/home/Soffi/IdrAgra_v3" "${workspaceFolder}"
+      "program": "${workspaceFolder}/idragra_v3.exe",
+      "cwd": "C:\\Users\\Soffi\\Documents\\Progetti IdrAgra\\CAP_Martesana\\CAP_Martesana_v3_unweighted_morelyrs_pondchange_slopefix_morehours_control", // "C:/Users/Soffi/Desktop/risaia_v3" "C:/msys64/home/Soffi/IdrAgra_v3" "${workspaceFolder}"
       "args": ["-r", "-v"],
       "stopAtEntry": false,
-      "externalConsole": true,
+      "externalConsole": true, // sometimes creates weird failures if set to false
 
       "environment": [
         { "name": "CHERE_INVOKING", "value": "1" },
@@ -111,6 +112,7 @@
         { "text": "set breakpoint pending on" },
         { "text": "set language fortran" },
         { "text": "directory ${workspaceFolder}/src/Fortran" },
+        { "text": "break mod_pond.f90:150 if is_surface_irrigating" },
         { "text": "break abort" }
       ]
     }

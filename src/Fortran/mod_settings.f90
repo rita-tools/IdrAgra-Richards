@@ -70,6 +70,7 @@ type simulation_options
     type(date_type) :: start_date, end_date      ! simulation start and end dates
     type(date_type) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
+    logical :: simulate_control_cells_only = .false. ! standalone-only debugging/calibration shortcut
     character(len=1) :: separator           ! separator to use in .csv files - e.g. , ;
     character(len=16) :: time_step = 'daily'! time step for printing summary outputs - daily, weekly, monthly, yearly, custom.
     integer :: output_every_days = 1        ! used when time_step = custom.
@@ -273,6 +274,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call count_string_elements(val, n_contr_cells)
                 allocate(opt%control_cells(n_contr_cells))
                 read (val, *, iostat=ios) opt%control_cells
+            case('simulate_control_cells_only', 'control_cells_only')
+                call assign_value(val, opt%simulate_control_cells_only)
             case('projectname')
                 read(val, *, iostat=ios) opt%proj_name
             case('csvseparator')

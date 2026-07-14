@@ -14,8 +14,9 @@ use mod_cell, only: cell_information
 use mod_logger, only: loge, logi
 use mod_output, only: prepare_output_files, print_final_condition, close_output_files
 use mod_solve_balance, only: reset_timestep_usage_counters, print_timestep_usage_summary, print_nonconvergence_diagnostics
-use mod_loop, only: run_day_sequential, run_day_parallel, pass_outputs
-use mod_initialization, only: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+use mod_loop, only: run_day_sequential, run_day_parallel, run_day_parallel_subset, pass_outputs
+use mod_initialization, only: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, &
+                            & pad_data_for_warmup, configure_control_cell_simulation
 use mod_pond, only: initialize_pond_thresholds
 use mod_water_network, only: node_info, link_info, irrigation_unit_info, import_water_network, import_iu_turns,                &
                            & parallelization_rules, build_irrigation_units, find_parallelization_order, compute_network_flows
@@ -154,6 +155,7 @@ subroutine initialize_standalone()
     call build_irrigation_units(cell, water_nodes, network_links, irrigation_units)
     call import_iu_turns(irrigation_units)
     call find_parallelization_order(water_nodes, network_links, irrigation_units, parallelization)
+    call configure_control_cell_simulation(irrigation_units)
     call logi('Found information about'//itop(opts%tot_cells)//'simulation cells.')
 
     print *, ''
@@ -288,7 +290,11 @@ subroutine run_one_day(doy, year)
 
     ! Decides whether order of cell resolution matters and calls the appropriate subroutine for today
     if (opts%sim_mode == 0 .or. .not. is_in_irrigation_season(year, doy) .or. .not. opts%use_water_availability) then
-        call run_day_parallel(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+        if (opts%simulate_control_cells_only) then
+            call run_day_parallel_subset(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, opts%control_cells)
+        else
+            call run_day_parallel(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day)
+        end if
     else
         call run_day_sequential(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, water_nodes, &
                               & network_links, irrigation_units, parallelization, iu_supply_m3)

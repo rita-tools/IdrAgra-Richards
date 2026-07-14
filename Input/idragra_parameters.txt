@@ -38,6 +38,8 @@ irr_season_end   = ****-08-10
 # ControlCells: IDs of control cells - additional outputs are printed for these cells.
 # 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 ControlCells = 6 4
+# Standalone-only shortcut: solve only the control cells. Spatial outputs are disabled when enabled.
+simulate_control_cells_only = F
 
 # NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
  	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period

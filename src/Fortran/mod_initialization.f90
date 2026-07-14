@@ -12,9 +12,52 @@ use mod_weather, only: weather_time_series
 use mod_water_network, only: node_info, irrigation_unit_info
 implicit none
 private
-public :: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup
+public :: import_cell_info, switch_yearly_cell_info, set_initial_moisture_condition, pad_data_for_warmup, &
+        & configure_control_cell_simulation
 
 contains
+
+subroutine configure_control_cell_simulation(irrigation_units)
+    type(irrigation_unit_info), intent(inout) :: irrigation_units(:)
+    logical, allocatable :: selected(:)
+    integer, allocatable :: filtered_ids(:)
+    integer :: i
+
+    if (.not. opts%simulate_control_cells_only) return
+
+    if (size(opts%control_cells) == 0) then
+        call loge('simulate_control_cells_only requires at least one control cell.')
+        call pause_and_stop
+    end if
+    if (any(opts%control_cells < 1) .or. any(opts%control_cells > opts%tot_cells)) then
+        call loge('Control-cell-only simulation contains an invalid cell ID.')
+        call pause_and_stop
+    end if
+    do i = 1, size(opts%control_cells)
+        if (count(opts%control_cells == opts%control_cells(i)) > 1) then
+            call loge('Control-cell-only simulation contains duplicate cell IDs.')
+            call pause_and_stop
+        end if
+    end do
+
+    allocate(selected(opts%tot_cells)); selected = .false.
+    selected(opts%control_cells) = .true.
+    do i = 1, size(irrigation_units)
+        filtered_ids = pack(irrigation_units(i)%cell_ids, selected(irrigation_units(i)%cell_ids))
+        call move_alloc(filtered_ids, irrigation_units(i)%cell_ids)
+    end do
+
+    opts%print_spatial_et0 = .false.
+    opts%print_spatial_irrigation = .false.
+    opts%print_spatial_transpiration_actual = .false.
+    opts%print_spatial_transpiration_potential = .false.
+    opts%print_spatial_evaporation = .false.
+
+    call logw('Standalone control-cell-only mode: only control cells will be solved; spatial outputs are disabled.')
+    if (opts%use_water_availability) then
+        call logw('Water-network results in control-cell-only mode exclude demand and reuse from other cells.')
+    end if
+end subroutine configure_control_cell_simulation
 
 subroutine import_cell_info(cells, default_wtable_z)
     type(cell_information), allocatable, intent(out) :: cells(:)
@@ -162,7 +205,8 @@ subroutine import_yearly_cell_info(cells, filepath, schedule_kind)
         read(unit, *, iostat=ios) year, ids
         if (ios < 0) exit
         if (ios > 0) then
-            call loge('Invalid row format in '//trim(filepath)//'. Expected one year followed by one value for each simulation cell.')
+            call loge('Invalid row format in '//trim(filepath)//&
+                    &'. Expected one year followed by one value for each simulation cell.')
             call pause_and_stop
         end if
         if (year < opts%start_date%year .or. year > opts%end_date%year) cycle
@@ -212,7 +256,8 @@ subroutine import_yearly_appl_eff(cells, filepath)
         read(unit, *, iostat=ios) year, values
         if (ios < 0) exit
         if (ios > 0) then
-            call loge('Invalid row format in '//trim(filepath)//'. Expected one year followed by one value for each simulation cell.')
+            call loge('Invalid row format in '//trim(filepath)//&
+                    &'. Expected one year followed by one value for each simulation cell.')
             call pause_and_stop
         end if
         if (year < opts%start_date%year .or. year > opts%end_date%year) cycle
@@ -279,7 +324,7 @@ end function irrigation_folder_file
 subroutine set_initial_moisture_condition(soil_stat, cells)
     type(soil_status), allocatable, intent(out) :: soil_stat(:)
     type(cell_information), intent(in) :: cells(:)
-    real(rk), dimension(9) :: theta, h_store, psi
+    real(rk), dimension(99) :: theta, h_store, psi
     character(len=512) :: path
     character(len=170) :: line
     character(len=16), dimension(10) :: tokens

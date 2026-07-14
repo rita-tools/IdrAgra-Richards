@@ -443,6 +443,15 @@ subroutine import_crop_db(crop_file_names, db)
             call loge('Filename does not start with a number: '//trim(filename))
         end if
     end do
+
+    ! Ensure each CN class value is within the expected range (1-9)
+    do i = 0, max_id
+        if (db(i)%cn_class < 1 .or. db(i)%cn_class > 9) then
+            call logw('Crop ID '//itop(i)//' has an invalid CN class value: '//itop(db(i)%cn_class)//&
+                    &'. It should be between 1 and 9. It will be set to 1 (bare soil) for this simulation.')
+            db(i)%cn_class = 1
+        end if
+    end do
 end subroutine import_crop_db
 
 subroutine import_irr_db(db)
