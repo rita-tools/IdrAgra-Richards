@@ -15,6 +15,7 @@ OBJDIR = obj
 RELDIR = .
 
 FC = gfortran
+CC = gcc
 RM := rm -f
 RMDIR := rm -rf
 
@@ -73,6 +74,7 @@ IMPLIB  = $(OBJDIR)/libidragra.dll.a
 STANDALONE_EXE = $(RELDIR)/idragra_v3.exe
 STANDALONE_SRC = $(SRCDIR)/standalone_main.f90
 STANDALONE_OBJ = $(OBJDIR)/standalone_main.o
+DIRECTORY_LISTING_OBJ = $(OBJDIR)/directory_listing.o
 
 # Ensure dirs exist
 $(OBJDIR) $(RELDIR):
@@ -111,24 +113,27 @@ $(OBJDIR)/mod_technical.o: $(SRCDIR)/mod_technical.f90 | $(OBJDIR)
 $(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
 	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
 
+$(DIRECTORY_LISTING_OBJ): src/C/directory_listing.c | $(OBJDIR)
+	$(CC) -c -o $@ $<
+
 # =========================
 # Link rules (Fortran)
 # =========================
 
 # Optional EXE from your Fortran main (lands in RELDIR)
-$(APP_EXE): $(APP_OBJS) | $(OBJDIR)
+$(APP_EXE): $(APP_OBJS) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
 	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/main.f90
-	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(FFLAGS) \
+	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(DIRECTORY_LISTING_OBJ) $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
-$(STANDALONE_EXE): $(STANDALONE_OBJS) $(STANDALONE_SRC) | $(OBJDIR)
+$(STANDALONE_EXE): $(STANDALONE_OBJS) $(STANDALONE_SRC) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
 	$(FC) -c -o $(STANDALONE_OBJ) -J$(OBJDIR) $(FFLAGS) $(STANDALONE_SRC)
-	$(FC) -o $@ $(STANDALONE_OBJS) $(STANDALONE_OBJ) $(FFLAGS) \
+	$(FC) -o $@ $(STANDALONE_OBJS) $(STANDALONE_OBJ) $(DIRECTORY_LISTING_OBJ) $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
 # DLL (lands in RELDIR)
-$(DLL): $(LIB_OBJS) | $(OBJDIR)
-	$(FC) -shared -o $@ $(LIB_OBJS) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
+$(DLL): $(LIB_OBJS) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
+	$(FC) -shared -o $@ $(LIB_OBJS) $(DIRECTORY_LISTING_OBJ) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
 	      -static-libgfortran -static-libquadmath -static-libgcc
 
 # =========================

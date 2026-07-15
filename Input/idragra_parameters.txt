@@ -71,7 +71,6 @@ land_db	= landuse_db.txt	# Located in landuse_path
 
 init_condition_file 	= initial_condition.txt # Located in soil_path; only required if needs_warmup = F
 wtable_file		= wtable.txt		# Located in wtable_path; only required if use_measured_wtable = T
-irr_meth_file_name 	= irrmethods.txt  	# Located in irrigation_methods_path
 no_crop 		= 0_empty_crop.tab 	# File that stores the parameters for baresoil (must always be read); located in the crops_path
 
 # Weather variables file names (located in weather_path)

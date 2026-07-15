@@ -53,7 +53,6 @@ type file_paths
     character(len=64) :: dtbls    ! Name of the decision tables file (located in wd)
 
     character(len=64) :: no_crop         ! Name of the "no crop" parameters file (e.g. 0_empty_crop.tab) (located in crop_fold)
-    character(len=64) :: irr_methods_list! Name of the file which lists individual irrigation methods filenames (located in irr_methods_fold)
     character(len=64) :: init_condition = '' ! Name of the initial condition file (located in soil_fold)
     character(len=64) :: co2_conc        ! Name of the co2 concentration file (located in weath_fold)
 
@@ -380,8 +379,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%temp_min
             case('windspeed', 'wind', 'wind_speed')
                 read(val, *, iostat=ios) pth%wind
-            case('irrmethfilename', 'irr_meth_file_name')
-                read(val, *, iostat=ios) pth%irr_methods_list
             case('nocrop', 'no_crop')
                 read(val, *, iostat=ios) pth%no_crop
             case('initconditionfile', 'init_condition_file')

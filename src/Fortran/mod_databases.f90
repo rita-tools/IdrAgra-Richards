@@ -1,5 +1,6 @@
 module mod_databases
-use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itop, ftop, &
+use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
+use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL, itoa, itop, ftop, &
                      & replace_char, replace_str, remove_rep_char, lower_case, split_into_tokens, &
                      & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i, positive
 use mod_logger, only: loge, logw, logi
@@ -131,6 +132,18 @@ type layer_info_for_HSG
     real(rk) :: k_sat
     real(rk) :: h_w_tab ! (mm; water table's seasonal high)
 end type
+
+interface
+    function list_irrigation_method_files(folder, folder_len, ids, names, max_files, name_len) &
+            bind(C, name='list_idragra_irrigation_methods') result(count)
+        import :: c_char, c_int
+        character(kind=c_char), intent(in) :: folder(*)
+        integer(c_int), value, intent(in) :: folder_len, max_files, name_len
+        integer(c_int), intent(out) :: ids(*)
+        character(kind=c_char), intent(out) :: names(*)
+        integer(c_int) :: count
+    end function list_irrigation_method_files
+end interface
 
 contains
 
@@ -453,83 +466,51 @@ end subroutine import_crop_db
 
 subroutine import_irr_db(db)
     type(irrigation_methods_database), allocatable, intent(out) :: db(:)
-    character(len=256) :: full_path, filename, method_path
-    character(len=256), allocatable :: filelist(:)
-    integer :: unit, ios, n_methods, i, idx, max_id, p
-    logical :: in_list
-    character(len=512) :: line
-    character(len=256) :: val, comment
-    character(len=32) :: label
+    integer, parameter :: max_files = 999, name_len = 256
+    character(kind=c_char) :: c_folder(1024), c_names(name_len, max_files)
+    integer(c_int) :: method_ids(max_files), n_methods
+    character(len=name_len) :: filename, method_path
+    integer :: i, j, idx, max_id
+    logical, allocatable :: seen(:)
 
-    full_path = trim(paths%irr_methods_fold) // trim(paths%irr_methods_list)
-    open(newunit=unit, file=full_path, status='old', action='read', iostat=ios)
-    if (ios /= 0) then
-        call loge("Couldn't open irrigation methods list file: "//trim(full_path))
+    c_folder = c_null_char
+    do i = 1, len_trim(paths%irr_methods_fold)
+        c_folder(i) = char(iachar(paths%irr_methods_fold(i:i)), kind=c_char)
+    end do
+    n_methods = list_irrigation_method_files(c_folder, int(len_trim(paths%irr_methods_fold), c_int), &
+                                             method_ids, c_names, max_files, name_len)
+    if (n_methods < 0) then
+        call loge('Could not list irrigation method files in '//trim(paths%irr_methods_fold)//'.')
         call pause_and_stop
     end if
 
-    ! Reads the names of irrigation method files and stores them in filelist()
-    in_list = .false.
-    n_methods = 0
-    allocate(filelist(99)) ! assume max 99 methods
-    do
-        read(unit, '(A)', iostat=ios) line
-        if (ios /= 0) exit
-        call parse_input_line(line, label, val, comment)
-        if (label == '' .or. label == paths%irr_methods_list) cycle
-        if (index(lower_case(label), 'list') > 0) then
-            in_list = .true.
-            cycle
-        end if
-        if (in_list) then
-            if (index(lower_case(label), 'endlist') > 0) exit
-            n_methods = n_methods + 1
-            filelist(n_methods) = label
-        end if
-    end do
-    close(unit)
     if (n_methods == 0) then
-        call logw("No irrigation method files found in the irrigation methods list file.")
+        call loge('No irrigation method files named <ID>_<name>.txt were found in '//&
+                 &trim(paths%irr_methods_fold)//'.')
         call pause_and_stop
     end if
 
-    ! 2. Find max id for allocation
-    max_id = -1
-    do i = 1, n_methods
-        filename = trim(filelist(i))
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) idx
-            if (ios == 0 .and. idx > max_id) max_id = idx
-        end if
-    end do
-    if (max_id < 1) then
-        call logw("No valid irrigation method IDs found in the irrigation methods list file.")
-        call pause_and_stop
-    end if
-
+    max_id = maxval(method_ids(:n_methods))
     allocate(db(max_id))
-    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
-    ! Reads each irrigation method file
+    allocate(seen(max_id))
+    db(:)%id = 0
+    seen = .false.
     do i = 1, n_methods
-        filename = trim(filelist(i))
-        if (filename == paths%irr_methods_list) cycle ! skips the list file
-        p = scan(filename, '_')
-        if (p > 1) then
-            read(filename(:p-1), *, iostat=ios) idx
-            if (ios == 0 .and. idx >= 1 .and. idx <= max_id) then
-                method_path = trim(paths%irr_methods_fold) // filename
-                call read_irr_method_file(method_path, db(idx))
-                db(idx)%id = idx
-            else
-                call loge("Invalid irrigation method file name: "//trim(filename))
-            end if
-        else
-            call loge("Irrigation method file name does not start with a number: "//trim(filename))
+        idx = method_ids(i)
+        filename = ''
+        do j = 1, name_len
+            if (c_names(j, i) == c_null_char) exit
+            filename(j:j) = achar(iachar(c_names(j, i)))
+        end do
+        if (seen(idx)) then
+            call loge('Multiple irrigation method files have ID '//itoa(idx)//'. IDs must be unique.')
+            call pause_and_stop
         end if
+        seen(idx) = .true.
+        method_path = trim(paths%irr_methods_fold)//trim(filename)
+        call read_irr_method_file(method_path, db(idx))
+        db(idx)%id = idx
     end do
-
-    deallocate(filelist)
 end subroutine import_irr_db
 
 subroutine read_irr_method_file(filename, irr)

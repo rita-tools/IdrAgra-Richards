@@ -539,13 +539,6 @@ def copy_crop_files(v2_root: Path, out_input: Path, warnings: List[str], add_roo
         write_text(dst / file.name, text)
 
 
-def parse_irrmethods_list(path: Path) -> List[str]:
-    if not path.exists():
-        return []
-    rows = parse_v2_table(path, start_token="list", end_token="endlist")
-    return [row[0] for row in rows if row]
-
-
 def remove_v2_only_irrigation_method_params(text: str) -> str:
     """Remove v2-only irrigation-method parameters that are no longer used by v3."""
     deprecated = {"min_a", "max_a", "min_b", "max_b"}
@@ -600,10 +593,13 @@ def copy_irrigation_methods(v2_root: Path, out_input: Path, geodata: Path, activ
         warnings.append(f"Irrigation methods folder not found: {src}")
         return
 
-    method_files = parse_irrmethods_list(src / "irrmethods.txt")
-    if not method_files:
-        method_files = [p.name for p in sorted(src.glob("*.txt")) if p.name.lower() != "irrmethods.txt"]
+    method_files = [
+        p.name
+        for p in sorted(src.glob("*.txt"))
+        if re.match(r"\s*\d+_", p.stem)
+    ]
 
+    written_ids: set[int] = set()
     for name in method_files:
         src_file = src / name
         if not src_file.exists():
@@ -611,17 +607,27 @@ def copy_irrigation_methods(v2_root: Path, out_input: Path, geodata: Path, activ
             continue
         text = read_text(src_file)
         text = remove_v2_only_irrigation_method_params(text)
+        id_match = re.search(r"^\s*id\s*=\s*(\d+)\b", text, flags=re.I | re.M)
+        name_match = re.match(r"\s*(\d+)", src_file.stem)
+        if id_match:
+            method_id = int(id_match.group(1))
+        elif name_match:
+            method_id = int(name_match.group(1))
+        else:
+            warnings.append(f"Cannot determine irrigation method ID: {src_file}")
+            continue
+        if method_id < 1 or method_id > 999:
+            warnings.append(f"Irrigation method ID must be between 1 and 999: {src_file}")
+            continue
+        if method_id in written_ids:
+            warnings.append(f"Duplicate irrigation method ID {method_id}: {src_file}")
+            continue
+        written_ids.add(method_id)
         # Do not promote v2 commented irrigation-efficiency notes into active v3 parameters.
         # Spatial application efficiency, when present, is written to Irrigation/appl_eff_by_year.txt.
-        write_text(dst / name, text)
-
-    # Keep the list consistent with the copied file names.
-    list_text = read_text(src / "irrmethods.txt") if (src / "irrmethods.txt").exists() else ""
-    if list_text:
-        write_text(dst / "irrmethods.txt", list_text)
-    else:
-        body = ["IrrMethNum = " + str(len(method_files)), "", "List ="] + method_files + ["EndList =", ""]
-        write_text(dst / "irrmethods.txt", "\n".join(body))
+        suffix = re.sub(r"^\s*\d+\s*[_-]*", "", src_file.stem).strip()
+        output_name = f"{method_id}_{suffix}.txt" if suffix else f"{method_id}.txt"
+        write_text(dst / output_name, text)
 
 
 def parse_landuse_rows(path: Path) -> List[Tuple[str, List[str]]]:
@@ -1089,6 +1095,30 @@ def compute_weather_weights(
     return weights_per_cell
 
 
+def _compress_weather_weights(
+    weights: List[Dict[int, float]],
+) -> Tuple[List[Tuple[Tuple[int, float], ...]], List[int]]:
+    """Deduplicate identical cell interpolation-weight combinations.
+
+    Large domains often contain many cells with exactly the same station
+    weights. Computing each unique combination once per day can substantially
+    reduce weather conversion time without changing the generated values.
+    """
+    unique: List[Tuple[Tuple[int, float], ...]] = []
+    index_by_signature: Dict[Tuple[Tuple[int, float], ...], int] = {}
+    cell_to_unique: List[int] = []
+
+    for weight_map in weights:
+        signature = tuple(sorted(weight_map.items()))
+        unique_index = index_by_signature.get(signature)
+        if unique_index is None:
+            unique_index = len(unique)
+            index_by_signature[signature] = unique_index
+            unique.append(signature)
+        cell_to_unique.append(unique_index)
+    return unique, cell_to_unique
+
+
 def write_weather_files(
     v2_root: Path,
     out_input: Path,
@@ -1097,7 +1127,16 @@ def write_weather_files(
     active_indices: List[int],
     domain_grid: AscGrid,
     warnings: List[str],
+    weather_decimals: int,
 ) -> Tuple[dt.date, dt.date, Dict[int, Station], List[Dict[int, float]]]:
+    """Spatialize station weather and stream all seven output files at once.
+
+    The previous implementation rebuilt a complete in-memory table and repeated
+    the date/cell/station interpolation loop separately for every weather
+    variable. This version performs the interpolation once per day for all
+    variables, reuses identical weight combinations, and writes rows directly
+    to buffered files.
+    """
     meteo_path = v2_root / norm_rel_path(params.get("MeteoPath", "meteodata"))
     station_list = v2_root / params.get("MeteoFileName", "weather_stations.dat")
     stations = parse_weather_stations(station_list, meteo_path)
@@ -1110,34 +1149,78 @@ def write_weather_files(
     progress(f"Using up to {n_nearest} nearest meteorological station(s) for weather interpolation")
     weights = compute_weather_weights(geodata, active_indices, domain_grid, stations, n_nearest, warnings)
 
-    variable_map = {
-        "temp_max.txt": "T_max",
-        "temp_min.txt": "T_min",
-        "rain.txt": "P_tot",
-        "hum_max.txt": "U_max",
-        "hum_min.txt": "U_min",
-        "wind.txt": "V_med",
-        "rad.txt": "RG_CORR",
-    }
+    variable_map = [
+        ("temp_max.txt", "T_max"),
+        ("temp_min.txt", "T_min"),
+        ("rain.txt", "P_tot"),
+        ("hum_max.txt", "U_max"),
+        ("hum_min.txt", "U_min"),
+        ("wind.txt", "V_med"),
+        ("rad.txt", "RG_CORR"),
+    ]
     out_dir = out_input / "Weather"
     out_dir.mkdir(parents=True, exist_ok=True)
-    header = ["Date"] + [f"cell{i+1}" for i in range(len(active_indices))]
-    for out_name, col in variable_map.items():
-        progress(f"Writing weather file {out_name} ({col})")
-        rows: List[List[object]] = [header]
-        for d in dates:
-            vals: List[object] = []
-            for wmap in weights:
-                value = 0.0
-                for sid, w in wmap.items():
-                    st = stations[sid]
-                    try:
-                        value += w * st.rows_by_date[d][col]
-                    except KeyError as exc:
-                        raise KeyError(f"Missing weather column/date {col}/{d} for station {sid}") from exc
-                vals.append(round(value, 6))
-            rows.append([d.isoformat()] + vals)
-        write_text(out_dir / out_name, "# generated from v2 station weather files\n" + format_delimited_table(rows) + "\n")
+
+    unique_weights, cell_to_unique = _compress_weather_weights(weights)
+    progress(
+        f"Weather interpolation uses {len(unique_weights)} unique weight combination(s) "
+        f"across {len(active_indices)} cell(s)"
+    )
+    progress(f"Weather values will be written with up to {weather_decimals} decimal place(s)")
+
+    header = "Date\t" + "\t".join(f"cell{i + 1}" for i in range(len(active_indices))) + "\n"
+    handles = []
+    try:
+        for out_name, col in variable_map:
+            progress(f"Opening weather file {out_name} ({col})")
+            handle = (out_dir / out_name).open("w", encoding="utf-8", newline="\n", buffering=1024 * 1024)
+            handle.write("# generated from v2 station weather files\n")
+            handle.write(header)
+            handles.append(handle)
+
+        total_days = len(dates)
+        report_every = max(1, total_days // 10)
+        columns = [col for _, col in variable_map]
+
+        for day_index, current_date in enumerate(dates, start=1):
+            # Resolve station dictionaries once for this date and convert each
+            # station row into a fixed tuple in output-variable order.
+            station_values: Dict[int, Tuple[float, ...]] = {}
+            for sid, station in stations.items():
+                try:
+                    day_row = station.rows_by_date[current_date]
+                    station_values[sid] = tuple(day_row[col] for col in columns)
+                except KeyError as exc:
+                    raise KeyError(
+                        f"Missing weather column/date {exc.args[0]}/{current_date} for station {sid}"
+                    ) from exc
+
+            # Calculate each distinct spatial interpolation only once.
+            interpolated: List[Tuple[float, ...]] = []
+            for signature in unique_weights:
+                sums = [0.0] * len(columns)
+                for sid, weight in signature:
+                    values = station_values[sid]
+                    for variable_index, station_value in enumerate(values):
+                        sums[variable_index] += weight * station_value
+                interpolated.append(tuple(round(value, weather_decimals) for value in sums))
+
+            # Build and stream one row to every weather file. Only the compact
+            # unique-result lookup is repeated for individual cells.
+            line_parts = [[current_date.isoformat()] for _ in variable_map]
+            for unique_index in cell_to_unique:
+                values = interpolated[unique_index]
+                for variable_index, value in enumerate(values):
+                    line_parts[variable_index].append(fmt_num(value))
+            for handle, parts in zip(handles, line_parts):
+                handle.write("\t".join(parts) + "\n")
+
+            if day_index == total_days or day_index % report_every == 0:
+                progress(f"Weather rows written: {day_index}/{total_days} days")
+    finally:
+        for handle in handles:
+            handle.close()
+
     return start, end, stations, weights
 
 
@@ -1684,7 +1767,6 @@ land_db	= landuse_db.txt	# Located in landuse_path
 
 init_condition_file 	= initial_condition.txt # Located in soil_path; only required if needs_warmup = F
 wtable_file		= wtable.txt		# Located in wtable_path; only required if use_measured_wtable = T
-irr_meth_file_name 	= irrmethods.txt  	# Located in irrigation_methods_path
 no_crop 		= 0_empty_crop.tab 	# File that stores the parameters for baresoil (must always be read); located in the crops_path
 
 ########## Output ##########
@@ -1802,7 +1884,7 @@ def convert(args: argparse.Namespace) -> int:
 
     progress("Spatializing weather station data to cells")
     start, end, stations, weather_weights = write_weather_files(
-        v2_root, out_input, params, geodata, active_indices, domain_grid, warnings
+        v2_root, out_input, params, geodata, active_indices, domain_grid, warnings, args.weather_decimals
     )
     progress("Writing CO2 data if available")
     co2_written = write_co2(v2_root, out_input, warnings)
@@ -1885,6 +1967,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--v3-executable",
         default="idragra_v3.exe",
         help="Executable name/path written into the generated v3 launcher BAT. Default: idragra_v3.exe.",
+    )
+    p.add_argument(
+        "--weather-decimals",
+        type=int,
+        default=3,
+        choices=range(0, 9),
+        metavar="N",
+        help=(
+            "Maximum decimal places written in spatial weather files (0-8). "
+            "Default: 3. This reduces text-file size; float32 alone would not."
+        ),
     )
     p.add_argument(
         "--no-add-root-distrib",
