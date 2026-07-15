@@ -36,8 +36,8 @@ subroutine calc_daily_irrigation(wind, hum_min, temp_avg, h_et0,                
     few = min(fe, fw) ! note that, here, fw refers to the day before
     p_raw = adjust_p(h_et0, kc_max, kc_b, c_id, few)
 
-    ! Leaves the subroutine if crop doesn't allow irrigation or simulating in no-irrigation mode
-    if (.not. crop_db(c_id)%is_irrig .or. opts%sim_mode == 0) then
+    ! Leaves the subroutine if the crop doesn't allow irrigation.
+    if (.not. crop_db(c_id)%is_irrig) then
         h_irr = 0._rk
         return
     end if

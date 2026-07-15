@@ -289,7 +289,7 @@ subroutine run_one_day(doy, year)
     call system_clock(cell_clock_start)
 
     ! Decides whether order of cell resolution matters and calls the appropriate subroutine for today
-    if (opts%sim_mode == 0 .or. .not. is_in_irrigation_season(year, doy) .or. .not. opts%use_water_availability) then
+    if (.not. is_in_irrigation_season(year, doy) .or. .not. opts%use_water_availability) then
         if (opts%simulate_control_cells_only) then
             call run_day_parallel_subset(d, doy, date, w_ts, c_ts, soil, cell, h_irr_day, opts%control_cells)
         else

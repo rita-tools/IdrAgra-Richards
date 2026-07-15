@@ -14,23 +14,15 @@ project_name = 		# Used to tag output files. If edited out or left blank, the na
 start_date = 2020-01-01
 end_date   = 2020-12-31
 
-# mode: type of simulation [0...4]
- 	# mode = 0 --> simulation without irrigation
- 	# mode = 1 --> simulation with irrigation, mode consumptions
- 	# mode = 2 --> simulation with irrigation, field capacity needs satisfaction
- 	# mode = 3 --> simulation with irrigation, fixed volumes
- 	# mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
-mode = 2
+# Start and end dates of the irrigation season. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
+irr_season_start = ****-04-21
+irr_season_end   = ****-08-10
 
 use_modflow_sim 	= F 	# If T, the watertable is updated daily using a dedicated Modflow simulation
 use_measured_wtable 	= F 	# If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
 use_water_availability 	= T 	# If T, irrigation is constrained by IU water availability from distribution network
 use_irrigation_turns 	= F 	# If T, irrigation is constrained by IU turns
 iu_flow_only_in_turn 	= T 	# If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
-
-# Start and end dates of the irrigation season. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
-irr_season_start = ****-04-21
-irr_season_end   = ****-08-10
 
 # IDs of control cells (some outputs are only printed for these cells). If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 control_cells			= 6 4
@@ -43,17 +35,17 @@ canopy_res_is_fixed = F	# If T, canopy resistance uses a fixed value (specify ca
 
 ########## Parameters ##########
 
-max_iterations     = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
-max_hour_splits   = 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
+max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
 				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
 iterations_converg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
 
-forecast_days	  = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
-kc_min		  = 0.175
-significant_rain   = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
-canopy_res	  = 70.039 	# [?] Canopy resistance value used if no CO2 concentration is specified.
+forecast_days = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
+kc_min = 0.175
+significant_rain = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
+canopy_res = 70.039		# [?] Canopy resistance value used if no CO2 concentration is specified.
 
-h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
+h_pond_max = 20			# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
 pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
 

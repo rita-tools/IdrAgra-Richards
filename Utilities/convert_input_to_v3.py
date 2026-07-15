@@ -1628,8 +1628,6 @@ project_name =
 start_date = {start.isoformat()}
 end_date   = {end.isoformat()}
 
-mode = {mode}
-
 use_modflow_sim = F
 use_measured_wtable = F
 use_water_availability = {use_water}
@@ -1650,53 +1648,58 @@ fixed_canopy_res = {fixed_canopy}
 
 ########## Parameters ##########
 
-max_iterations = 20
-max_hour_splits = 2
-iterations_converg = 0.0001
-forecast_days = 4
+max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
+				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
+iterations_converg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
+
+forecast_days = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min = 0.175
-significant_rain = 3
-canopy_resistance = 70
-h_pond_max = 20
-pond_excess_half_life = 1.0
-pond_drain_slope_factor = 10.0
+significant_rain = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
+canopy_res = 70.039		# [?] Canopy resistance value used if no CO2 concentration is specified.
+
+h_pond_max = 20			# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
+pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
+pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
 
 ########## Input files ##########
+# Note: paths containing spaces (e.g. Input\\a folder\\a file) are ammissible, but must be enclosed in quotes (e.g. "Input\\a folder\\a file")
 
-weather_path = Input\\Weather\\
-soil_path = Input\\Soil\\
-landuse_path = Input\\Landuse\\
-irrigation_methods_path = Input\\Irrigation\\Methods\\
-distribution_network_path = "Input\\Irrigation\\Distribution network\\"
-irrigation_turns_path = Input\\Irrigation\\Turn\\
-crops_path = Input\\Crop\\
+# Paths to specific files
+cell_info       = Input\\cell_info.txt
+decision_table 	= Input\\decision_table.txt
 
-wtable_path = Input\\
-wtable_file = wtable.txt
+# Paths to the main input folders
+weather_path		= Input\\Weather\\
+soil_path		= Input\\Soil\\
+landuse_path		= Input\\Landuse\\
+irrigation_methods_path	= Input\\Irrigation\\Methods\\
+distrib_network_path	= "Input\\Irrigation\\Distribution network\\"
+irrigation_turns_path	= Input\\Irrigation\\Turn\\
+crops_path		= Input\\Crop\\
+wtable_path		= Input\\	# Only required if use_measured_wtable = T
 
-soil_db = soil_db.txt
-land_db = Landuse_db.txt
-cell_info = Input\\cell_info.txt
+soil_db	= soil_db.txt		# Located in soil_path
+land_db	= landuse_db.txt	# Located in landuse_path
 
-max_hum = hum_max.txt
-min_hum = hum_min.txt
-max_temp = temp_max.txt
-min_temp = temp_min.txt
-rain = rain.txt
-radiation = rad.txt
-wind_speed = wind.txt
-co2_conc = CO2_conc.txt
-
-decision_tables = Input\\Decision_table.txt
-irr_meth_file_name = irrmethods.txt
-no_crop = 0_empty_crop.tab
+init_condition_file 	= initial_condition.txt # Located in soil_path; only required if needs_warmup = F
+wtable_file		= wtable.txt		# Located in wtable_path; only required if use_measured_wtable = T
+irr_meth_file_name 	= irrmethods.txt  	# Located in irrigation_methods_path
+no_crop 		= 0_empty_crop.tab 	# File that stores the parameters for baresoil (must always be read); located in the crops_path
 
 ########## Output ##########
 
-time_step = {output_timestep}
-output_path = Output\\
-csv_separator = ;
-print_warmup = F
+time_step = {output_timestep}	# period covered by each row in spatial output files. [daily, weekly, monthly, yearly, or an interval like 10d]
+output_path = Output\\ 	# Path to the output folder
+csv_separator = ;	# character to use as separator in .csv files (i.e. usually "," or ";")
+print_warmup = F	# wheter to produce output files during the warmup period [T/F]
+
+# Which spatial outputs to write (F = file is not written)
+print_et0 = 		T
+print_irrigation = 	T
+print_transp_act = 	T
+print_transp_pot = 	T
+print_evap = 		T
 """
     write_text(out_input / params_filename, text)
 

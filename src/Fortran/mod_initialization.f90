@@ -106,7 +106,7 @@ subroutine import_cell_info(cells, default_wtable_z)
         cells(cell_id)%slope = slope
         cells(cell_id)%latitude = latitude
         cells(cell_id)%altitude = altitude
-        cells(cell_id)%irr_method = merge(irr_method, 0, opts%sim_mode /= 0)
+        cells(cell_id)%irr_method = irr_method
         cells(cell_id)%area_m2 = area_m2
         cells(cell_id)%wtable_z = default_wtable_z
 
@@ -121,12 +121,10 @@ subroutine import_cell_info(cells, default_wtable_z)
                         &', which is not present in the landuse database.', cell=cell_id)
                 call pause_and_stop
             end if
-            if (opts%sim_mode /= 0) then
-                if (all(irr_db(:)%id /= irr_method)) then
-                    call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
-                            &', which is not present in the irrigation database.', cell=cell_id)
-                    call pause_and_stop
-                end if
+            if (all(irr_db(:)%id /= irr_method)) then
+                call loge('Invalid reference to irrigation method with ID '//itop(irr_method)//&
+                        &', which is not present in the irrigation database.', cell=cell_id)
+                call pause_and_stop
             end if
         end if
     end do
@@ -135,10 +133,8 @@ subroutine import_cell_info(cells, default_wtable_z)
     ! Deals with information that might change over the simulation years: landuse and irrigation method
     call initialize_yearly_cell_info(cells)
     call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_landuse_by_year.txt'), 'landuse')
-    if (opts%sim_mode /= 0) then
-        call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_irr_method_by_year.txt'), 'irrigation')
-        call import_yearly_appl_eff(cells, irrigation_folder_file('appl_eff_by_year.txt'))
-    end if
+    call import_yearly_cell_info(cells, path_to_sibiling_file(paths%cell_info, 'cell_irr_method_by_year.txt'), 'irrigation')
+    call import_yearly_appl_eff(cells, irrigation_folder_file('appl_eff_by_year.txt'))
     call switch_yearly_cell_info(cells, opts%start_date%year)
 
     if (any(opts%control_cells > size(cells))) then

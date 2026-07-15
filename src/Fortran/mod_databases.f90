@@ -4,7 +4,7 @@ use mod_utility, only: no_value, rk, resize_1d_array, fillMissingK, fillMissingL
                      & parse_input_line, pause_and_stop, open_input_file, assign_value, ftoa, no_value_i, positive
 use mod_logger, only: loge, logw, logi
 use mod_spacetime, only: date_type
-use mod_settings, only: paths, opts, arg, pars
+use mod_settings, only: paths, arg, pars
 implicit none
 private
 public :: soil_db, crop_db, irr_db, land_db, read_crop_file, crop_properties_database, import_databases, &
@@ -165,15 +165,11 @@ subroutine import_databases()
     if (.not. crop_db(0)%is_irrig) call logw("Due to 0_empty_crop.tab having Irrigation = 0, decision tables for irrigation"//&
                                             &" won't be able to trigger irrigation outside a crop's growing period.")
 
-    ! Import irrigation database (if irrigation is needed)
-    if (opts%sim_mode /= 0) then
-        call import_irr_db(irr_db)
-        db_entries = count(irr_db(:)%id > 0)
-        call logi("Imported parameters for"//itop(db_entries)//"irrigation methods")
-        call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
-    else
-        allocate(irr_db(0:0)) ! Safeguard; together with default db parameters this keeps the simulation safe in mode 0 even if it encounters irr_db checks
-    end if
+    ! Import irrigation database
+    call import_irr_db(irr_db)
+    db_entries = count(irr_db(:)%id > 0)
+    call logi("Imported parameters for"//itop(db_entries)//"irrigation methods")
+    call warn_abt_missing_ids(size(irr_db), db_entries, "irrigation methods")
 end subroutine import_databases
 
 subroutine warn_abt_low_kc_b()

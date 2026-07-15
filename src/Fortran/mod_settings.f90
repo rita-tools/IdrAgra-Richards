@@ -65,7 +65,6 @@ type(file_paths) :: paths           !GLOBAL VARIABLE!
 type simulation_options
     ! read in input
     character(len=64) :: proj_name = ''     ! name of the project
-    integer :: sim_mode                     ! 0 = no irrigation, 1 = need mode, 4 = scheduled irrigation. Other modes are yet to be implemented.
     type(date_type) :: start_date, end_date      ! simulation start and end dates
     type(date_type) :: irr_s_start, irr_s_end    ! irrigation season start and end dates todo: should depend on irrigation method? Or maybe on irrigation unit?
     integer, allocatable :: control_cells(:)! IDs of control cells. Additional outputs are printed for these cells.
@@ -247,7 +246,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
 
             ! ########## Options ##########
             case('mode')
-                call assign_value(val, opt%sim_mode)
+                call logw('Ignoring obsolete setting "mode" at line '//trim(itoa(line_n))// &
+                        & ' in '//trim(filename)//'. Irrigation is controlled by the decision table.')
             case('needs_modflow_sim', 'use_modflow', 'use_modflow_sim')
                 call assign_value(val, opt%needs_modflow_sim)
             case('use_measured_wtable')
@@ -280,13 +280,6 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 opt%separator = val(1:1) ! <-- safer option for a single character
             case('timestep', 'time_step')
                 call parse_output_timestep_setting(val, opt, filename, line_n)
-            case('output_every_days', 'outputeverydays', 'output_interval_days', 'outputintervaldays')
-                call assign_value(val, opt%output_every_days)
-                if (opt%output_every_days < 1) then
-                    call loge('output_every_days must be >= 1.')
-                    call pause_and_stop
-                end if
-                opt%time_step = 'custom'
             case('print_spatial_et0', 'print_et0')
                 call assign_value(val, opt%print_spatial_et0)
             case('print_spatial_irrigation', 'print_irrigation')
