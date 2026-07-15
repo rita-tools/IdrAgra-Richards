@@ -418,6 +418,7 @@ subroutine import_crop_db(crop_file_names, db)
     end if
 
     allocate(db(0:max_id))
+    db(:)%id = 0 ! Initialize all ids as 0 so that only actual entries have id /= 0
 
     ! Read each crop file and fill db(id)
     do i = 1, size(crop_file_names)
@@ -446,7 +447,7 @@ subroutine import_crop_db(crop_file_names, db)
 
     ! Ensure each CN class value is within the expected range (1-9)
     do i = 0, max_id
-        if (db(i)%cn_class < 1 .or. db(i)%cn_class > 9) then
+        if (db(i)%id /= 0 .and. (db(i)%cn_class < 1 .or. db(i)%cn_class > 9)) then
             call logw('Crop ID '//itop(i)//' has an invalid CN class value: '//itop(db(i)%cn_class)//&
                     &'. It should be between 1 and 9. It will be set to 1 (bare soil) for this simulation.')
             db(i)%cn_class = 1

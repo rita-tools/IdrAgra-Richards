@@ -140,6 +140,8 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
     split_level = 0
     hr_fracs = 1
+    if (h_inf_pot > 0._rk) split_level = min(2, pars%max_hr_splits) ! Tentative: enforce a fine timestep during infiltration events
+                                                                    ! Finer time-steps can give different (more correct) results even if a coarser solution would have been acceptable.
     try_fr: do while (split_level <= pars%max_hr_splits)
 
         hr_fracs = 2**split_level

@@ -9,7 +9,6 @@ private
 public :: read_user_options, opts, pars, paths, print_arguments_help, look_for_command_arguments, arg, is_control_cell
 
 type parameters
-    real(rk) :: cell_size_m2    ! Global cell size in m2
     real(rk) :: kc_min          ! FAO recommends between 0.15 and 0.20. Could be set equal to kc_ini for each crop (crop_db).
     real(rk) :: signif_rain     ! FAO56 recommends 3-4 mm
     real(rk) :: canopy_res_fixd ! Canopy resistance value used if is_canopy_res_fixed
@@ -83,7 +82,6 @@ type simulation_options
     logical :: use_water_availability = .false. ! if .true., irrigation is constrained by IU water availability (distribution network).
     logical :: use_irrigation_turns = .false.   ! if .true., irrigation is constrained by IU turn calendars.
     logical :: iu_flow_only_in_turn = .true.    ! if .true., network flow cannot pass through out-of-turn IUs (flow is redistributed to sibling nodes).
-    character(len=16) :: print_cell_balance_files = 'none' ! 'control' or 'none' - whether control-cell balance files are printed
     logical :: print_spatial_et0 = .true.       ! if .true., prints et0.csv with one row per output period and one column per cell.
     logical :: print_spatial_irrigation = .true.
     logical :: print_spatial_transpiration_actual = .true.
@@ -270,17 +268,17 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 irr_start_string = trim(val)
             case('endirrseason', 'irr_season_end')
                 irr_end_string = trim(val)
-            case('controlcells')
+            case('controlcells', 'control_cells')
                 call count_string_elements(val, n_contr_cells)
                 allocate(opt%control_cells(n_contr_cells))
                 read (val, *, iostat=ios) opt%control_cells
             case('simulate_control_cells_only', 'control_cells_only')
                 call assign_value(val, opt%simulate_control_cells_only)
-            case('projectname')
+            case('projectname', 'project_name')
                 read(val, *, iostat=ios) opt%proj_name
-            case('csvseparator')
+            case('csvseparator', 'csv_separator')
                 opt%separator = val(1:1) ! <-- safer option for a single character
-            case('timestep')
+            case('timestep', 'time_step')
                 call parse_output_timestep_setting(val, opt, filename, line_n)
             case('output_every_days', 'outputeverydays', 'output_interval_days', 'outputintervaldays')
                 call assign_value(val, opt%output_every_days)
@@ -299,49 +297,31 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%print_spatial_transpiration_potential)
             case('print_spatial_evaporation', 'print_evap')
                 call assign_value(val, opt%print_spatial_evaporation)
-            case('print_cell_balance_files')
-                read(val, *, iostat=ios) opts%print_cell_balance_files
-                if (opts%print_cell_balance_files /= 'all' .and. &
-                  & opts%print_cell_balance_files /= 'control' .and. &
-                  & opts%print_cell_balance_files /= 'none') then
-                    call loge("Unrecognized print_cell_balance_files setting. Doublecheck idragra_parameters.txt. &
-                            & Valid values are 'control' and 'none'")
-                    call pause_and_stop
-                end if
-                if (opts%print_cell_balance_files == 'all') then
-                    call logw('print_cell_balance_files = all is obsolete; only control-cell balance files will be generated.')
-                    opts%print_cell_balance_files = 'control'
-                end if
-            case('print_full_balance_file')
-                call logw('Ignoring obsolete setting "print_full_balance_file" at line '//trim(itoa(line_n))// &
-                        & ' in '//trim(filename)//'. full_balance.csv is no longer generated.')
-            case('needswarmup')
+            case('needswarmup', 'needs_warmup')
                 call assign_value(val, opt%needs_warmup)
-            case('warmupyears')
+            case('warmupyears', 'warmup_years')
                 if (.not. opt%needs_warmup) cycle ! keeps warmup_years = 0
                 call assign_value(val, opt%warmup_years)
             case('printwarmup', 'print_warmup')
                 call assign_value(val, opt%print_warmup)
-            case('fixedcanopyres')
+            case('fixedcanopyres', 'fixed_canopy_res', 'canopy_res_is_fixed', 'is_canopy_res_fixed')
                 call assign_value(val, opt%is_canopy_res_fixed)
             case('use_weighted_k')
                 call assign_value(val, opt%use_weighted_k)
 
             ! ########## Parameters ##########)
-            case('maxiterations')
+            case('maxiterations', 'max_iterations')
                 call assign_value(val, par%n_iterations)
-            case('iterationsconverg')
+            case('iterationsconverg', 'iterations_converg')
                 call assign_value(val, par%h_converg)
-            case('forecastdays')
+            case('forecastdays', 'forecast_days')
                 call assign_value(val, par%fc_days)
-            case('kc_min')
+            case('kc_min', 'k_cmin', 'kcmin', 'k_c_min')
                 call assign_value(val, par%kc_min)
-            case('significantrain')
+            case('significantrain', 'significant_rain')
                 call assign_value(val, par%signif_rain)
-            case('canopyresistance')
+            case('canopyresistance', 'canopy_resistance', 'canopy_res', 'canopy_res_fixed')
                 call assign_value(val, par%canopy_res_fixd)
-            case('cell_size', 'cellsize_m2', 'cell_size_m2')
-                call assign_value(val, par%cell_size_m2)
             case('max_hour_splits', 'max_hr_splits', 'max_time_splits', 'max_timestep_splits', 'max_hour_halvings')
                 call assign_value(val, par%max_hr_splits)
             case('max_line_search_attempts', 'max_damping_attempts', 'line_search_attempts', 'damping_attempts')
@@ -360,37 +340,37 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%psi_sat_smoothing_mm)
 
             ! ########## Paths ##########
-            case('outputpath')
+            case('outputpath', 'output_path')
                 read(val, *, iostat=ios) pth%out_fold
                 pth%out_fold = replace_str(pth%out_fold, "\\", delimiter)
-            case('soilpath')
+            case('soilpath', 'soil_path')
                 read(val, *, iostat=ios) pth%soil_fold
                 pth%soil_fold = replace_str(pth%soil_fold, "\\", delimiter)
-            case('croppath','cropspath')
+            case('croppath', 'cropspath', 'crop_path', 'crops_path')
                 read(val, *, iostat=ios) pth%crop_fold
                 pth%crop_fold = replace_str(pth%crop_fold, "\\", delimiter)
             case('irrigationmethodspath', 'irrmethodspath', 'irrigation_methods_path', 'irr_methods_path')
                 read(val, *, iostat=ios) pth%irr_methods_fold
                 pth%irr_methods_fold = replace_str(pth%irr_methods_fold, "\\", delimiter)
             case('distributionnetworkpath', 'networkpath', 'distribnetworkpath', 'distrib_network_path', &
-               & 'irrigationnetworkpath', 'irrigation_network_path')
+               & 'irrigationnetworkpath', 'irrigation_network_path', 'distribution_network_path')
                 read(val, *, iostat=ios) pth%irr_network_fold
                 pth%irr_network_fold = replace_str(pth%irr_network_fold, "\\", delimiter)
             case('irrigationturnspath', 'irrturnspath', 'turnspath', 'irrigation_turns_path', 'irr_turns_path', &
                & 'unitspath', 'irrigationunitspath', 'irrigation_units_path')
                 read(val, *, iostat=ios) pth%irr_turns_fold
                 pth%irr_turns_fold = replace_str(pth%irr_turns_fold, "\\", delimiter)
-            case('landusepath')
+            case('landusepath', 'landuse_path')
                 read(val, *, iostat=ios) pth%land_fold
                 pth%land_fold = replace_str(pth%land_fold, "\\", delimiter)
-            case('weatherpath')
+            case('weatherpath', 'weather_path')
                 read(val, *, iostat=ios) pth%weath_fold
                 pth%weath_fold = replace_str(pth%weath_fold, "\\", delimiter)
-            case('soildb')
+            case('soildb', 'soil_db')
                 read(val, *, iostat=ios) pth%soil_db
-            case('landdb')
+            case('landdb', 'land_db')
                 read(val, *, iostat=ios) pth%land_db
-            case('cellinfo')
+            case('cellinfo', 'cell_info')
                 read(val, *, iostat=ios) pth%cell_info
                 pth%cell_info = replace_str(pth%cell_info, "\\", delimiter)
             case('maxhumidity', 'max_hum')
@@ -407,15 +387,15 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 read(val, *, iostat=ios) pth%temp_min
             case('windspeed', 'wind', 'wind_speed')
                 read(val, *, iostat=ios) pth%wind
-            case('irrmethfilename')
+            case('irrmethfilename', 'irr_meth_file_name')
                 read(val, *, iostat=ios) pth%irr_methods_list
-            case('nocrop')
+            case('nocrop', 'no_crop')
                 read(val, *, iostat=ios) pth%no_crop
-            case('initconditionfile')
+            case('initconditionfile', 'init_condition_file')
                 read(val, *, iostat=ios) pth%init_condition
             case('co2concfile', 'co2_conc_file', 'co2_conc')
                 read(val, *, iostat=ios) pth%co2_conc
-            case('decisiontables')
+            case('decisiontables', 'decision_tables', 'decision_table')
                 read(val, *, iostat=ios) pth%dtbls
                 pth%dtbls = replace_str(pth%dtbls, "\\", delimiter)
             case('wtable_path', 'wtablepath')

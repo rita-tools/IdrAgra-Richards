@@ -343,7 +343,7 @@ subroutine gather_output_info(cell_i, files_list, network_links)
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
         end do
-        if (is_control_cell(c) .and. trim(opts%print_cell_balance_files) /= "none") then
+        if (is_control_cell(c)) then
             call append_output_file_info(files_list, name, cols, is_essential=.true., subfolder=control_output_folder)
         end if
 

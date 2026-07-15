@@ -380,7 +380,7 @@ def doy_to_v3_month_day(doy: int, start: dt.date, end: dt.date) -> str:
 
 
 def output_timestep_from_v2(params: Dict[str, str]) -> str:
-    """Convert the v2 periodic-output settings to the v3 TimeStep token.
+    """Convert the v2 periodic-output settings to the v3 time_step token.
 
     v2 MonthlyFlag=T means monthly output. With MonthlyFlag=F, DeltaDate
     gives the interval in days. v3 has named tokens for 1 and 7 days, and
@@ -990,7 +990,7 @@ def build_control_cell_mapping(
     if failed:
         warnings.append(f"{failed} v2 control-cell entry/entries could not be mapped to active domain.asc cells")
     if rows and not mapped_ids:
-        warnings.append("v2 cells.txt contains control-cell entries, but none were mapped; v3 ControlCells will be empty")
+        warnings.append("v2 cells.txt contains control-cell entries, but none were mapped; v3 control_cells will be empty")
     return mapped_ids, mapping_rows
 
 def grid_values(path: Optional[Path], active_indices: List[int], default, cast=None) -> List:
@@ -1144,7 +1144,7 @@ def write_weather_files(
 def write_co2(v2_root: Path, out_input: Path, warnings: List[str]) -> bool:
     src = v2_root / "CO2_conc.dat"
     if not src.exists():
-        warnings.append("CO2_conc.dat not found; FixedCanopyRes will be enabled in the main file")
+        warnings.append("CO2_conc.dat not found; fixed_canopy_res will be enabled in the main file")
         return False
     rows: List[Tuple[str, str]] = []
     for raw in read_text(src).splitlines():
@@ -1585,7 +1585,7 @@ def write_decision_table(out_input: Path, mode: int) -> None:
     elif mode in (1, 3):
         rows.append(["'Irrigate'", "'h_method'", "'-'", "'-'", "'>= irr_start AND <= irr_end'", "'-'", "'-'", "'-'", "'-'", "'< t_trigger'", "'-'", "'-'", "'-'"])
     elif mode == 4:
-        extra_lines.append("# Mode 4 uses fixed irrigation applications; copy/check the v2 irrigation-event file manually if it is not in the output.")
+        extra_lines.append("# mode 4 uses fixed irrigation applications; copy/check the v2 irrigation-event file manually if it is not in the output.")
     text = "# generated from v2 default IdrAgra behavior\n" + format_table(rows) + "\n"
     if extra_lines:
         text += "\n" + "\n".join(extra_lines) + "\n"
@@ -1615,11 +1615,6 @@ def write_main_parameters(
     use_water = "T" if mode == 1 else "F"
     use_turns = "T" if mode == 1 else "F"
 
-    # v3 still has a global cell_size. Use average cell area when available.
-    area_vals = grid_values(geodata / "shapearea.asc", active_indices, None)
-    numeric_areas = [a for a in area_vals if isinstance(a, (int, float)) and a is not None and not math.isnan(a)]
-    cell_size = sum(numeric_areas) / len(numeric_areas) if numeric_areas else 10000
-
     control = " ".join(control_cells)
     fixed_canopy = "F" if co2_written else "T"
     output_timestep = output_timestep_from_v2(params)
@@ -1629,11 +1624,11 @@ def write_main_parameters(
 
 ########## Settings ##########
 
-ProjectName =
-StartDate = {start.isoformat()}
-EndDate   = {end.isoformat()}
+project_name =
+start_date = {start.isoformat()}
+end_date   = {end.isoformat()}
 
-Mode = {mode}
+mode = {mode}
 
 use_modflow_sim = F
 use_measured_wtable = F
@@ -1641,47 +1636,47 @@ use_water_availability = {use_water}
 use_irrigation_turns = {use_turns}
 iu_flow_only_in_turn = T
 
-StartIrrSeason = {start_irr}
-EndIrrSeason   = {end_irr}
+irr_season_start = {start_irr}
+irr_season_end   = {end_irr}
 
-ControlCells = {control}
+control_cells = {control}
+simulate_control_cells_only = F
 
-NeedsWarmup = {needs_warmup}
-WarmupYears = 1
-InitConditionFile = {init_file}
+needs_warmup = {needs_warmup}
+warmup_years = 1
+init_condition_file = {init_file}
 
-FixedCanopyres = {fixed_canopy}
+fixed_canopy_res = {fixed_canopy}
 
 ########## Parameters ##########
 
-cell_size = {fmt_num(cell_size)}
-MaxIterations = 20
+max_iterations = 20
 max_hour_splits = 2
-IterationsConverg = 0.0001
-ForecastDays = 4
+iterations_converg = 0.0001
+forecast_days = 4
 kc_min = 0.175
-significantRain = 3
-CanopyResistance = 70
+significant_rain = 3
+canopy_resistance = 70
 h_pond_max = 20
 pond_excess_half_life = 1.0
 pond_drain_slope_factor = 10.0
 
 ########## Input files ##########
 
-WeatherPath = Input\\Weather\\
-SoilPath = Input\\Soil\\
-LandusePath = Input\\Landuse\\
-IrrigationMethodsPath = Input\\Irrigation\\Methods\\
-DistributionNetworkPath = "Input\\Irrigation\\Distribution network\\"
-IrrigationTurnsPath = Input\\Irrigation\\Turn\\
-CropsPath = Input\\Crop\\
+weather_path = Input\\Weather\\
+soil_path = Input\\Soil\\
+landuse_path = Input\\Landuse\\
+irrigation_methods_path = Input\\Irrigation\\Methods\\
+distribution_network_path = "Input\\Irrigation\\Distribution network\\"
+irrigation_turns_path = Input\\Irrigation\\Turn\\
+crops_path = Input\\Crop\\
 
 wtable_path = Input\\
-Wtable_file = wtable.txt
+wtable_file = wtable.txt
 
-SoilDB = soil_db.txt
-LandDB = Landuse_db.txt
-CellInfo = Input\\cell_info.txt
+soil_db = soil_db.txt
+land_db = Landuse_db.txt
+cell_info = Input\\cell_info.txt
 
 max_hum = hum_max.txt
 min_hum = hum_min.txt
@@ -1690,18 +1685,17 @@ min_temp = temp_min.txt
 rain = rain.txt
 radiation = rad.txt
 wind_speed = wind.txt
-CO2_conc = CO2_conc.txt
+co2_conc = CO2_conc.txt
 
-DecisionTables = Input\\Decision_table.txt
-IrrMethFileName = irrmethods.txt
-NoCrop = 0_empty_crop.tab
+decision_tables = Input\\Decision_table.txt
+irr_meth_file_name = irrmethods.txt
+no_crop = 0_empty_crop.tab
 
 ########## Output ##########
 
-TimeStep = {output_timestep}
-OutputPath = Output\\
-csvSeparator = ;
-print_cell_balance_files = control
+time_step = {output_timestep}
+output_path = Output\\
+csv_separator = ;
 print_warmup = F
 """
     write_text(out_input / params_filename, text)
@@ -1853,7 +1847,7 @@ def convert(args: argparse.Namespace) -> int:
         f"yearly irrigation-method override years: {' '.join(map(str, yearly_overrides.get('irr_method', []))) or 'none'}",
         f"yearly application-efficiency override years: {' '.join(map(str, yearly_overrides.get('appl_eff', []))) or 'none'}",
         "",
-        "Control cell mapping (v2 cells.txt -> v3 ControlCells):",
+        "Control cell mapping (v2 cells.txt -> v3 control_cells):",
         control_mapping_text,
         "",
     ]

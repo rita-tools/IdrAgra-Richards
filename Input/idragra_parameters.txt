@@ -8,130 +8,96 @@
 
 ########## Settings ##########
 
-#ProjectName: used to tag output files. If edited out or left blank, the name of the working folder is used instead.
-ProjectName =
+project_name = 		# Used to tag output files. If edited out or left blank, the name of the working folder is used instead.
 
-# start_date: simulation start day. Format according to ISO 8601 [yyyy-mm-dd].
+# Start and end date of the simulation. Format according to ISO 8601 [yyyy-mm-dd].
 start_date = 2020-01-01
-# end_date: simulation end date. Format according to ISO 8601 [yyyy-mm-dd].
 end_date   = 2020-12-31
 
-# Mode: type of simulation [0...4]
- 	# Mode = 0 --> simulation without irrigation
- 	# Mode = 1 --> simulation with irrigation, mode consumptions
- 	# Mode = 2 --> simulation with irrigation, field capacity needs satisfaction
- 	# Mode = 3 --> simulation with irrigation, fixed volumes
- 	# Mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
-Mode = 2
+# mode: type of simulation [0...4]
+ 	# mode = 0 --> simulation without irrigation
+ 	# mode = 1 --> simulation with irrigation, mode consumptions
+ 	# mode = 2 --> simulation with irrigation, field capacity needs satisfaction
+ 	# mode = 3 --> simulation with irrigation, fixed volumes
+ 	# mode = 4 --> fixed irrigation applications, data and volumes are specified in a file
+mode = 2
 
-use_modflow_sim = F 	 # If T, the watertable is updated daily using a dedicated Modflow simulation
-use_measured_wtable = F  # If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
-use_water_availability = T # If T, irrigation is constrained by IU water availability from distribution network
-use_irrigation_turns = F   # If T, irrigation is constrained by IU turns
-iu_flow_only_in_turn = T    # If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
+use_modflow_sim 	= F 	# If T, the watertable is updated daily using a dedicated Modflow simulation
+use_measured_wtable 	= F 	# If T, uses measured water table data instead of relying on Modflow (use_modflow_sim needs to be F)
+use_water_availability 	= T 	# If T, irrigation is constrained by IU water availability from distribution network
+use_irrigation_turns 	= F 	# If T, irrigation is constrained by IU turns
+iu_flow_only_in_turn 	= T 	# If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
 
-# irr_season_start: irrigation season start. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
+# Start and end dates of the irrigation season. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
 irr_season_start = ****-04-21
-# irr_season_end: irrigation season end. Use yyyy-mm-dd for an absolute season, or ****-mm-dd/mm-dd for recurring yearly seasons.
 irr_season_end   = ****-08-10
 
-# ControlCells: IDs of control cells - additional outputs are printed for these cells.
-# 		If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
-ControlCells = 6 4
-# Standalone-only shortcut: solve only the control cells. Spatial outputs are disabled when enabled.
-simulate_control_cells_only = F
+# IDs of control cells (some outputs are only printed for these cells). If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
+control_cells			= 6 4
+simulate_control_cells_only 	= F	# If T, only control cells are simulated. Useful for quick debugging; not compatible with modflow coupling
 
-# NeedsWarmup: switch, generate initial soil moisture condition by warmup or read file [T F] (T=true, F= false)
- 	# NeedsWarmup = T --> internally generated initial moisture condition by running a warmup period
- 	# NeedsWarmup = F --> initial moisture condition read from external file
-NeedsWarmup = T
-
- 	# if T, specify:
- 	# WarmupYears: number of full years to run before the actual start of the simulation.
- 	#	       Warmup years use the first year's weather and other data, copied.
- 	WarmupYears = 1
-
- 	# if F, specify:
- 	# InitConditionFile: Name of the file which stores the initial moisture condition for each cell.
- 	#		     Located in the SoilPath directory.
- 	#		     If left blank, all soil layers are set to field capacity.
- 	InitConditionFile = initial_condition.txt
-
-FixedCanopyRes: switch, choose how to set the canopy resistance parameter [T/F]
- 	# FixedCanopyRes = T --> use a fixed value for canopy resistance (specify parameter below)
-	# FixedCanopyRes = F --> calculate yearly based on co2 concentration (specify file below)
-FixedCanopyres = F
+needs_warmup = T	# Affects initial soil moisture. If T, runs a warmup period (specify warmup_years); else uses a pre-defined moisture (specify init_condition_file) 
+warmup_years = 1	# [yrs] Lenght of the warmup period. Warmup years use the first year's data, copied.
+ 
+canopy_res_is_fixed = F	# If T, canopy resistance uses a fixed value (specify canopy_res); else calculates it based on yearly CO2 concentration (specify co2_conc file)
 
 ########## Parameters ##########
 
-cell_size	  = 10000	# [m2] surface area of each cell. Eventually the model will allow the simulation of differently-sized fields.
-
-MaxIterations     = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_iterations     = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
 max_hour_splits   = 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
 				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
-IterationsConverg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
+iterations_converg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
 
-ForecastDays	  = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
+forecast_days	  = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min		  = 0.175
-significantRain   = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
-CanopyResistance  = 70.039 	# [?] This value used if no CO2 concentration is specified.
-h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage.
-				# This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
+significant_rain   = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
+canopy_res	  = 70.039 	# [?] Canopy resistance value used if no CO2 concentration is specified.
+
+h_pond_max        = 20		# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
 pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
 
 ########## Input files ##########
-
 # Note: paths containing spaces (e.g. Input\\a folder\\a file) are ammissible, but must be enclosed in quotes (e.g. "Input\\a folder\\a file")
 
-# Input folders' paths
-WeatherPath    = Input\\Weather\\
-SoilPath       = Input\\Soil\\
-LandusePath    = Input\\Landuse\\
-IrrigationMethodsPath      = Input\\Irrigation\\Methods\\
-DistributionNetworkPath   = "Input\\Irrigation\\Distribution network\\"
-IrrigationTurnsPath       = Input\\Irrigation\\Turn\\
-CropsPath      = Input\\Crop\\
+# Paths to specific files
+cell_info       = Input\\cell_info.txt
+decision_table 	= Input\\decision_table.txt
 
-wtable_path    = Input\\                # required if use_measured_wtable = T
-Wtable_file    = wtable.txt		# required if use_measured_wtable = T
+# Paths to the main input folders
+weather_path		= Input\\Weather\\
+soil_path		= Input\\Soil\\
+landuse_path		= Input\\Landuse\\
+irrigation_methods_path	= Input\\Irrigation\\Methods\\
+distrib_network_path	= "Input\\Irrigation\\Distribution network\\"
+irrigation_turns_path	= Input\\Irrigation\\Turn\\
+crops_path		= Input\\Crop\\
+wtable_path		= Input\\	# Only required if use_measured_wtable = T
 
-SoilDB         = soil_db.txt		# Located within SoilPath
-LandDB         = landuse_db.txt		# Located within LandusePath
-CellInfo       = Input\\cell_info.txt
+soil_db	= soil_db.txt		# Located in soil_path
+land_db	= landuse_db.txt	# Located in landuse_path
 
-# Weather variables file names
-max_hum        = hum_max.txt		# Located within WeatherPath
-min_hum        = hum_min.txt		# Located within WeatherPath
-max_temp       = temp_max.txt		# Located within WeatherPath
-min_temp       = temp_min.txt		# Located within WeatherPath
-rain           = rain.txt		# Located within WeatherPath
-radiation      = rad.txt		# Located within WeatherPath
-wind_speed     = wind.txt		# Located within WeatherPath
-CO2_conc       = CO2_conc.txt		# Located within WeatherPath, required if FixedCanopyres = F
+init_condition_file 	= initial_condition.txt # Located in soil_path; only required if needs_warmup = F
+wtable_file		= wtable.txt		# Located in wtable_path; only required if use_measured_wtable = T
+irr_meth_file_name 	= irrmethods.txt  	# Located in irrigation_methods_path
+no_crop 		= 0_empty_crop.tab 	# File that stores the parameters for baresoil (must always be read); located in the crops_path
 
-DecisionTables = Input\\decision_table.txt
-
-# IrrMethFileName: file, located in IrrigationMethodsPath, in which irrigation methods filenames are stored (default: irrmethods.txt)
-IrrMethFileName = irrmethods.txt
-
-# NoCrop: file, located in crop folder, that stores the parameters for crop null (must always be read)
-NoCrop = 0_empty_crop.tab
+# Weather variables file names (located in weather_path)
+max_hum        = hum_max.txt
+min_hum        = hum_min.txt
+max_temp       = temp_max.txt
+min_temp       = temp_min.txt
+rain           = rain.txt
+radiation      = rad.txt
+wind_speed     = wind.txt
+co2_conc       = CO2_conc.txt	# Only required if fixed_canopy_res = F
 
 ########## Output files ##########
 
-# TimeStep: period covered by each row in spatial output files. [daily, weekly, monthly, yearly, or an interval like 10d]
-# 		Control-cell balance and pheno files are always daily and are written in Output\\control_cells\\.
-TimeStep = daily
-
-# OutputPath: Output folder's path
-OutputPath = Output\\
-
-# csvSeparator: character to use as separator in .csv files (i.e. usually "," or ";")
-csvSeparator = ;
-
-# print_cell_balance_files: whether control cells receive a dedicated daily balance output file [control/none]
-print_cell_balance_files = control
+time_step = daily	# period covered by each row in spatial output files. [daily, weekly, monthly, yearly, or an interval like 10d]
+output_path = Output\\ 	# Path to the output folder
+csv_separator = ;	# character to use as separator in .csv files (i.e. usually "," or ";")
+print_warmup = F	# wheter to produce output files during the warmup period [T/F]
 
 # Which spatial outputs to write (F = file is not written)
 print_et0 = 		T
@@ -139,5 +105,3 @@ print_irrigation = 	T
 print_transp_act = 	T
 print_transp_pot = 	T
 print_evap = 		T
-
-print_warmup = F	# wheter to produce output files during the warmup period [T/F]
