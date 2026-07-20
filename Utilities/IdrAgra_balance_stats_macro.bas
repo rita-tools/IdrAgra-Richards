@@ -294,24 +294,21 @@ Private Sub FillCustomPeriodFormulas(ByVal wsStats As Worksheet, ByVal wsData As
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
     ' Single-column custom totals (SUMIFS)
     wsStats.Range("E8").Formula2Local = SumIfsLocalByCol(dataName, colRain, colDate, lastRow)         ' Rain
     wsStats.Range("E9").Formula2Local = SumIfsLocalByCol(dataName, colIrr, colDate, lastRow)          ' Irrigation
     wsStats.Range("E10").Formula2Local = SumIfsLocalByCol(dataName, colInterception, colDate, lastRow) ' Interception
     wsStats.Range("E11").Formula2Local = SumIfsLocalByCol(dataName, colRunoff, colDate, lastRow)      ' Runoff
-    wsStats.Range("E12").Formula2Local = SumIfsLocalByCol(dataName, colInfiltration, colDate, lastRow) ' Infiltration
+    wsStats.Range("E12").Formula2Local = TotalInfiltrationIfsLocal(dataName, colInfiltration, colDate, preferentialReceivedCols, lastRow) ' Matrix + preferential infiltration received by layers
     wsStats.Range("E15").Formula2Local = SumIfsLocalByCol(dataName, colEvaporation, colDate, lastRow) ' Evaporation
 
-    ' Gw recharge = rightmost Perc.* only  -> row 13
-    If HasAny(percCols) Then
-        wsStats.Range("E13").Formula2Local = SumIfsLocalByCol(dataName, RightMostCol(percCols), colDate, lastRow)
-    Else
-        wsStats.Range("E13").Value = 0#
-    End If
+    ' Gw recharge = deepest matrix Perc.* + preferential bottom flow -> row 13
+    wsStats.Range("E13").Formula2Local = RechargeIfsLocal(dataName, RightMostCol(percCols), colPreferentialBottom, colDate, lastRow)
 
     ' Transpiration = sum all Tran.* columns -> row 14
     wsStats.Range("E14").Formula2Local = SumIfsAcrossColsLocal(dataName, colDate, tranCols, lastRow)
@@ -335,6 +332,48 @@ Private Function SumIfsLocalByCol(ByVal dataName As String, ByVal valueCol As Lo
     SumIfsLocalByCol = "=SOMMA.PIÙ.SE('" & dataName & "'!" & ColLetter(valueCol) & "3:" & ColLetter(valueCol) & lastRow & _
                         ";'" & dataName & "'!" & ColLetter(dateCol) & "3:" & ColLetter(dateCol) & lastRow & "; "">=""&$B$4" & _
                         ";'" & dataName & "'!" & ColLetter(dateCol) & "3:" & ColLetter(dateCol) & lastRow & "; ""<=""&$B$5)"
+End Function
+
+' Matrix infiltration remains a single source column; preferential infiltration is
+' the sum of water actually deposited into all receiving soil layers.
+Private Function TotalInfiltrationIfsLocal(ByVal dataName As String, ByVal matrixCol As Long, ByVal dateCol As Long, ByRef preferentialCols() As Long, ByVal lastRow As Long) As String
+    TotalInfiltrationIfsLocal = SumIfsLocalByCol(dataName, matrixCol, dateCol, lastRow) & "+" & _
+                                    Mid$(SumIfsAcrossColsLocal(dataName, dateCol, preferentialCols, lastRow), 2)
+End Function
+
+' Groundwater recharge combines matrix drainage at the deepest interface with
+' preferential water routed directly or by overflow below the simulated profile.
+Private Function RechargeIfsLocal(ByVal dataName As String, ByVal matrixCol As Long, ByVal preferentialBottomCol As Long, ByVal dateCol As Long, ByVal lastRow As Long) As String
+    RechargeIfsLocal = SumIfsLocalByCol(dataName, matrixCol, dateCol, lastRow) & "+" & _
+                            Mid$(SumIfsLocalByCol(dataName, preferentialBottomCol, dateCol, lastRow), 2)
+End Function
+
+Private Function SumAllRowsLocalByCol(ByVal dataName As String, ByVal valueCol As Long, ByVal lastRow As Long) As String
+    If valueCol <= 0 Then
+        SumAllRowsLocalByCol = "=0"
+    Else
+        SumAllRowsLocalByCol = "=SOMMA('" & dataName & "'!" & ColLetter(valueCol) & "3:" & ColLetter(valueCol) & lastRow & ")"
+    End If
+End Function
+
+Private Function SumAllRowsAcrossColsLocal(ByVal dataName As String, ByRef cols() As Long, ByVal lastRow As Long) As String
+    If Not HasAny(cols) Then
+        SumAllRowsAcrossColsLocal = "=0"
+        Exit Function
+    End If
+
+    Dim k As Long, f As String
+    f = "="
+    For k = LBound(cols) To UBound(cols)
+        If k > LBound(cols) Then f = f & "+"
+        f = f & "SOMMA('" & dataName & "'!" & ColLetter(cols(k)) & "3:" & ColLetter(cols(k)) & lastRow & ")"
+    Next k
+    SumAllRowsAcrossColsLocal = f
+End Function
+
+Private Function TotalInfiltrationAllRowsLocal(ByVal dataName As String, ByVal matrixCol As Long, ByRef preferentialCols() As Long, ByVal lastRow As Long) As String
+    TotalInfiltrationAllRowsLocal = SumAllRowsLocalByCol(dataName, matrixCol, lastRow) & "+" & _
+                                        Mid$(SumAllRowsAcrossColsLocal(dataName, preferentialCols, lastRow), 2)
 End Function
 
 ' --- SUMIFS over multiple columns: SUM(SUMIFS(col1), SUMIFS(col2), ...) ---
@@ -477,6 +516,16 @@ Private Function SeasonAvg_AcrossCols_MatrixLocal(ByVal dataName As String, ByVa
             ")" & _
         ")" & _
         ")"
+End Function
+
+Private Function TotalInfiltrationSeasonAvgLocal(ByVal dataName As String, ByVal dateCol As Long, ByVal matrixCol As Long, ByRef preferentialCols() As Long, ByVal lastRow As Long) As String
+    TotalInfiltrationSeasonAvgLocal = SeasonAvg_MatrixLocal(dataName, dateCol, matrixCol, lastRow) & "+" & _
+                                            Mid$(SeasonAvg_AcrossCols_MatrixLocal(dataName, dateCol, preferentialCols, lastRow), 2)
+End Function
+
+Private Function RechargeSeasonAvgLocal(ByVal dataName As String, ByVal dateCol As Long, ByVal matrixCol As Long, ByVal preferentialBottomCol As Long, ByVal lastRow As Long) As String
+    RechargeSeasonAvgLocal = SeasonAvg_MatrixLocal(dataName, dateCol, matrixCol, lastRow) & "+" & _
+                                Mid$(SeasonAvg_MatrixLocal(dataName, dateCol, preferentialBottomCol, lastRow), 2)
 End Function
 
 Private Function SheetExists(ByVal wb As Workbook, ByVal sheetName As String) As Boolean
@@ -942,31 +991,29 @@ Private Sub FillTotalsAndDerived(ByVal wsStats As Worksheet, ByVal wsData As Wor
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
     ' --- Single-column totals (direct from CSV columns)
     wsStats.Range("B8").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colRain) & "3:" & ColLetter(colRain) & lastRow & ")"          ' Rain
     wsStats.Range("B9").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colIrr) & "3:" & ColLetter(colIrr) & lastRow & ")"            ' Irrigation
     wsStats.Range("B10").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colInterception) & "3:" & ColLetter(colInterception) & lastRow & ")" ' Interception
     wsStats.Range("B11").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colRunoff) & "3:" & ColLetter(colRunoff) & lastRow & ")"     ' Runoff
-    wsStats.Range("B12").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colInfiltration) & "3:" & ColLetter(colInfiltration) & lastRow & ")" ' Infiltration
+    wsStats.Range("B12").Formula2Local = TotalInfiltrationAllRowsLocal(dataName, colInfiltration, preferentialReceivedCols, lastRow) ' Matrix + preferential infiltration received by layers
     wsStats.Range("B15").Formula2Local = "=SOMMA('" & dataName & "'!" & ColLetter(colEvaporation) & "3:" & ColLetter(colEvaporation) & lastRow & ")" ' Evaporation
 
     ' --- Multi-column totals (VBA)
-    ' IMPORTANT: Perc = ONLY rightmost Perc.* column
+    ' Matrix recharge uses the rightmost Perc.* column; preferential bottom flow is added separately.
     Dim dat As Variant
     dat = wsData.Range("A3:ZZ" & lastRow).Value2
 
     Dim totPerc As Double, totTran As Double, wcontChange As Double, pondChange As Double
 
-    ' Perc total (deepest only)
-    If HasAny(percCols) Then
-        totPerc = SumColAllRows(dat, RightMostCol(percCols))
-    Else
-        totPerc = 0#
-    End If
+    ' Recharge = deepest matrix percolation + preferential bottom flow
+    If HasAny(percCols) Then totPerc = SumColAllRows(dat, RightMostCol(percCols))
+    If colPreferentialBottom > 0 Then totPerc = totPerc + SumColAllRows(dat, colPreferentialBottom)
 
     ' Tran totals (sum all layers)
     Dim r As Long
@@ -1001,15 +1048,11 @@ Private Sub FillTotalsAndDerived(ByVal wsStats As Worksheet, ByVal wsData As Wor
     wsStats.Range("D9").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, colIrr, lastRow)            ' Irrigation
     wsStats.Range("D10").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, colInterception, lastRow)  ' Interception
     wsStats.Range("D11").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, colRunoff, lastRow)        ' Runoff
-    wsStats.Range("D12").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, colInfiltration, lastRow)  ' Infiltration
+    wsStats.Range("D12").Formula2Local = TotalInfiltrationSeasonAvgLocal(dataName, colDate, colInfiltration, preferentialReceivedCols, lastRow) ' Matrix + preferential infiltration received by layers
     wsStats.Range("D15").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, colEvaporation, lastRow)   ' Evaporation
 
-    ' D13 Perc = rightmost only (Gw recharge)
-    If HasAny(percCols) Then
-        wsStats.Range("D13").Formula2Local = SeasonAvg_MatrixLocal(dataName, colDate, RightMostCol(percCols), lastRow)
-    Else
-        wsStats.Range("D13").Value = 0#
-    End If
+    ' D13 recharge = deepest matrix percolation + preferential bottom flow
+    wsStats.Range("D13").Formula2Local = RechargeSeasonAvgLocal(dataName, colDate, RightMostCol(percCols), colPreferentialBottom, lastRow)
 
     ' D14 Tran (sum all)
     wsStats.Range("D14").Formula2Local = SeasonAvg_AcrossCols_MatrixLocal(dataName, colDate, tranCols, lastRow)
@@ -1057,14 +1100,15 @@ Private Sub FillCustomPeriodStats(ByVal wsData As Worksheet, ByVal wsStats As Wo
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
     Dim totRain As Double, totIrr As Double, totInt As Double, totRun As Double, totInf As Double
     Dim totPerc As Double, totTran As Double, totEva As Double, totWchg As Double, totPchg As Double
 
-    ComputeOneSeason dat, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols, sStart, sEnd, _
+    ComputeOneSeason dat, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols, sStart, sEnd, _
         totRain, totIrr, totInt, totRun, totInf, totPerc, totTran, totEva, totWchg, totPchg
 
     wsStats.Range("E8").Value = totRain
@@ -1140,7 +1184,7 @@ End Function
 
 ' ----------------------------
 ' Multi-column totals
-' IMPORTANT CHANGE: Perc = ONLY rightmost Perc.* column
+' Matrix recharge uses only the rightmost Perc.* column; preferential bottom flow is then added.
 ' ----------------------------
 Private Sub ComputeMultiColumnTotals(ByVal wsData As Worksheet, ByVal lastRow As Long, _
                                     ByRef totPerc As Double, ByRef totTran As Double, _
@@ -1152,12 +1196,14 @@ Private Sub ComputeMultiColumnTotals(ByVal wsData As Worksheet, ByVal lastRow As
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
-    ' Perc = only deepest (rightmost)
+    ' Recharge = deepest matrix percolation + preferential bottom flow
     If HasAny(percCols) Then totPerc = SumColAllRows(dat, RightMostCol(percCols))
+    If colPreferentialBottom > 0 Then totPerc = totPerc + SumColAllRows(dat, colPreferentialBottom)
 
     ' Tran = sum all layers
     Dim i As Long
@@ -1173,7 +1219,8 @@ End Sub
 Private Sub ResolveSourceColumns(ByVal wsData As Worksheet, ByVal hdr As Variant, _
                                  ByRef colDate As Long, ByRef colPond As Long, ByRef colIrr As Long, ByRef colRain As Long, _
                                  ByRef colInterception As Long, ByRef colRunoff As Long, ByRef colInfiltration As Long, ByRef colEvaporation As Long, _
-                                 ByRef percCols() As Long, ByRef tranCols() As Long, ByRef wcontCols() As Long)
+                                 ByRef colPreferentialBottom As Long, ByRef percCols() As Long, ByRef tranCols() As Long, _
+                                 ByRef wcontCols() As Long, ByRef preferentialReceivedCols() As Long)
 
     colDate = FindHeaderColByCandidatesInHdr(hdr, Array("Date"))
     colPond = FindHeaderColByCandidatesInHdr(hdr, Array("pond height (mm)", "pond height"))
@@ -1183,6 +1230,7 @@ Private Sub ResolveSourceColumns(ByVal wsData As Worksheet, ByVal hdr As Variant
     colRunoff = FindHeaderColByCandidatesInHdr(hdr, Array("runoff (mm)", "runoff"))
     colInfiltration = FindHeaderColByCandidatesInHdr(hdr, Array("Infiltr. (mm)", "Infiltr.", "Infiltration (mm)", "Infiltration"))
     colEvaporation = FindHeaderColByCandidatesInHdr(hdr, Array("Evap. (mm)", "Evap.", "Evaporation (mm)", "Evaporation"))
+    colPreferentialBottom = FindHeaderColByCandidatesInHdr(hdr, Array("Pref.bottom(mm)", "Preferential bottom (mm)", "Preferential bottom"))
 
     If colDate <= 0 Then colDate = 2
     If colPond <= 0 Then colPond = 3
@@ -1196,6 +1244,7 @@ Private Sub ResolveSourceColumns(ByVal wsData As Worksheet, ByVal hdr As Variant
     percCols = FindColsByPrefix(hdr, "Perc")
     tranCols = FindColsByPrefix(hdr, "Tran")
     wcontCols = FindColsByPrefix(hdr, "Wcont")
+    preferentialReceivedCols = FindColsByPrefix(hdr, "Pref.received")
 End Sub
 
 Private Function FindHeaderColByCandidatesInHdr(ByVal hdr As Variant, ByVal candidates As Variant) As Long
@@ -1318,7 +1367,7 @@ End Function
 
 ' ----------------------------
 ' Season averages (VBA)
-' IMPORTANT CHANGE: Perc = ONLY rightmost Perc.* column
+' Matrix recharge uses only the rightmost Perc.* column; preferential bottom flow is then added.
 ' ----------------------------
 Private Sub ComputeSeasonAverages(ByVal wsData As Worksheet, ByVal wsStats As Worksheet, ByVal lastRow As Long, _
                                  ByRef avgRain As Double, ByRef avgIrr As Double, ByRef avgInt As Double, _
@@ -1332,9 +1381,10 @@ Private Sub ComputeSeasonAverages(ByVal wsData As Worksheet, ByVal wsStats As Wo
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
     Dim r As Long, nSeasons As Long
     Dim sStart As Double, sEnd As Double
@@ -1352,7 +1402,7 @@ Private Sub ComputeSeasonAverages(ByVal wsData As Worksheet, ByVal wsStats As Wo
             Dim totSeasonRun As Double, totSeasonInf As Double, totSeasonPerc As Double
             Dim totSeasonTran As Double, totSeasonEva As Double, totSeasonWchg As Double, totSeasonPchg As Double
 
-            ComputeOneSeason dat, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols, sStart, sEnd, _
+            ComputeOneSeason dat, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols, sStart, sEnd, _
                 totSeasonRain, totSeasonIrr, totSeasonInt, totSeasonRun, totSeasonInf, totSeasonPerc, totSeasonTran, totSeasonEva, totSeasonWchg, totSeasonPchg
 
             sumRain = sumRain + totSeasonRain
@@ -1390,7 +1440,8 @@ Private Sub ComputeOneSeason( _
     ByRef dat As Variant, _
     ByVal colDate As Long, ByVal colPond As Long, ByVal colIrr As Long, ByVal colRain As Long, _
     ByVal colInterception As Long, ByVal colRunoff As Long, ByVal colInfiltration As Long, ByVal colEvaporation As Long, _
-    ByRef percCols() As Long, ByRef tranCols() As Long, ByRef wcontCols() As Long, _
+    ByVal colPreferentialBottom As Long, ByRef percCols() As Long, ByRef tranCols() As Long, _
+    ByRef wcontCols() As Long, ByRef preferentialReceivedCols() As Long, _
     ByVal sStart As Double, ByVal sEnd As Double, _
     ByRef outRain As Double, ByRef outIrr As Double, ByRef outInt As Double, ByRef outRun As Double, _
     ByRef outInf As Double, ByRef outPerc As Double, ByRef outTran As Double, _
@@ -1415,10 +1466,11 @@ Private Sub ComputeOneSeason( _
             outRain = outRain + NzD(dat(i, colRain))
             outInt = outInt + NzD(dat(i, colInterception))
             outRun = outRun + NzD(dat(i, colRunoff))
-            outInf = outInf + NzD(dat(i, colInfiltration))
+            outInf = outInf + NzD(dat(i, colInfiltration)) + SumRowAcrossCols(dat, i, preferentialReceivedCols)
             outEva = outEva + NzD(dat(i, colEvaporation))
 
             If percCol > 0 Then outPerc = outPerc + NzD(dat(i, percCol))
+            If colPreferentialBottom > 0 Then outPerc = outPerc + NzD(dat(i, colPreferentialBottom))
             outTran = outTran + SumRowAcrossCols(dat, i, tranCols)
         End If
     Next i
@@ -1446,9 +1498,10 @@ Private Sub BuildYearTableAndButtons(ByVal wsStats As Worksheet, ByVal wsData As
 
     Dim colDate As Long, colPond As Long, colIrr As Long, colRain As Long
     Dim colInterception As Long, colRunoff As Long, colInfiltration As Long, colEvaporation As Long
-    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long
+    Dim colPreferentialBottom As Long
+    Dim percCols() As Long, tranCols() As Long, wcontCols() As Long, preferentialReceivedCols() As Long
 
-    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, percCols, tranCols, wcontCols
+    ResolveSourceColumns wsData, hdr, colDate, colPond, colIrr, colRain, colInterception, colRunoff, colInfiltration, colEvaporation, colPreferentialBottom, percCols, tranCols, wcontCols, preferentialReceivedCols
 
     DeleteButtonsByPrefixes wsStats, Array("btnYear_", "btnSetSeason_")
     wsStats.Range("H2:K200").ClearContents

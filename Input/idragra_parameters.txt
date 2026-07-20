@@ -23,6 +23,7 @@ use_measured_wtable 	= F 	# If T, uses measured water table data instead of rely
 use_water_availability 	= T 	# If T, irrigation is constrained by IU water availability from distribution network
 use_irrigation_turns 	= F 	# If T, irrigation is constrained by IU turns
 iu_flow_only_in_turn 	= T 	# If T, out-of-turn IUs do not receive/pass network flow; if F, flow passes but is not usable
+use_preferential_flow 	= F 	# If T, eligible pond water can enter the preferential-flow (specify preferential_flow_ parameters)
 
 # IDs of control cells (some outputs are only printed for these cells). If more than one, separate using spaces - e.g., 2 1 4. NOTE: max 99 control cells
 control_cells			= 6 4
@@ -35,19 +36,27 @@ canopy_res_is_fixed = F	# If T, canopy resistance uses a fixed value (specify ca
 
 ########## Parameters ##########
 
-max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
-max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
-				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
-iterations_converg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
-
 forecast_days = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min = 0.175
 significant_rain = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
 canopy_res = 70.039		# [?] Canopy resistance value used if no CO2 concentration is specified.
 
+# Ponding
 h_pond_max = 20			# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
 pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
+
+# Preferential flow
+# Preferential flow from ponding. These values are ignored when use_preferential_flow = F.
+pf_max_rate = 0			# [mm/h] Maximum intake rate from pre-existing pond into preferential pathways.
+pf_pond_threshold = 0		# [mm] Pond depth retained before preferential intake starts.
+pf_profile_bypass_fraction = 0	# [-] Intake fraction delivered directly below the simulated soil profile [0-1].
+
+# Richards' equation solver
+max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
+				#     e.g. max_hour_splits = 2 potentially reduces time-step twice, down to 15 minutes (60 -> 30 -> 15).
+iterations_converg = 0.0001	# [mm] Steady state is assumed to have been reached when layer moisture in two subsequent iterations differ by less than this value.
 
 ########## Input files ##########
 # Note: paths containing spaces (e.g. Input\\a folder\\a file) are ammissible, but must be enclosed in quotes (e.g. "Input\\a folder\\a file")

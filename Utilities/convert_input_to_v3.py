@@ -18,6 +18,7 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from datetime import date
 
 NODATA_DEFAULT = -9999.0
 
@@ -1716,6 +1717,7 @@ use_measured_wtable = F
 use_water_availability = {use_water}
 use_irrigation_turns = {use_turns}
 iu_flow_only_in_turn = T
+use_preferential_flow = F
 
 irr_season_start = {start_irr}
 irr_season_end   = {end_irr}
@@ -1731,19 +1733,26 @@ fixed_canopy_res = {fixed_canopy}
 
 ########## Parameters ##########
 
-max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
-max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
-				#     e.g. max_hour_splits = 2 reduces time-step down to 15 minutes through 60 -> 30 -> 15.
-iterations_converg = 0.0001	# [mm] Steady state is assumed to has been reached when layer moisture in two subsequent iterations differ by less than this value.
-
 forecast_days = 4		# number of days to use in precipitation forecast (excluding current day). Used in decision tables.
 kc_min = 0.175
 significant_rain = 3		# [mm] amount of rainfall that is considered "significant" in FAO56 procedures (recommended: 3-4 mm).
 canopy_res = 70.039		# [?] Canopy resistance value used if no CO2 concentration is specified.
 
+# Ponding
 h_pond_max = 20			# [mm] Surface outlet threshold for pond drainage. This value is applied globally to all cells, but can be overridden by setting a value for a specific irrigation method.
 pond_excess_half_life = 1.0	# [h] Half-life of pond water above the outlet threshold, before slope correction.
 pond_drain_slope_factor = 10.0	# [-] Shortens the excess-pond half-life by (1 + factor * sqrt(cell slope)).
+
+# Preferential flow
+pf_max_rate = 0.0 # [mm/h] Maximum rate of preferential flow. If 0, preferential flow is disabled.
+pf_pond_threshold = 10.0 # [mm] Ponding threshold above which preferential flow is allowed.
+pf_profile_bypass_fraction = 0.1 # [-] Fraction of the preferential flow that bypasses the soil profile entirely, contributing directly to deep percolation.
+
+# Richards' equation solver
+max_iterations = 20		# [-] During hourly balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state
+max_hour_splits	= 2		# [-] Maximum number of times the hourly timestep can be halved if stable state isn't reached.
+				#     e.g. max_hour_splits = 2 potentially reduces time-step twice, down to 15 minutes (60 -> 30 -> 15).
+iterations_converg = 0.0001	# [mm] Steady state is assumed to have been reached when layer moisture in two subsequent iterations differ by less than this value.
 
 ########## Input files ##########
 # Note: paths containing spaces (e.g. Input\\a folder\\a file) are ammissible, but must be enclosed in quotes (e.g. "Input\\a folder\\a file")
@@ -1768,6 +1777,16 @@ land_db	= landuse_db.txt	# Located in landuse_path
 init_condition_file 	= initial_condition.txt # Located in soil_path; only required if needs_warmup = F
 wtable_file		= wtable.txt		# Located in wtable_path; only required if use_measured_wtable = T
 no_crop 		= 0_empty_crop.tab 	# File that stores the parameters for baresoil (must always be read); located in the crops_path
+
+# Weather variables file names (located in weather_path)
+max_hum        = hum_max.txt
+min_hum        = hum_min.txt
+max_temp       = temp_max.txt
+min_temp       = temp_min.txt
+rain           = rain.txt
+radiation      = rad.txt
+wind_speed     = wind.txt
+co2_conc       = CO2_conc.txt	# Only required if fixed_canopy_res = F
 
 ########## Output ##########
 

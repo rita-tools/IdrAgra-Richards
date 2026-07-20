@@ -18,6 +18,12 @@ type parameters
     real(rk) :: pond_excess_half_life = 1._rk    ! [h] Half-life of pond water above the outlet threshold at zero slope.
     real(rk) :: pond_drain_slope_factor = 10._rk ! [-] Multiplier for the sqrt(slope) increase in pond drainage.
 
+    ! These parameters describe how eligible pond water is routed when the explicit
+    ! preferential-flow option is enabled. A zero maximum rate admits no water.
+    real(rk) :: pf_max_rate = 0._rk                ! [mm/h] Maximum pond intake into preferential pathways.
+    real(rk) :: pf_pond_threshold = 10._rk         ! [mm] Minimum pond depth required to trigger preferential intake.
+    real(rk) :: pf_bypass_fraction = 0.1_rk! [-] Intake fraction routed directly below the model profile.
+
     integer :: max_hr_splits = 0 ! [-] Maximum number of times an hour can be halved if stable state isn't reached.
     integer :: n_iterations ! [-] During layer balance solving, the model will run up to this number of iterations at each time-step to try reaching a stable state.
     integer :: max_line_search_attempts = 4 ! [-] Maximum damping candidates tested inside each Picard iteration.
@@ -86,6 +92,7 @@ type simulation_options
     logical :: print_spatial_transpiration_potential = .true.
     logical :: print_spatial_evaporation = .true.
     logical :: use_weighted_k = .false.      ! if .true., the average hydraulic conductivity between two layers depends on the relative thickness of the two layers (i.e. thick layers weight more).
+    logical :: use_preferential_flow = .false. ! if .true., routes eligible pond water through the preferential-flow system.
 
     ! filled at runtime
     integer :: sim_length
@@ -300,6 +307,8 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, opt%is_canopy_res_fixed)
             case('use_weighted_k')
                 call assign_value(val, opt%use_weighted_k)
+            case('use_preferential_flow', 'enable_preferential_flow')
+                call assign_value(val, opt%use_preferential_flow)
 
             ! ########## Parameters ##########)
             case('maxiterations', 'max_iterations')
@@ -324,6 +333,12 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
                 call assign_value(val, par%pond_excess_half_life)
             case('pond_drain_slope_factor', 'pond_slope_drain_factor', 'pond_outlet_slope_factor', 'pond_drain_slope')
                 call assign_value(val, par%pond_drain_slope_factor)
+            case('preferential_flow_max_rate', 'preferential_max_intake_rate', 'pf_max_rate')
+                call assign_value(val, par%pf_max_rate)
+            case('preferential_flow_pond_threshold', 'preferential_pond_threshold', 'pf_pond_threshold')
+                call assign_value(val, par%pf_pond_threshold)
+            case('preferential_flow_profile_bypass_fraction', 'pf_bypass_fraction', 'pf_profile_bypass_fraction')
+                call assign_value(val, par%pf_bypass_fraction)
             case('mualem_l', 'mualeml', 'conductivity_l', 'pore_connectivity_l', 'l')
                 call assign_value(val, par%mualem_l)
             case('psi_relax', 'psi_relaxation', 'picard_relax', 'pressure_relax')
@@ -413,6 +428,19 @@ subroutine read_settings_file(sim_path, filename, opt, par, pth)
     end if
     if (par%pond_drain_slope_factor < 0._rk) then
         call loge('pond_drain_slope_factor must be >= 0.')
+        call pause_and_stop
+    end if
+    if (par%pf_max_rate < 0._rk) then
+        call loge('preferential_flow_max_rate must be >= 0.')
+        call pause_and_stop
+    end if
+    if (par%pf_pond_threshold < 0._rk) then
+        call loge('preferential_flow_pond_threshold must be >= 0.')
+        call pause_and_stop
+    end if
+    if (par%pf_bypass_fraction < 0._rk .or. &
+      & par%pf_bypass_fraction > 1._rk) then
+        call loge('preferential_flow_profile_bypass_fraction must be between 0 and 1.')
         call pause_and_stop
     end if
     if (par%max_line_search_attempts < 1 .or. par%max_line_search_attempts > 8) then

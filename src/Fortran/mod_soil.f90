@@ -18,6 +18,7 @@ type soil_layer_status
     real(rk) :: et_frac                  ! fraction of the total ET0 for the day that should be extracted from this layer
     real(rk), dimension(24) :: h_t_24 = 0._rk    ! transpiration out of the layer in the last 24 hours ! todo: eventually move all fluxes (h_t, h_e, h_inf, h_perc, h_runoff) somewhere else
     real(rk), dimension(24) :: h_perc_24 = 0._rk ! percolation out of the layer in the last 24 hours
+    real(rk), dimension(24) :: h_preferential_flow_received_24 = 0._rk ! preferential flow deposited into the layer in the last 24 hours
 end type
 type soil_status
     real(rk) :: h_pond = 0._rk          ! ponding height (mm)
@@ -28,6 +29,7 @@ type soil_status
     real(rk) :: h_de = 0._rk            ! cumulative soil evaporation depletion since the last surface wetting event (FAO56 De)
     real(rk), dimension(24) :: h_e_24 = 0._rk   ! evaporation in the last 24 hours
     real(rk), dimension(24) :: h_inf_24 = 0._rk ! infiltration in the last 24 hours
+    real(rk), dimension(24) :: h_preferential_flow_bottom_24 = 0._rk ! preferential flow routed below the profile in the last 24 hours
     real(rk) :: h_runoff                ! Runoff in the current day
     type(soil_layer_status), allocatable :: lyr (:)
 end type

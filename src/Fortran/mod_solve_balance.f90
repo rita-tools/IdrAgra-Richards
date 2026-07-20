@@ -25,7 +25,8 @@ contains
 subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<-- weather
                             & c_id, kc_b, lai, cn_pheno,                   &!<-- crop
                             & h_pond, fw, fe, h_de, lyr,                   &!<-- soil
-                            & h_e_24, h_inf_24, h_runoff, h_intercept_day, &!<-- fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
+                            & h_e_24, h_inf_24, h_preferential_flow_bottom_24, &!<-- fluxes
+                            & h_runoff, h_intercept_day,                   &!<-- fluxes (actually some other fluxes are in "lyr" todo: eventually clean up)
                             & s_id, slope, irr_method, wtable_z,           &!<-- cell info
                             & h_irr, date, cell, kc_max, p_raw, dtbl_args  )!<-- misc.
 
@@ -34,7 +35,7 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
     integer, intent(in) :: c_id, s_id, irr_method, cell
     real(rk), intent(inout) :: h_pond, fw, p_raw, h_irr, h_de
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24
+    real(rk), dimension(24), intent(inout) :: h_inf_24, h_e_24, h_preferential_flow_bottom_24
     real(rk), intent(out) :: h_runoff, h_intercept_day
 
     real(rk), dimension(24) :: h_et0_24, h_irr_24, h_rain_24
@@ -87,7 +88,8 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
                              & cell, date, c_id, s_id, irr_method, lyr(:)%et_frac, p_raw )
     h_runoff = h_runoff + h_surf_drain
 
-    call update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, lyr(1)%h_t_24, lyr(1)%h_perc_24)
+    call update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, lyr(1)%h_preferential_flow_received_24, &
+                             & lyr(1)%h_t_24, lyr(1)%h_perc_24                                      )
 
     ! Spreads daily values into hourly ones
     h_irr_24 = h_irr_net * irr_db(irr_method)%irr_hours
@@ -98,8 +100,9 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
     hour_by_hour: do hr = 1, 24
 
-        call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,     &
-                                 & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr))
+        call solve_profile_balance(date, hr, cell, s_id, h_rain_24(hr) + h_irr_24(hr), h_et0_24(hr), kc_b,               &
+                                 & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr(:), h_e_24(hr), h_inf_24(hr),         &
+                                 & h_preferential_flow_bottom_24(hr)                                                      )
 
         call drain_pond_excess(slope, h_pond_threshold, h_pond, h_surf_drain,                                         &
                              & is_surface_irrigating = h_irr_24(hr) > 0._rk .and. irr_db(irr_method)%h_fixed > 150._rk)
@@ -109,8 +112,9 @@ subroutine solve_cell_balance(h_rain, h_et0, dlh,                          &!<--
 
 end subroutine solve_cell_balance
 
-subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,              &
-                               & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr, h_e, h_inf)
+subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,                               &
+                               & kc_max, p_raw, few, wtable_z, h_pond, h_de, lyr, h_e, h_inf,                &
+                               & h_preferential_flow_bottom                                                   )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: hr, cell, s_id
@@ -118,7 +122,7 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
     real(rk), intent(inout) :: h_pond
     real(rk), intent(in) :: h_de
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(rk), intent(out) :: h_e, h_inf
+    real(rk), intent(out) :: h_e, h_inf, h_preferential_flow_bottom
 
     integer :: split_level, hr_fracs, step
     logical :: is_stable, stable_all, unstable_flag
@@ -133,15 +137,19 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
     ! hour outputs
     lyr(:)%h_t_24(hr)    = 0._rk
     lyr(:)%h_perc_24(hr) = 0._rk
+    lyr(:)%h_preferential_flow_received_24(hr) = 0._rk
     h_e   = 0._rk
     h_inf = 0._rk
+    h_preferential_flow_bottom = 0._rk
 
     unstable_flag = .false.
 
     split_level = 0
     hr_fracs = 1
-    if (h_inf_pot > 0._rk) split_level = min(2, pars%max_hr_splits) ! Tentative: enforce a fine timestep during infiltration events
-                                                                    ! Finer time-steps can give different (more correct) results even if a coarser solution would have been acceptable.
+    if (h_inf_pot > 0._rk .or. preferential_flow_can_activate(h_pond)) then
+        split_level = min(2, pars%max_hr_splits) ! Enforces 15-minute steps during surface input or preferential-flow events.
+                                                  ! Finer time-steps reduce the delay before new pond becomes eligible for preferential intake.
+    end if
     try_fr: do while (split_level <= pars%max_hr_splits)
 
         hr_fracs = 2**split_level
@@ -153,15 +161,18 @@ subroutine solve_profile_balance(date, hr, cell, s_id, h_inf_pot, h_et0, kc_b,  
 
         lyr(:)%h_t_24(hr)    = 0._rk
         lyr(:)%h_perc_24(hr) = 0._rk
+        lyr(:)%h_preferential_flow_received_24(hr) = 0._rk
         h_e   = 0._rk
         h_inf = 0._rk
+        h_preferential_flow_bottom = 0._rk
 
         dt_hr = 1._rk / real(hr_fracs, rk)
         stable_all = .true.
 
         do step = 1, hr_fracs
             call iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot*dt_hr, h_et0*dt_hr, &
-                                       & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr(:), h_e, h_inf, is_stable          )
+                                       & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr(:), h_e, h_inf,                    &
+                                       & h_preferential_flow_bottom, is_stable                                         )
 
             if (.not. is_stable) then
                 if (split_level < pars%max_hr_splits) then
@@ -330,14 +341,115 @@ subroutine print_timestep_usage_summary()
 
 end subroutine print_timestep_usage_summary
 
+pure logical function preferential_flow_can_activate(h_pond)
+    real(rk), intent(in) :: h_pond
+
+    preferential_flow_can_activate = opts%use_preferential_flow .and. &
+                                   & pars%pf_max_rate > 0._rk .and. &
+                                   & h_pond > pars%pf_pond_threshold
+end function preferential_flow_can_activate
+
+! Removes eligible water from the pre-existing pond and routes it through a
+! negligible-storage preferential domain before Richards initializes the substep.
+subroutine apply_preferential_flow(date, cell, hr, dt_hr, s_id, h_pond, lyr, &
+                                 & h_received, h_bottom                       )
+    character(len=10), intent(in) :: date
+    integer, intent(in) :: cell, hr, s_id
+    real(rk), intent(in) :: dt_hr
+    real(rk), intent(inout) :: h_pond
+    type(soil_layer_status), intent(inout) :: lyr(:)
+    real(rk), intent(out) :: h_received(:), h_bottom
+
+    integer :: i
+    real(rk) :: h_pond_before, profile_storage_before, intake, in_profile
+    real(rk) :: direct_bypass, carried_down, assigned_here, reaching_layer
+    real(rk) :: accepted_here, capacity, profile_depth, z_top, z_bottom
+    real(rk) :: survival_top, survival_bottom, weight_sum
+    real(rk) :: mass_residual, mass_tolerance
+    real(rk) :: thickness(size(lyr)), saturated_storage(size(lyr)), transfer_weight(size(lyr))
+
+    h_received(:) = 0._rk
+    h_bottom = 0._rk
+    if (.not. preferential_flow_can_activate(h_pond)) return
+
+    h_pond_before = h_pond
+    profile_storage_before = sum(lyr(:)%h)
+    intake = min(h_pond - pars%pf_pond_threshold, &
+               & pars%pf_max_rate * dt_hr         )
+    if (intake <= 0._rk) return
+
+    ! The threshold is a retained pond depth, not merely an activation trigger.
+    h_pond = h_pond - intake
+    direct_bypass = intake * pars%pf_bypass_fraction
+    in_profile = intake - direct_bypass
+
+    thickness(:) = soil_db(s_id)%thickness(:)
+    saturated_storage(:) = soil_db(s_id)%t_sat(:) * thickness(:)
+    profile_depth = sum(thickness)
+
+    ! The in-profile survival curve declines linearly from one at the surface to zero
+    ! at the actual profile bottom. Using physical depths makes the result independent
+    ! of how that profile is divided into numerical layers.
+    transfer_weight(:) = 0._rk
+    z_top = 0._rk
+    if (in_profile > 0._rk) then
+        do i = 1, size(lyr)
+            z_bottom = z_top + thickness(i)
+            survival_top = max(0._rk, 1._rk - z_top / profile_depth)
+            survival_bottom = max(0._rk, 1._rk - z_bottom / profile_depth)
+            transfer_weight(i) = max(0._rk, survival_top - survival_bottom)
+            z_top = z_bottom
+        end do
+    end if
+    weight_sum = sum(transfer_weight)
+
+    carried_down = 0._rk
+    if (in_profile > 0._rk .and. weight_sum > tiny(1._rk)) then
+        do i = 1, size(lyr)
+            assigned_here = in_profile * transfer_weight(i) / weight_sum
+            reaching_layer = assigned_here + carried_down
+
+            ! Only saturation deficit limits immediate matrix acceptance. Water that
+            ! cannot enter this layer stays in the preferential stream and moves deeper.
+            capacity = max(0._rk, saturated_storage(i) - lyr(i)%h)
+            accepted_here = min(reaching_layer, capacity)
+            lyr(i)%h = min(saturated_storage(i), lyr(i)%h + accepted_here)
+            h_received(i) = accepted_here
+            carried_down = reaching_layer - accepted_here
+        end do
+    else
+        ! This branch is normally reached only when the whole intake is direct bypass.
+        carried_down = in_profile
+    end if
+    h_bottom = direct_bypass + carried_down
+
+    ! Preferential deposition changes the Richards initial condition, so rebuild psi
+    ! before the hydraulic state and Picard variables are initialized.
+    if (any(h_received > 0._rk)) then
+        call initialize_pressure_head(s_id, lyr(:)%h, thickness, lyr(:)%psi)
+    end if
+
+    ! The preferential domain has no storage: every removed pond millimetre must be
+    ! present in a layer or leave through the profile bottom within this substep.
+    mass_residual = (h_pond_before + profile_storage_before) - &
+                  & (h_pond + sum(lyr(:)%h) + h_bottom)
+    mass_tolerance = max(pars%h_converg, 100._rk * epsilon(1._rk) * &
+                       & max(1._rk, h_pond_before + profile_storage_before))
+    if (abs(mass_residual) > mass_tolerance) then
+        call loge('Preferential-flow transfer does not conserve water; residual='// &
+                & trim(ftoa(mass_residual))//' mm.', date, cell, hour=hr)
+    end if
+end subroutine apply_preferential_flow
+
 subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable_z, h_inf_pot, h_et0,          &
-                                 & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr, h_e_hour, h_inf_hour, is_stable)
+                                 & kc_b, kc_max, p_raw, few, h_pond, h_de, lyr, h_e_hour, h_inf_hour,            &
+                                 & h_preferential_flow_bottom_hour, is_stable                                    )
 
     character(len=10), intent(in) :: date
     integer, intent(in) :: cell, hr, hr_fracs, s_id
     real(rk), intent(in) :: dt_hr, wtable_z, h_inf_pot, h_et0, kc_b, kc_max, p_raw, few
     type(soil_layer_status), intent(inout) :: lyr(:)
-    real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour
+    real(rk), intent(inout) :: h_pond, h_e_hour, h_inf_hour, h_preferential_flow_bottom_hour
     real(rk), intent(in) :: h_de
     logical, intent(out) :: is_stable
 
@@ -365,6 +477,7 @@ subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable
     real(rk) :: q_face_old(size(lyr)+1), q_face_new(size(lyr)+1)
     real(rk) :: bal_residual_lyr(size(lyr))
     real(rk) :: diff_h_lyr(size(lyr))
+    real(rk) :: h_preferential_flow_received(size(lyr)), h_preferential_flow_bottom
 
     z_wt = -wtable_z * 1000._rk
 
@@ -374,6 +487,14 @@ subroutine iterate_profile_balance(date, cell, hr, hr_fracs, dt_hr, s_id, wtable
     z_mid(:) = soil_db(s_id)%geom%z_mid(:)
 
     has_wt_data = has_prescribed_wtable(wtable_z)
+
+    ! Preferential flow uses only pond already present at the start of the substep.
+    ! Rain or irrigation supplied in h_inf_pot becomes eligible in a later substep.
+    call apply_preferential_flow(date, cell, hr, dt_hr, s_id, h_pond, lyr, &
+                               & h_preferential_flow_received, h_preferential_flow_bottom)
+    lyr(:)%h_preferential_flow_received_24(hr) = lyr(:)%h_preferential_flow_received_24(hr) + &
+                                               & h_preferential_flow_received(:)
+    h_preferential_flow_bottom_hour = h_preferential_flow_bottom_hour + h_preferential_flow_bottom
 
     ! Initializes iteration variables
     h_0(:)      = lyr(:)%h
@@ -623,14 +744,19 @@ subroutine finalize_substep_state(date, cell, hr, s_id, thickness, h_res, h_new,
 
 end subroutine finalize_substep_state
 
-subroutine update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, h_t_24, h_perc_24)
+subroutine update_evap_depletion(h_de, s_id, h_e_24, h_inf_24, h_preferential_flow_received_24, &
+                               & h_t_24, h_perc_24                                               )
     real(rk), intent(inout) :: h_de
     integer, intent(in) :: s_id
-    real(rk), intent(in) :: h_e_24(24), h_inf_24(24), h_t_24(24), h_perc_24(24)
+    real(rk), intent(in) :: h_e_24(24), h_inf_24(24), h_preferential_flow_received_24(24)
+    real(rk), intent(in) :: h_t_24(24), h_perc_24(24)
     real(rk) :: h_perc_out
 
     h_perc_out = sum(max(h_perc_24, 0._rk))
-    h_de = h_de + sum(h_e_24) + sum(h_t_24) + h_perc_out - sum(h_inf_24)
+    ! Matrix infiltration and preferential deposition into the evaporative layer
+    ! both replenish its depletion; preferential water bypassing layer 1 does not.
+    h_de = h_de + sum(h_e_24) + sum(h_t_24) + h_perc_out - &
+         & sum(h_inf_24) - sum(h_preferential_flow_received_24)
     h_de = min(soil_db(s_id)%tew, max(0._rk, h_de))
 end subroutine update_evap_depletion
 

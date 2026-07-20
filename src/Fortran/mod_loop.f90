@@ -151,7 +151,8 @@ subroutine run_one_cell(c, d, doy, date, weather_ts, crop_ts, soil_stat, cells, 
     call solve_cell_balance(weather_ts%h_rain(c,d), weather_ts%et0(c,d), dlh,                                            &!<-- weather
                           & crop_ts%id(c,d), crop_ts%kc_b(c,d), crop_ts%lai(c,d), crop_ts%cn_pheno(c,d),                 &!<-- crop
                           & soil_stat(c)%h_pond, soil_stat(c)%fw, soil_stat(c)%fe, soil_stat(c)%h_de, soil_stat(c)%lyr,  &!<-- soil
-                          & soil_stat(c)%h_e_24, soil_stat(c)%h_inf_24, soil_stat(c)%h_runoff, soil_stat(c)%h_intercept, &!<-- fluxes
+                          & soil_stat(c)%h_e_24, soil_stat(c)%h_inf_24, soil_stat(c)%h_preferential_flow_bottom_24,      &!<-- fluxes
+                          & soil_stat(c)%h_runoff, soil_stat(c)%h_intercept,                                             &!<-- fluxes
                           & cells(c)%soil_id, cells(c)%slope, cells(c)%irr_method, cells(c)%wtable_z,                    &!<-- cell info
                           & h_irr(c), date, c, kc_max, p_raw, dtbl_args                                                  )!<-- misc.
 end subroutine run_one_cell

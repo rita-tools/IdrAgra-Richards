@@ -2,7 +2,7 @@ module mod_output
 use, intrinsic :: iso_fortran_env, only: output_unit
 use mod_soil, only: soil_status
 use mod_cell, only: cell_information
-use mod_settings, only: opts, paths, arg, is_control_cell
+use mod_settings, only: opts, pars, paths, arg, is_control_cell
 use mod_weather, only: weather_time_series
 use mod_databases, only: soil_db, land_db, irr_db, crop_db
 use mod_technical, only: os, get_os_information, delimiter
@@ -335,13 +335,14 @@ subroutine gather_output_info(cell_i, files_list, network_links)
         name = ('balance_' // itoa(c) // '.csv')
         cols = [character(len=32) :: 'DoS', 'Date', 'pond height (mm)', 'irrigation (mm)',    &
             &                     'rain (mm)', 'intercept. (mm)', 'runoff (mm)',              &
-            &                     'Infiltr. (mm)', 'Evap. (mm)']
+            &                     'Infiltr. (mm)', 'Evap. (mm)', 'Pref.bottom(mm)']
         do j = 1, soil_db(cell_i(c)%soil_id)%num_layers
             cols = [character(len=32) :: cols, 'Theta'//itoa(j)//'(m3/m3)']
             cols = [character(len=32) :: cols, 'Wcont.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Phead'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Tran.'//itoa(j)//'(mm)']
             cols = [character(len=32) :: cols, 'Perc.'//itoa(j)//'(mm)']
+            cols = [character(len=32) :: cols, 'Pref.received.'//itoa(j)//'(mm)']
         end do
         if (is_control_cell(c)) then
             call append_output_file_info(files_list, name, cols, is_essential=.true., subfolder=control_output_folder)
@@ -370,6 +371,16 @@ subroutine write_control_cell_parameter_files(cell_i)
         name = 'parameters_'//itoa(c)//'.csv'
         unit = get_enabled_unit_or_zero(trim(name))
         if (unit == 0) cycle
+
+        ! Record the global preferential-flow configuration alongside the cell-specific
+        ! inputs so balance files remain reproducible after parameters are recalibrated.
+        call write_parameter_row(unit, 'settings', 'use_preferential_flow', '', btoa(opts%use_preferential_flow), '-')
+        call write_parameter_row(unit, 'parameters', 'preferential_flow_max_rate', '', &
+                               & ftoa(pars%pf_max_rate), 'mm/h')
+        call write_parameter_row(unit, 'parameters', 'preferential_flow_pond_threshold', '', &
+                               & ftoa(pars%pf_pond_threshold), 'mm')
+        call write_parameter_row(unit, 'parameters', 'preferential_flow_profile_bypass_fraction', '', &
+                               & ftoa(pars%pf_bypass_fraction), '-')
 
         call write_parameter_row(unit, 'cell_info', 'cell_id', '', itoa(c), '-')
         call write_parameter_row(unit, 'cell_info', 'soil_id', '', itoa(cell_i(c)%soil_id), '-')
@@ -715,7 +726,7 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
     integer :: field_n
     character(len=32), allocatable :: val(:)
 
-    max_field_n = 9 + 5 * maxval(soil_db(:)%num_layers)
+    max_field_n = 10 + 6 * maxval(soil_db(:)%num_layers)
     allocate(val(max_field_n))
 
     do cell = 1, opts%tot_cells
@@ -732,8 +743,10 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
         call set_row_field(val, field_n, weather%h_rain(cell, dos))       ! rain
         call set_row_field(val, field_n, soil(cell)%h_intercept)          ! canopy interception
         call set_row_field(val, field_n, soil(cell)%h_runoff)             ! runoff
-        call set_row_field(val, field_n, sum(soil(cell)%h_inf_24))        ! infiltration (into first layer)
+        call set_row_field(val, field_n, sum(soil(cell)%h_inf_24))        ! matrix infiltration into the first layer
         call set_row_field(val, field_n, sum(soil(cell)%h_e_24))          ! evaporation (soil + pond)
+        call set_row_field(val, field_n, &
+            & sum(soil(cell)%h_preferential_flow_bottom_24))              ! preferential flow routed below the profile
 
         do lyr_n = 1, size(soil(cell)%lyr)
             call set_row_field(val, field_n, &
@@ -741,7 +754,9 @@ subroutine write_control_cell_balance(dos, date, soil, weather, h_irr_day, s_id)
             call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%h)             ! water content in layer
             call set_row_field(val, field_n, soil(cell)%lyr(lyr_n)%psi)           ! pressure head in layer
             call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_t_24))   ! transpiration from layer
-            call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_perc_24))! percolation from layer
+            call set_row_field(val, field_n, sum(soil(cell)%lyr(lyr_n)%h_perc_24))! matrix percolation from layer
+            call set_row_field(val, field_n, &
+                & sum(soil(cell)%lyr(lyr_n)%h_preferential_flow_received_24))      ! preferential flow deposited into layer
         end do
         if (cell_balance_unit /= 0) call write_row_to_unit(cell_balance_unit, val(1:field_n))
     end do
