@@ -10,36 +10,41 @@ Overview of the project's structure (outdated): https://xmind.ai/share/37DHi2z5?
 --------------------------------------------------------------------------------------------
 **Compiling**
 
-Currently relies on pixi to deal with dependencies neededed for compilation.\
-Collaborators are required to:
-  1. install pixi (https://pixi.sh/latest/installation/)
-  2. run these command lines from their local copy of the repo:
-      - `pixi install`
-      - `pixi update`
+The compilation workflow was only tested on a 64-bit Windows build using the MSYS2 MinGW64 toolchain, which is recommended. \
+It should nevertheless be possible to build from different toolchains as long as GNU Make, GCC, GFortran, and Git are installed.
 
-This should create a .pixi folder in your local copy of the repo.\
-Compilation can now be achieved through:\
-      `make everything`
-This will generate the IdrAgraRunner.exe file.\
-This file can be moved around to any folder contaning input data for idragra v3.
+Compilation can be achieved through one of these commands:
+- `make standalone`
+    - Builds the fortran-only IdrAgra_v3_standalone.exe.
+    - This file can be moved to any folder containing input data for IdrAgra v3 and run to begin a normal IdrAgra simulation.
+- `make dll`
+    - This builds the idragra.dll file which can be then called by independent scripts.
+    - It makes it possible to run a MODFLOW-coupled simulation running the `./src/python/parent.py` script (which depends on the DLL), provided all of its dependencies are installed.
+- `make package` - NOTE: requires Pixi
+    - Builds IdrAgra_v3_coupled.exe based on fortran as well as python code. 
+    - It supports launching MODFLOW-coupled simulations using the `use_modflow_sim = T` flag, but otherwise behaves the same as the standalone.
+    - It includes in itself all of the dependencies needed to run MODFLOW, making it quite heavy (~200MB), but allowing it to run without installing Python, Pixi, or the Python dependencies.
 
-One can also run the program without generating the .exe:
-  1. optionally clean the old idragra version using `make cleanobj` and `make cleandll`
-  2. `make dll` generates the idragra.dll dependency
-  3. `pixi run python ./src/python/parent.py` will run the model using input data found in your repo folder.
+Collaborators wanting to interact with the MODFLOW coupling are required to:
+  1. install Pixi (https://pixi.sh/latest/installation/);
+  2. run the `pixi install` command from their local copy of the repo.
 
-(NOTE: currently adding `pixi run` before `make ...` commands will result in an error; however a pixi installation is still required for the `make everything` and `make bundle` commands, since the makefile includes pixi calls for python-related parts)
+This should create a .pixi folder in the local copy of the repo, which acts as a virtual environment allowing:
+- `make package` to correctly generate the coupled exe;
+- launching `./src/python/parent.py` through `pixi run python ./src/python/parent.py` without installing its dependencies manually.
 
 --------------------------------------------------------------------------------------------
 **Debugging**
 
-The debugging setup is somewhat complicated due to having to go through both python and fortran scripts.
+Debugging the standalone exe is straightforward and can be done by launching `IdrAgra: Launch gdb (standalone exe)`
 
-Before attempting debugging make sure to have the idragra.dll compiled with debug-friendly flags:
-  1. `make cleanall` (or: `make cleanobj` + `make cleandll`)
-  2. `make dll debug=1`
+The debugging setup is more complicated for coupled builds due to having to go through both python and fortran scripts.
 
-Currently the debugger is idragra-focused: it will go straight from parent.py to idragra.py without launching other processes (e.g. modflow, logger).\
+Before attempting DLL debugging, make sure to have the idragra.dll compiled with debug-friendly flags:
+  1. `make cleanall`
+  2. `make dll debug`
+
+Currently the debugger is IdrAgra-focused: it will go straight from parent.py to idragra.py without launching other processes (e.g. modflow, logger).\
 Breakpoints can be set through the vscode interface (i.e. red dots) for .py files, while they must be manually typed in launch.json for .f90 files.\
 The debugger can be launched on Visual Studio Code's "Run and Debug" tab.
   1. From the dropdown menu, select and launch "IdrAgra: Python + Fortran (One click + pick PID)
@@ -48,4 +53,4 @@ The debugger can be launched on Visual Studio Code's "Run and Debug" tab.
     - You might need to hit the "refresh" button after typing the PID to make the process show up.\
     - The program will give you some time to complete the attach process. The timer can be modified in launch.json ("IDRAGRA_DBG_WAIT").
   4. After the timer expires, if the program has been correctly attached, the debugger will run, pausing at previously defined breakpoints.\
-    - After attaching the process your terminal probably switched to a different console - you can swtich back to the main idragra console on the rightmost side of the terminal.
+    - After attaching the process your terminal probably switched to a different console - you can swtich back to the main IdrAgra console on the rightmost side of the terminal.

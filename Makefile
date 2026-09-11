@@ -2,36 +2,41 @@
 # Fortran + PyInstaller Makefile
 # =========================
 
-.PHONY: default all exe dll dist debug standalone \
-        cleanall cleanobj cleandll cleanmain cleanlib \
-        bundle bundle-dir cleanbundle \
-        everything rebuild buildinfo
-
-APPNAME = idragra_v3_py
-
-# Layout
-SRCDIR = src/Fortran
-OBJDIR = obj
-RELDIR = .
+.DEFAULT_GOAL := help
+.DELETE_ON_ERROR:
+.NOTPARALLEL:
+.PHONY: help standalone dll package cleanall debug _buildinfo
 
 FC = gfortran
 CC = gcc
 RM := rm -f
 RMDIR := rm -rf
 
-# =========================
-# Build metadata (single source of truth)
-# =========================
-GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
-BUILD_DATE  := $(shell date +"%Y-%m-%d")
+SRCDIR = src/Fortran
+OBJDIR = obj
+RELDIR = .
 
-# Python build-info module (generated)
+# =========================
+# Build metadata
+# =========================
+
+# Obtain IdrAgra version and current date
+ifeq ($(strip $(filter-out help debug,$(MAKECMDGOALS))),) # Help-only invocations should not attempt running shell commands
+  GIT_VERSION := unknown
+  BUILD_DATE  := unknown
+else
+  GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+  BUILD_DATE  := $(shell date +"%Y-%m-%d")
+endif
+
+# Generated Python metadata
 PY_BUILDINFO := src/python/build_info.py
 
 # =========================
-# Compile / Link flags
+# Compiler and linker flags
 # =========================
-ifdef debug
+
+ifneq ($(filter debug,$(MAKECMDGOALS)),)
   # Debug build
   FFLAGS = -ggdb -O0 -fimplicit-none -Wall -Wline-truncation -Wcharacter-truncation \
            -Waliasing -Wimplicit-interface -Wunused-parameter \
@@ -41,139 +46,66 @@ ifdef debug
            -Wextra -Wno-compare-reals -Wmaybe-uninitialized -Wuninitialized -g -gdwarf-4
 else
   # Release build
-  FFLAGS = -O3 -Wall -fopenmp
+  FFLAGS = -O3 -Wall
 endif
 
-# Enable preprocessing everywhere (needed for version/date macros)
-FFLAGS += -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
+# Enable OpenMP and preprocessing in every build.
+FFLAGS += -fopenmp -cpp -DIDRAGRA_VERSION=\"$(GIT_VERSION)\" -DIDRAGRA_BUILD_DATE=\"$(BUILD_DATE)\"
 
-# Objects (edit lists as needed)
-FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
-        mod_soil mod_databases mod_weather mod_expression_parser mod_decision_tables mod_crop \
-        mod_runoff mod_et mod_richards mod_irrigation mod_pond mod_initialization \
-        mod_output mod_solve_balance mod_loop
+# =========================
+# Sources and artefacts
+# =========================
 
-LIB_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
-            mod_databases mod_soil mod_weather mod_expression_parser mod_decision_tables mod_crop \
-            mod_output mod_runoff mod_et mod_richards mod_irrigation mod_pond \
-            mod_solve_balance mod_loop mod_initialization mod_interop
+# Fortran files listed in dependency order
+CORE_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
+             mod_databases mod_soil mod_weather mod_expression_parser mod_decision_tables mod_crop \
+             mod_output mod_runoff mod_et mod_richards mod_irrigation mod_pond \
+             mod_solve_balance mod_loop mod_initialization
+# Additional files only needed when building the dll or packaged exe
+DLL_FILES = $(CORE_FILES) mod_interop
 
-STANDALONE_FILES = mod_logger mod_technical mod_utility mod_spacetime mod_settings mod_cell mod_water_network \
-                   mod_databases mod_soil mod_weather mod_expression_parser mod_decision_tables mod_crop \
-                   mod_runoff mod_et mod_richards mod_irrigation mod_pond mod_output \
-                   mod_solve_balance mod_loop mod_initialization
+CORE_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(CORE_FILES))
+DLL_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(DLL_FILES))
 
-APP_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(FILES))
-LIB_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(LIB_FILES))
-STANDALONE_OBJS = $(patsubst %, $(OBJDIR)/%.o, $(STANDALONE_FILES))
-
-# Final artefacts
-APP_EXE = $(RELDIR)/$(APPNAME).exe
-DLL     = $(RELDIR)/idragra.dll
-IMPLIB  = $(OBJDIR)/libidragra.dll.a
-STANDALONE_EXE = $(RELDIR)/idragra_v3.exe
+DLL = $(RELDIR)/idragra.dll
+DLL_IMPLIB = $(OBJDIR)/libidragra.dll.a
+STANDALONE_EXE = $(RELDIR)/IdrAgra_v3_standalone.exe
 STANDALONE_SRC = $(SRCDIR)/standalone_main.f90
 STANDALONE_OBJ = $(OBJDIR)/standalone_main.o
 DIRECTORY_LISTING_OBJ = $(OBJDIR)/directory_listing.o
 
-# Ensure dirs exist
-$(OBJDIR) $(RELDIR):
-	mkdir -p $@
-
 # =========================
-# Build-info generator (Python)
+# Packaging configuration
 # =========================
-buildinfo:
-	@mkdir -p $(dir $(PY_BUILDINFO))
-	@printf "__version__ = '%s'\n__build_date__ = '%s'\n" "$(GIT_VERSION)" "$(BUILD_DATE)" > $(PY_BUILDINFO)
-	@echo "Wrote $(PY_BUILDINFO) (version=$(GIT_VERSION), build=$(BUILD_DATE))"
-
-# =========================
-# Default / high level
-# =========================
-default: all
-all: $(DLL)  ## build the DLL by default (EXE optional)
-
-exe: buildinfo $(APP_EXE)
-standalone: buildinfo $(STANDALONE_EXE)
-dll: buildinfo $(DLL)
-
-# One-shot Fortran: clean + exe + dll (no bundling)
-dist: cleanall exe standalone dll
-
-# =========================
-# Compile rules
-# =========================
-
-# Special mod_technical (if you actually generate/munge it; else remove this rule)
-$(OBJDIR)/mod_technical.o: $(SRCDIR)/mod_technical.f90 | $(OBJDIR)
-	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
-
-# Generic compile
-$(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
-	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
-
-$(DIRECTORY_LISTING_OBJ): src/C/directory_listing.c | $(OBJDIR)
-	$(CC) -c -o $@ $<
-
-# =========================
-# Link rules (Fortran)
-# =========================
-
-# Optional EXE from your Fortran main (lands in RELDIR)
-$(APP_EXE): $(APP_OBJS) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
-	$(FC) -c -o $(OBJDIR)/main.o -J$(OBJDIR) $(FFLAGS) $(SRCDIR)/main.f90
-	$(FC) -o $@ $(APP_OBJS) $(OBJDIR)/main.o $(DIRECTORY_LISTING_OBJ) $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
-
-$(STANDALONE_EXE): $(STANDALONE_OBJS) $(STANDALONE_SRC) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
-	$(FC) -c -o $(STANDALONE_OBJ) -J$(OBJDIR) $(FFLAGS) $(STANDALONE_SRC)
-	$(FC) -o $@ $(STANDALONE_OBJS) $(STANDALONE_OBJ) $(DIRECTORY_LISTING_OBJ) $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
-
-# DLL (lands in RELDIR)
-$(DLL): $(LIB_OBJS) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
-	$(FC) -shared -o $@ $(LIB_OBJS) $(DIRECTORY_LISTING_OBJ) -Wl,--out-implib,$(IMPLIB) $(FFLAGS) \
-	      -static-libgfortran -static-libquadmath -static-libgcc
-
-# =========================
-# Cleaning
-# =========================
-cleanobj:
-	$(RM) $(OBJDIR)/*.mod $(OBJDIR)/*.o
-	$(RM) ./mod_*.mod ./mod_*.o ./main.o
-
-cleandll:
-	$(RM) $(DLL) $(IMPLIB)
-
-cleanmain:
-	$(RM) $(OBJDIR)/main.o $(APP_EXE) $(STANDALONE_OBJ) $(STANDALONE_EXE)
-
-cleanlib: cleandll  ## kept for compatibility
-
-cleanall: cleanobj cleandll cleanmain cleanbundle
-	$(RM) ./idragra.dll ./$(APPNAME).exe ./idragra_v3.exe ./IdrAgraRunner.exe
-	$(RM) $(PY_BUILDINFO)
-
-# =========================
-# PyInstaller bundling
-# =========================
-
-# Use pixi's Python / env for bundling
-PYI        := pixi run python -m PyInstaller
-PYM6_RES   := $(shell pixi run python -c "import pymf6, pathlib; print((pathlib.Path(pymf6.__file__).resolve().parent / 'resources'))")
-PYI_NAME   := IdrAgraRunner
-PYI_ENTRY  := src/python/parent.py
-PYI_DIST   := .
-PYI_WORK   := build/pyi
-PYI_SPEC   := build/pyi
-PYI_PATHS  := $(CURDIR)/src/python
+PYI := pixi run python -m PyInstaller
+PYM6_RES = $(shell pixi run python -c "import pymf6, pathlib; print((pathlib.Path(pymf6.__file__).resolve().parent / 'resources'))")
+PYI_NAME := IdrAgra_v3_coupled
+PYI_ENTRY := src/python/parent.py
+PYI_DIST := .
+PYI_WORK := build/pyi
+PYI_SPEC := build/pyi
+PYI_PATHS := $(CURDIR)/src/python
 PYI_DLLABS := $(CURDIR)/idragra.dll
-MINGW_BIN  := C:/msys64/mingw64/bin
-PYI_WINPTHREADABS := $(MINGW_BIN)/libwinpthread-1.dll
+PYI_WINPTHREADABS = $(firstword $(shell where.exe libwinpthread-1.dll))
 
-# One-file EXE next to your DLL, bundling the DLL and worker.py as data.
-bundle: buildinfo $(DLL)
+# =========================
+# Public targets
+# =========================
+HELP_INDENT := $(subst x, ,xx)
+
+help:
+	$(info IdrAgra build options:)
+	$(info $(HELP_INDENT)make standalone       Build the standalone Fortran executable)
+	$(info $(HELP_INDENT)make dll              Build the Fortran DLL)
+	$(info $(HELP_INDENT)make package          Build the DLL and packaged Python runner - Pixi required)
+	$(info $(HELP_INDENT)make cleanall         Remove all generated build artefacts)
+	$(info Add "debug" to a build command for debug flags, e.g. "make dll debug")
+	@:
+
+standalone: _buildinfo $(STANDALONE_EXE)
+dll: _buildinfo $(DLL)
+
+package: _buildinfo $(DLL)
 	@echo "PYM6_RES = $(PYM6_RES)"
 	$(PYI) -y --onefile --console $(PYI_ENTRY) \
 		-n $(PYI_NAME) \
@@ -186,21 +118,39 @@ bundle: buildinfo $(DLL)
 		--hidden-import=modflow \
 		--hidden-import=cffi
 
-bundle-dir: buildinfo $(DLL)
-	$(PYI) -y --onedir --console $(PYI_ENTRY) \
-		-n $(PYI_NAME) \
-		--distpath $(PYI_DIST) --workpath $(PYI_WORK) --specpath $(PYI_SPEC) \
-		--paths "$(PYI_PATHS)" \
-		--add-binary="$(PYI_DLLABS):." \
-		--add-binary="$(PYI_WINPTHREADABS):."
-
-# Clean PyInstaller artifacts + generated onefile exe
-cleanbundle:
+cleanall:
+	$(RM) $(OBJDIR)/*.mod $(OBJDIR)/*.o
+	$(RM) ./mod_*.mod ./mod_*.o
+	$(RM) $(DLL) $(DLL_IMPLIB) $(STANDALONE_EXE)
 	$(RMDIR) build/pyi
-	$(RM)  $(PYI_DIST)/$(PYI_NAME).exe
+	$(RM) ./$(PYI_NAME).exe $(PY_BUILDINFO)
+	$(RM) ./idragra_v3.exe ./IdrAgraRunner.exe
+
+debug: $(if $(filter-out debug,$(MAKECMDGOALS)),,help)
+	@:
 
 # =========================
-# Everything (chain)
+# Internal build rules
 # =========================
-# Build DLL + onefile EXE using existing caches
-everything: dll bundle
+_buildinfo:
+	@mkdir -p $(dir $(PY_BUILDINFO))
+	@printf "__version__ = '%s'\n__build_date__ = '%s'\n" "$(GIT_VERSION)" "$(BUILD_DATE)" > $(PY_BUILDINFO)
+	@echo "Wrote $(PY_BUILDINFO) (version=$(GIT_VERSION), build=$(BUILD_DATE))"
+
+$(OBJDIR) $(RELDIR):
+	mkdir -p $@
+
+$(OBJDIR)/%.o: $(SRCDIR)/%.f90 | $(OBJDIR)
+	$(FC) -c -o $@ -J$(OBJDIR) $(FFLAGS) $<
+
+$(DIRECTORY_LISTING_OBJ): src/C/directory_listing.c | $(OBJDIR)
+	$(CC) -c -o $@ $<
+
+$(STANDALONE_EXE): $(CORE_OBJS) $(STANDALONE_SRC) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
+	$(FC) -c -o $(STANDALONE_OBJ) -J$(OBJDIR) $(FFLAGS) $(STANDALONE_SRC)
+	$(FC) -o $@ $(CORE_OBJS) $(STANDALONE_OBJ) $(DIRECTORY_LISTING_OBJ) $(FFLAGS) \
+	      -static-libgfortran -static-libquadmath -static-libgcc
+
+$(DLL): $(DLL_OBJS) $(DIRECTORY_LISTING_OBJ) | $(OBJDIR)
+	$(FC) -shared -o $@ $(DLL_OBJS) $(DIRECTORY_LISTING_OBJ) -Wl,--out-implib,$(DLL_IMPLIB) $(FFLAGS) \
+	      -static-libgfortran -static-libquadmath -static-libgcc
